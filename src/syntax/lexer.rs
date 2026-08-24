@@ -1,0 +1,245 @@
+use text_size::{TextRange, TextSize};
+
+use super::SyntaxKind;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) struct Token {
+    kind: SyntaxKind,
+    range: TextRange,
+}
+
+impl Token {
+    pub(super) const fn kind(self) -> SyntaxKind {
+        self.kind
+    }
+
+    pub(super) const fn range(self) -> TextRange {
+        self.range
+    }
+
+    pub(super) fn text(self, source: &str) -> &str {
+        let start = u32::from(self.range.start()) as usize;
+        let end = u32::from(self.range.end()) as usize;
+        &source[start..end]
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Mode {
+    LineStart,
+    SyntaxLine,
+    ParagraphText,
+}
+
+pub(super) struct Lexer<'source> {
+    source: &'source str,
+    cursor: usize,
+    mode: Mode,
+    tokens: Vec<Token>,
+}
+
+impl<'source> Lexer<'source> {
+    pub(super) fn new(source: &'source str) -> Self {
+        Self {
+            source,
+            cursor: 0,
+            mode: Mode::LineStart,
+            tokens: Vec::new(),
+        }
+    }
+
+    pub(super) fn lex(mut self) -> Vec<Token> {
+        while self.cursor < self.source.len() {
+            match self.mode {
+                Mode::LineStart => self.lex_line_start(),
+                Mode::SyntaxLine => self.lex_syntax_line(),
+                Mode::ParagraphText => self.lex_paragraph_text(),
+            }
+        }
+        self.tokens
+    }
+
+    fn lex_line_start(&mut self) {
+        if self.current_character().is_some_and(Self::is_newline) {
+            self.lex_newline();
+            return;
+        }
+
+        let line_end = self.line_end();
+        let whitespace_start = self.cursor;
+        while self.cursor < line_end
+            && self
+                .current_character()
+                .is_some_and(Self::is_horizontal_whitespace)
+        {
+            self.advance_character();
+        }
+        if self.cursor > whitespace_start {
+            self.push_range(SyntaxKind::Whitespace, whitespace_start);
+        }
+        if self.cursor == line_end {
+            return;
+        }
+
+        let content_start = self.cursor;
+        let content = &self.source[content_start..line_end];
+        if content.starts_with("//") {
+            self.cursor = line_end;
+            self.push_range(SyntaxKind::LineComment, content_start);
+        } else if let Some(rest) = content.strip_prefix('\\') {
+            self.cursor += '\\'.len_utf8();
+            self.push_range(SyntaxKind::Escape, content_start);
+            if !rest.is_empty() {
+                let prose_start = self.cursor;
+                self.cursor = line_end;
+                self.push_range(SyntaxKind::ProseText, prose_start);
+            }
+        } else if Self::has_complete_shape(content, "document", '{')
+            || Self::has_complete_shape(content, "paragraph", '[')
+            || content.starts_with('}')
+        {
+            self.mode = Mode::SyntaxLine;
+            self.lex_syntax_line();
+        } else {
+            self.cursor = line_end;
+            self.push_range(SyntaxKind::ProseText, content_start);
+        }
+    }
+
+    fn lex_syntax_line(&mut self) {
+        let Some(character) = self.current_character() else {
+            return;
+        };
+        let start = self.cursor;
+        match character {
+            '\n' | '\r' => self.lex_newline(),
+            '{' => self.push_character(SyntaxKind::LeftBrace, start, character),
+            '}' => self.push_character(SyntaxKind::RightBrace, start, character),
+            '[' => {
+                self.push_character(SyntaxKind::LeftBracket, start, character);
+                self.mode = Mode::ParagraphText;
+            }
+            ']' => self.push_character(SyntaxKind::RightBracket, start, character),
+            '/' if self.source[start..].starts_with("//") => {
+                self.cursor = self.line_end();
+                self.push_range(SyntaxKind::LineComment, start);
+            }
+            character if Self::is_horizontal_whitespace(character) => {
+                self.advance_character();
+                while self
+                    .current_character()
+                    .is_some_and(Self::is_horizontal_whitespace)
+                {
+                    self.advance_character();
+                }
+                self.push_range(SyntaxKind::Whitespace, start);
+            }
+            character if Self::is_identifier_start(character) => {
+                self.advance_character();
+                while self
+                    .current_character()
+                    .is_some_and(Self::is_identifier_continue)
+                {
+                    self.advance_character();
+                }
+                let kind = match &self.source[start..self.cursor] {
+                    "document" => SyntaxKind::DocumentKeyword,
+                    "paragraph" => SyntaxKind::ParagraphKeyword,
+                    _ => SyntaxKind::Identifier,
+                };
+                self.push_range(kind, start);
+            }
+            _ => self.push_character(SyntaxKind::ErrorToken, start, character),
+        }
+    }
+
+    fn lex_paragraph_text(&mut self) {
+        let start = self.cursor;
+        if self.source[start..].starts_with(']') {
+            self.push_character(SyntaxKind::RightBracket, start, ']');
+            self.mode = Mode::SyntaxLine;
+            return;
+        }
+
+        while self.cursor < self.source.len() && !self.source[self.cursor..].starts_with(']') {
+            self.advance_character();
+        }
+        self.push_range(SyntaxKind::Text, start);
+    }
+
+    fn lex_newline(&mut self) {
+        let start = self.cursor;
+        let Some(character) = self.current_character() else {
+            return;
+        };
+        self.cursor += character.len_utf8();
+        if character == '\r' && self.source[self.cursor..].starts_with('\n') {
+            self.cursor += '\n'.len_utf8();
+        }
+        self.push_range(SyntaxKind::Newline, start);
+        self.mode = Mode::LineStart;
+    }
+
+    fn push_character(&mut self, kind: SyntaxKind, start: usize, character: char) {
+        self.cursor += character.len_utf8();
+        self.push_range(kind, start);
+    }
+
+    fn push_range(&mut self, kind: SyntaxKind, start: usize) {
+        self.tokens.push(Token {
+            kind,
+            range: TextRange::new(
+                TextSize::new(start as u32),
+                TextSize::new(self.cursor as u32),
+            ),
+        });
+    }
+
+    fn advance_character(&mut self) {
+        if let Some(character) = self.current_character() {
+            self.cursor += character.len_utf8();
+        }
+    }
+
+    fn current_character(&self) -> Option<char> {
+        self.source[self.cursor..].chars().next()
+    }
+
+    fn line_end(&self) -> usize {
+        self.source[self.cursor..]
+            .char_indices()
+            .find(|(_, character)| Self::is_newline(*character))
+            .map_or(self.source.len(), |(offset, _)| self.cursor + offset)
+    }
+
+    fn has_complete_shape(line: &str, keyword: &str, delimiter: char) -> bool {
+        let Some(rest) = line.strip_prefix(keyword) else {
+            return false;
+        };
+        if rest
+            .chars()
+            .next()
+            .is_some_and(Self::is_identifier_continue)
+        {
+            return false;
+        }
+        rest.trim_start_matches(Self::is_horizontal_whitespace)
+            .starts_with(delimiter)
+    }
+
+    const fn is_newline(character: char) -> bool {
+        matches!(character, '\n' | '\r')
+    }
+
+    fn is_horizontal_whitespace(character: char) -> bool {
+        character.is_whitespace() && !Self::is_newline(character)
+    }
+
+    fn is_identifier_start(character: char) -> bool {
+        character == '_' || unicode_ident::is_xid_start(character)
+    }
+
+    fn is_identifier_continue(character: char) -> bool {
+        character == '_' || unicode_ident::is_xid_continue(character)
+    }
+}

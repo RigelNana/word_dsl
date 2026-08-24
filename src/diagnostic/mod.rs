@@ -1,0 +1,111 @@
+use std::fmt;
+
+use crate::source::SourceSpan;
+
+/// A stable machine-readable compiler diagnostic code.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum DiagnosticCode {
+    /// A required grammar token was absent.
+    ExpectedSyntax,
+    /// A token was not valid in its grammar context.
+    UnexpectedSyntax,
+    /// The source cannot be represented by the compiler's 32-bit offsets.
+    SourceTooLarge,
+    /// Document text contains a character forbidden by XML 1.0.
+    InvalidXmlCharacter,
+    /// A compiler invariant failed without writing output.
+    InternalInvariant,
+}
+
+impl DiagnosticCode {
+    /// Returns the stable textual code used by CLI and JSON diagnostics.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::ExpectedSyntax => "WDSL0001",
+            Self::UnexpectedSyntax => "WDSL0002",
+            Self::SourceTooLarge => "WDSL0003",
+            Self::InvalidXmlCharacter => "WDSL0004",
+            Self::InternalInvariant => "WDSL9001",
+        }
+    }
+}
+
+impl fmt::Display for DiagnosticCode {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(self.as_str())
+    }
+}
+
+/// One error with a stable code and a primary source span.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Diagnostic {
+    code: DiagnosticCode,
+    message: String,
+    primary_span: SourceSpan,
+}
+
+impl Diagnostic {
+    pub(crate) fn expected(expected: &str, primary_span: SourceSpan) -> Self {
+        Self {
+            code: DiagnosticCode::ExpectedSyntax,
+            message: format!("expected {expected}"),
+            primary_span,
+        }
+    }
+
+    pub(crate) fn unexpected(found: &str, primary_span: SourceSpan) -> Self {
+        Self {
+            code: DiagnosticCode::UnexpectedSyntax,
+            message: format!("unexpected {found}"),
+            primary_span,
+        }
+    }
+
+    pub(crate) fn source_too_large() -> Self {
+        Self {
+            code: DiagnosticCode::SourceTooLarge,
+            message: "source exceeds the 4 GiB offset limit".to_owned(),
+            primary_span: SourceSpan::empty(0),
+        }
+    }
+
+    pub(crate) fn invalid_xml_character(character: char, primary_span: SourceSpan) -> Self {
+        Self {
+            code: DiagnosticCode::InvalidXmlCharacter,
+            message: format!(
+                "character U+{:04X} is not allowed in Word XML text",
+                character as u32
+            ),
+            primary_span,
+        }
+    }
+
+    pub(crate) fn internal_invariant(message: &str, primary_span: SourceSpan) -> Self {
+        Self {
+            code: DiagnosticCode::InternalInvariant,
+            message: message.to_owned(),
+            primary_span,
+        }
+    }
+
+    /// Returns the stable diagnostic code.
+    pub const fn code(&self) -> DiagnosticCode {
+        self.code
+    }
+
+    /// Returns the human-readable error message.
+    pub fn message(&self) -> &str {
+        &self.message
+    }
+
+    /// Returns the primary source range.
+    pub const fn primary_span(&self) -> SourceSpan {
+        self.primary_span
+    }
+}
+
+impl fmt::Display for Diagnostic {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(formatter, "{}: {}", self.code, self.message)
+    }
+}

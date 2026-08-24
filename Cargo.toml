@@ -1,0 +1,36 @@
+[workspace]
+members = ["."]
+resolver = "3"
+
+[package]
+name = "word-dsl"
+version = "0.1.0"
+edition = "2024"
+description = "A typed DSL and multi-stage IR pipeline for generating Word documents."
+publish = false
+
+[lib]
+name = "word_dsl"
+path = "src/lib.rs"
+
+[dependencies]
+annotate-snippets = "0.12"
+indexmap = "2.14"
+lsp-server = "0.10"
+lsp-types = "0.97"
+petgraph = { version = "0.8", default-features = false, features = ["std"] }
+quick-xml = "0.42"
+rowan = "0.17"
+text-size = "1.1"
+unicode-ident = "1.0"
+unicode-normalization = "0.1"
+zip = { version = "8.6", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+
+[dev-dependencies]
+ooxmlsdk = { version = "0.13", features = ["mce", "validators"] }
+
+[lints]
+workspace = true
+
+[workspace.lints.rust]
+unsafe_code = "forbid"

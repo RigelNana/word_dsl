@@ -1,0 +1,139 @@
+mod ast;
+mod lexer;
+mod parser;
+#[cfg(test)]
+mod tests;
+
+use rowan::{GreenNode, Language, SyntaxKind as RawSyntaxKind};
+
+pub(crate) use ast::{Block, Document, Paragraph, ProseParagraph};
+use lexer::Lexer;
+use parser::Parser;
+
+pub(crate) type SyntaxNode = rowan::SyntaxNode<WordLanguage>;
+pub(crate) type SyntaxToken = rowan::SyntaxToken<WordLanguage>;
+
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub(crate) enum WordLanguage {}
+
+impl Language for WordLanguage {
+    type Kind = SyntaxKind;
+
+    fn kind_from_raw(raw: RawSyntaxKind) -> Self::Kind {
+        match raw.0 {
+            0 => SyntaxKind::Root,
+            1 => SyntaxKind::Document,
+            2 => SyntaxKind::Paragraph,
+            3 => SyntaxKind::DocumentKeyword,
+            4 => SyntaxKind::ParagraphKeyword,
+            5 => SyntaxKind::LeftBrace,
+            6 => SyntaxKind::RightBrace,
+            7 => SyntaxKind::LeftBracket,
+            8 => SyntaxKind::RightBracket,
+            9 => SyntaxKind::Identifier,
+            10 => SyntaxKind::Text,
+            11 => SyntaxKind::Whitespace,
+            12 => SyntaxKind::Newline,
+            13 => SyntaxKind::LineComment,
+            14 => SyntaxKind::ErrorToken,
+            15 => SyntaxKind::ProseParagraph,
+            16 => SyntaxKind::ProseLine,
+            17 => SyntaxKind::EscapedProseLine,
+            18 => SyntaxKind::Escape,
+            19 => SyntaxKind::ProseText,
+            _ => unreachable!("green trees contain only Word DSL syntax kinds"),
+        }
+    }
+
+    fn kind_to_raw(kind: Self::Kind) -> RawSyntaxKind {
+        RawSyntaxKind(kind as u16)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[repr(u16)]
+pub(crate) enum SyntaxKind {
+    Root,
+    Document,
+    Paragraph,
+    DocumentKeyword,
+    ParagraphKeyword,
+    LeftBrace,
+    RightBrace,
+    LeftBracket,
+    RightBracket,
+    Identifier,
+    Text,
+    Whitespace,
+    Newline,
+    LineComment,
+    ErrorToken,
+    ProseParagraph,
+    ProseLine,
+    EscapedProseLine,
+    Escape,
+    ProseText,
+}
+
+impl SyntaxKind {
+    pub(crate) const fn description(self) -> &'static str {
+        match self {
+            Self::Root => "source file",
+            Self::Document => "document",
+            Self::Paragraph => "paragraph",
+            Self::DocumentKeyword => "`document`",
+            Self::ParagraphKeyword => "`paragraph`",
+            Self::LeftBrace => "`{`",
+            Self::RightBrace => "`}`",
+            Self::LeftBracket => "`[`",
+            Self::RightBracket => "`]`",
+            Self::Identifier => "identifier",
+            Self::Text => "paragraph text",
+            Self::Whitespace => "whitespace",
+            Self::Newline => "newline",
+            Self::LineComment => "line comment",
+            Self::ErrorToken => "unrecognized character",
+            Self::ProseParagraph => "prose paragraph",
+            Self::ProseLine => "prose line",
+            Self::EscapedProseLine => "escaped prose line",
+            Self::Escape => "prose escape",
+            Self::ProseText => "prose text",
+        }
+    }
+}
+
+pub(crate) struct Parse {
+    green: GreenNode,
+    diagnostics: Vec<crate::Diagnostic>,
+}
+
+impl Parse {
+    pub(crate) fn new(source: &str) -> Self {
+        let tokens = Lexer::new(source).lex();
+        let parsed = Parser::new(source, &tokens).parse();
+        Self {
+            green: parsed.green,
+            diagnostics: parsed.diagnostics,
+        }
+    }
+
+    pub(crate) fn syntax(&self) -> SyntaxNode {
+        SyntaxNode::new_root(self.green.clone())
+    }
+
+    pub(crate) fn document(&self) -> Option<Document> {
+        Document::cast(
+            self.syntax()
+                .children()
+                .find(|node| node.kind() == SyntaxKind::Document)?,
+        )
+    }
+
+    pub(crate) fn diagnostics(&self) -> &[crate::Diagnostic] {
+        &self.diagnostics
+    }
+
+    pub(crate) fn into_diagnostics(self) -> Vec<crate::Diagnostic> {
+        self.diagnostics
+    }
+}

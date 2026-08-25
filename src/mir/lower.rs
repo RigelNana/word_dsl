@@ -2,8 +2,8 @@ use crate::hir;
 use crate::source::{ParagraphSyntaxOrigin, SourceSpan};
 
 use super::{
-    Document, NumberingCatalog, NumberingKind, Paragraph, ParagraphProperties, Run, RunProperties,
-    Section, Story, WordStyleCatalog,
+    Block, Document, NumberingCatalog, NumberingKind, Paragraph, ParagraphProperties, Run,
+    RunProperties, Section, Story, Table, TableCell, TableGrid, TableRow, Twips, WordStyleCatalog,
 };
 
 pub(crate) struct HirLower {
@@ -16,11 +16,11 @@ impl HirLower {
     }
 
     pub(crate) fn lower(self) -> Document {
-        let (blocks, origin, section_origin, syntax) = self.document.into_parts();
+        let (hir_blocks, origin, section_origin, syntax) = self.document.into_parts();
         let mut includes_headings = false;
         let mut numbering = NumberingCatalog::new();
-        let mut paragraphs = Vec::new();
-        for block in blocks {
+        let mut blocks = Vec::new();
+        for block in hir_blocks {
             match block {
                 hir::Block::Paragraph(paragraph) => {
                     let (content, role, paragraph_origin, paragraph_syntax) =
@@ -32,12 +32,12 @@ impl HirLower {
                             ParagraphProperties::heading(level.value())
                         }
                     };
-                    paragraphs.push(Self::lower_paragraph(
+                    blocks.push(Block::Paragraph(Self::lower_paragraph(
                         content,
                         properties,
                         paragraph_origin,
                         paragraph_syntax,
-                    ));
+                    )));
                 }
                 hir::Block::List(list) => {
                     let (kind, start, items, _list_origin, list_syntax) = list.into_parts();
@@ -48,23 +48,87 @@ impl HirLower {
                     let reference = numbering.register_list(kind, start.value());
                     for item in items {
                         let (content, item_origin) = item.into_parts();
-                        paragraphs.push(Self::lower_paragraph(
+                        blocks.push(Block::Paragraph(Self::lower_paragraph(
                             content,
                             ParagraphProperties::numbered(reference),
                             item_origin,
                             ParagraphSyntaxOrigin::ListItem(list_syntax),
-                        ));
+                        )));
                     }
+                }
+                hir::Block::Table(table) => {
+                    blocks.push(Block::Table(Self::lower_table(table)));
                 }
             }
         }
         Document::new(
-            Section::new(Story::new(paragraphs), section_origin),
+            Section::new(Story::new(blocks), section_origin),
             WordStyleCatalog::new(includes_headings),
             numbering,
             origin,
             syntax,
         )
+    }
+
+    fn lower_table(table: hir::Table) -> Table {
+        let (columns, header, rows, origin) = table.into_parts();
+        let columns: Vec<_> = columns
+            .into_iter()
+            .map(|length| {
+                let (numerator, denominator, unit) = length.into_parts();
+                Twips::from_rounded(
+                    Self::length_to_twips(numerator, denominator, unit)
+                        .expect("Surface validation guarantees representable table widths"),
+                )
+            })
+            .collect();
+        let width = columns
+            .iter()
+            .try_fold(0_u32, |total, column| total.checked_add(column.value()))
+            .map(Twips::from_rounded)
+            .expect("Surface validation guarantees a representable total table width");
+        let header = header.map(|row| Self::lower_table_row(row, &columns));
+        let rows = rows
+            .into_iter()
+            .map(|row| Self::lower_table_row(row, &columns))
+            .collect();
+        Table::new(width, TableGrid::new(columns), header, rows, origin)
+    }
+
+    fn lower_table_row(row: hir::TableRow, columns: &[Twips]) -> TableRow {
+        let (cells, origin) = row.into_parts();
+        let cells = cells
+            .into_iter()
+            .zip(columns.iter().copied())
+            .map(|(cell, width)| {
+                let (content, cell_origin) = cell.into_parts();
+                let paragraph = Self::lower_paragraph(
+                    content,
+                    ParagraphProperties::default(),
+                    cell_origin,
+                    ParagraphSyntaxOrigin::TableCell,
+                );
+                TableCell::new(width, paragraph, cell_origin)
+            })
+            .collect();
+        TableRow::new(cells, origin)
+    }
+
+    fn length_to_twips(numerator: u128, denominator: u128, unit: hir::LengthUnit) -> Option<u32> {
+        let (factor_numerator, factor_denominator) = match unit {
+            hir::LengthUnit::Points => (20_u128, 1_u128),
+            hir::LengthUnit::Millimeters => (7_200, 127),
+            hir::LengthUnit::Centimeters => (72_000, 127),
+            hir::LengthUnit::Inches => (1_440, 1),
+        };
+        let scaled_numerator = numerator.checked_mul(factor_numerator)?;
+        let scaled_denominator = denominator.checked_mul(factor_denominator)?;
+        let whole = scaled_numerator / scaled_denominator;
+        let remainder = scaled_numerator % scaled_denominator;
+        let rounded = whole
+            .checked_add((remainder >= scaled_denominator / 2 + scaled_denominator % 2) as u128)?;
+        let rounded = u32::try_from(rounded).ok()?;
+        (rounded > 0).then_some(rounded)
     }
 
     fn lower_paragraph(

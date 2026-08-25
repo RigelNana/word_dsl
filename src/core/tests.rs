@@ -1,4 +1,4 @@
-use super::{Block, Inline, SurfaceDesugar};
+use super::{Block, Inline, LengthUnit, SurfaceDesugar};
 use crate::DiagnosticCode;
 use crate::source::{DocumentSyntaxOrigin, HeadingSyntaxOrigin, ParagraphSyntaxOrigin};
 use crate::syntax::Parse;
@@ -115,6 +115,57 @@ fn heading_forms_desugar_to_typed_core_headings() {
         panic!("explicit heading had no text");
     };
     assert_eq!(text.into_parts().0, "Deep");
+}
+
+#[test]
+fn fixed_table_desugars_to_word_independent_core_values() {
+    let source = r#"table(
+  columns: [72pt, 25.4mm, 2.54cm, 1in],
+  header: ["A", "引号: \"", 'it\'s', "\u{1F642}"],
+  rows: [["line\nnext", "A & <B>", "中文", ""]],
+)
+"#;
+    let parse = Parse::new(source);
+    assert!(parse.diagnostics().is_empty());
+    let document = SurfaceDesugar::new(parse.document().expect("table document"))
+        .lower()
+        .expect("valid fixed table desugars");
+    let (section, _, _) = document.into_parts();
+    let (blocks, _) = section.into_parts();
+    let Some(Block::Table(table)) = blocks.into_iter().next() else {
+        panic!("Core block was not a table");
+    };
+    let (columns, header, rows, _) = table.into_parts();
+    assert_eq!(columns.len(), 4);
+    assert_eq!(columns[0].into_parts(), (72, 1, LengthUnit::Points));
+    assert_eq!(columns[1].into_parts(), (254, 10, LengthUnit::Millimeters));
+    assert_eq!(columns[2].into_parts(), (254, 100, LengthUnit::Centimeters));
+    assert_eq!(columns[3].into_parts(), (1, 1, LengthUnit::Inches));
+
+    let (header_cells, _) = header.expect("header row").into_parts();
+    assert_eq!(
+        header_cells.into_iter().map(cell_text).collect::<Vec<_>>(),
+        ["A", "引号: \"", "it's", "🙂"]
+    );
+    let (row_cells, _) = rows.into_iter().next().expect("body row").into_parts();
+    assert_eq!(
+        row_cells.into_iter().map(cell_text).collect::<Vec<_>>(),
+        ["line\nnext", "A & <B>", "中文", ""]
+    );
+}
+
+fn cell_text(cell: super::TableCell) -> String {
+    let (content, _) = cell.into_parts();
+    content
+        .into_items()
+        .into_iter()
+        .map(|inline| match inline {
+            Inline::Text(fragment) => fragment.into_parts().0,
+            Inline::Strong { .. } | Inline::Emphasis { .. } => {
+                panic!("fixed table string cell unexpectedly contained inline styling")
+            }
+        })
+        .collect()
 }
 
 #[test]

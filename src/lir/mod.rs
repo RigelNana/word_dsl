@@ -148,34 +148,184 @@ impl fmt::Display for InvalidText {
 
 impl Error for InvalidText {}
 
+/// One body child in main-document order.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum DocumentBlock {
+    /// A Word paragraph.
+    Paragraph(Paragraph),
+    /// A fixed-layout Word table.
+    Table(Table),
+}
+
 /// The typed contents of a main WordprocessingML document part.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct WordDocument {
-    paragraphs: Vec<Paragraph>,
+    blocks: Vec<DocumentBlock>,
 }
 
 impl WordDocument {
     /// Creates an empty document body.
     pub const fn new() -> Self {
-        Self {
-            paragraphs: Vec::new(),
-        }
+        Self { blocks: Vec::new() }
     }
 
-    pub(crate) const fn from_paragraphs(paragraphs: Vec<Paragraph>) -> Self {
-        Self { paragraphs }
+    pub(crate) const fn from_blocks(blocks: Vec<DocumentBlock>) -> Self {
+        Self { blocks }
     }
 
     /// Appends a paragraph while preserving document order.
     #[must_use]
     pub fn with_paragraph(mut self, paragraph: Paragraph) -> Self {
-        self.paragraphs.push(paragraph);
+        self.blocks.push(DocumentBlock::Paragraph(paragraph));
         self
     }
 
-    /// Returns paragraphs in document order.
-    pub fn paragraphs(&self) -> &[Paragraph] {
-        &self.paragraphs
+    /// Appends a fixed-layout table while preserving document order.
+    #[must_use]
+    pub fn with_table(mut self, table: Table) -> Self {
+        self.blocks.push(DocumentBlock::Table(table));
+        self
+    }
+
+    /// Returns body children in document order.
+    pub fn blocks(&self) -> &[DocumentBlock] {
+        &self.blocks
+    }
+
+    /// Iterates over paragraphs, excluding paragraphs nested inside tables.
+    pub fn paragraphs(&self) -> impl Iterator<Item = &Paragraph> {
+        self.blocks.iter().filter_map(|block| match block {
+            DocumentBlock::Paragraph(paragraph) => Some(paragraph),
+            DocumentBlock::Table(_) => None,
+        })
+    }
+}
+
+/// A non-negative table measurement in twentieths of a point.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Twips(u32);
+
+impl Twips {
+    pub(crate) const fn from_validated(value: u32) -> Self {
+        Self(value)
+    }
+
+    /// Returns the measurement in twentieths of a point.
+    pub const fn value(self) -> u32 {
+        self.0
+    }
+}
+
+/// A complete fixed-layout table grid.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TableGrid {
+    columns: Vec<Twips>,
+}
+
+impl TableGrid {
+    pub(crate) const fn from_validated(columns: Vec<Twips>) -> Self {
+        Self { columns }
+    }
+
+    /// Returns all grid-column widths in order.
+    pub fn columns(&self) -> &[Twips] {
+        &self.columns
+    }
+}
+
+/// A fixed-layout Word table.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Table {
+    width: Twips,
+    grid: TableGrid,
+    header: Option<TableRow>,
+    rows: Vec<TableRow>,
+    origin: SourceSpan,
+}
+
+impl Table {
+    pub(crate) const fn from_source(
+        width: Twips,
+        grid: TableGrid,
+        header: Option<TableRow>,
+        rows: Vec<TableRow>,
+        origin: SourceSpan,
+    ) -> Self {
+        Self {
+            width,
+            grid,
+            header,
+            rows,
+            origin,
+        }
+    }
+
+    pub(crate) const fn width(&self) -> Twips {
+        self.width
+    }
+
+    pub(crate) const fn grid(&self) -> &TableGrid {
+        &self.grid
+    }
+
+    pub(crate) const fn header(&self) -> Option<&TableRow> {
+        self.header.as_ref()
+    }
+
+    pub(crate) fn rows(&self) -> &[TableRow] {
+        &self.rows
+    }
+
+    /// Returns the originating DSL range.
+    pub const fn origin(&self) -> SourceSpan {
+        self.origin
+    }
+}
+
+/// One fixed-table row.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TableRow {
+    cells: Vec<TableCell>,
+    origin: SourceSpan,
+}
+
+impl TableRow {
+    pub(crate) const fn from_source(cells: Vec<TableCell>, origin: SourceSpan) -> Self {
+        Self { cells, origin }
+    }
+
+    pub(crate) fn cells(&self) -> &[TableCell] {
+        &self.cells
+    }
+}
+
+/// One fixed-table cell containing its required final paragraph.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TableCell {
+    width: Twips,
+    paragraph: Paragraph,
+    origin: SourceSpan,
+}
+
+impl TableCell {
+    pub(crate) const fn from_source(
+        width: Twips,
+        paragraph: Paragraph,
+        origin: SourceSpan,
+    ) -> Self {
+        Self {
+            width,
+            paragraph,
+            origin,
+        }
+    }
+
+    pub(crate) const fn width(&self) -> Twips {
+        self.width
+    }
+
+    pub(crate) const fn paragraph(&self) -> &Paragraph {
+        &self.paragraph
     }
 }
 

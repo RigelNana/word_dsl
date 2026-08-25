@@ -27,6 +27,7 @@ enum MarkupLine {
     UnorderedListItem,
     OrderedListItem,
     List,
+    Table,
     Item,
     CloseDocument,
     Other,
@@ -145,6 +146,7 @@ impl<'source, 'tokens> Parser<'source, 'tokens> {
                     self.parse_markdown_list()
                 }
                 MarkupLine::List => self.parse_explicit_list(),
+                MarkupLine::Table => self.parse_table(),
                 MarkupLine::Comment | MarkupLine::Blank => self.consume_layout_line(),
                 MarkupLine::CloseDocument if explicit => {
                     self.eat_horizontal_whitespace();
@@ -187,7 +189,7 @@ impl<'source, 'tokens> Parser<'source, 'tokens> {
         } else {
             self.expect(SyntaxKind::HeadingKeyword);
             self.eat_horizontal_whitespace();
-            self.parse_heading_arguments();
+            self.parse_argument_list();
             self.eat_horizontal_whitespace();
             if self.expect(SyntaxKind::LeftBracket) {
                 self.parse_required_inline_sequence(SyntaxKind::RightBracket);
@@ -197,33 +199,12 @@ impl<'source, 'tokens> Parser<'source, 'tokens> {
         self.finish();
     }
 
-    fn parse_heading_arguments(&mut self) {
-        self.start(SyntaxKind::ArgumentList);
-        if !self.expect(SyntaxKind::LeftParen) {
-            self.finish();
-            return;
-        }
+    fn parse_table(&mut self) {
+        self.start(SyntaxKind::Table);
         self.eat_horizontal_whitespace();
-        self.start(SyntaxKind::NamedArgument);
-        if self.at_identifier("level") {
-            self.bump();
-        } else {
-            self.expected_description("`level`");
-            if self.at(SyntaxKind::Identifier) {
-                self.bump();
-            }
-        }
+        self.expect(SyntaxKind::TableKeyword);
         self.eat_horizontal_whitespace();
-        self.expect(SyntaxKind::Colon);
-        self.eat_horizontal_whitespace();
-        self.expect(SyntaxKind::IntegerLiteral);
-        self.finish();
-        self.eat_horizontal_whitespace();
-        while !self.at_end() && !self.at(SyntaxKind::RightParen) && !self.at(SyntaxKind::Newline) {
-            self.unexpected_current();
-            self.bump();
-        }
-        self.expect(SyntaxKind::RightParen);
+        self.parse_argument_list();
         self.finish();
     }
 
@@ -266,7 +247,7 @@ impl<'source, 'tokens> Parser<'source, 'tokens> {
         self.eat_horizontal_whitespace();
         self.expect(SyntaxKind::ListKeyword);
         self.eat_horizontal_whitespace();
-        self.parse_list_arguments();
+        self.parse_argument_list();
         self.eat_horizontal_whitespace();
         if !self.expect(SyntaxKind::LeftBrace) {
             self.finish();
@@ -315,43 +296,86 @@ impl<'source, 'tokens> Parser<'source, 'tokens> {
         self.finish();
     }
 
-    fn parse_list_arguments(&mut self) {
+    fn parse_argument_list(&mut self) {
         self.start(SyntaxKind::ArgumentList);
         if !self.expect(SyntaxKind::LeftParen) {
             self.finish();
             return;
         }
-        self.eat_horizontal_whitespace();
-        self.parse_named_argument("kind", SyntaxKind::Identifier);
-        self.eat_horizontal_whitespace();
-        if self.at(SyntaxKind::Comma) {
-            self.bump();
-            self.eat_horizontal_whitespace();
-            self.parse_named_argument("start", SyntaxKind::IntegerLiteral);
-            self.eat_horizontal_whitespace();
-        }
-        while !self.at_end() && !self.at(SyntaxKind::RightParen) && !self.at(SyntaxKind::Newline) {
-            self.unexpected_current();
-            self.bump();
+        self.eat_expression_layout();
+        while !self.at_end() && !self.at(SyntaxKind::RightParen) {
+            self.parse_named_argument();
+            self.eat_expression_layout();
+            if self.at(SyntaxKind::Comma) {
+                self.bump();
+                self.eat_expression_layout();
+            } else if !self.at_end() && !self.at(SyntaxKind::RightParen) {
+                self.unexpected_current();
+                self.bump();
+                self.eat_expression_layout();
+            }
         }
         self.expect(SyntaxKind::RightParen);
         self.finish();
     }
 
-    fn parse_named_argument(&mut self, name: &str, value: SyntaxKind) {
+    fn parse_named_argument(&mut self) {
         self.start(SyntaxKind::NamedArgument);
-        if self.at_identifier(name) {
+        self.expect(SyntaxKind::Identifier);
+        self.eat_expression_layout();
+        self.expect(SyntaxKind::Colon);
+        self.eat_expression_layout();
+        self.parse_expression();
+        self.finish();
+    }
+
+    fn parse_expression(&mut self) {
+        self.start(SyntaxKind::Expression);
+        if self.at(SyntaxKind::Minus) {
             self.bump();
-        } else {
-            self.expected_description(&format!("`{name}`"));
-            if self.at(SyntaxKind::Identifier) {
-                self.bump();
+            self.eat_expression_layout();
+        }
+        match self.current_kind() {
+            Some(SyntaxKind::LeftBracket) => self.parse_list_expression(),
+            Some(
+                SyntaxKind::StringLiteral
+                | SyntaxKind::LengthLiteral
+                | SyntaxKind::IntegerLiteral
+                | SyntaxKind::DecimalLiteral
+                | SyntaxKind::Identifier,
+            ) => self.bump(),
+            _ => {
+                self.expected(SyntaxKind::Expression);
+                if !self.at_end()
+                    && !matches!(
+                        self.current_kind(),
+                        Some(SyntaxKind::Comma | SyntaxKind::RightBracket | SyntaxKind::RightParen)
+                    )
+                {
+                    self.bump();
+                }
             }
         }
-        self.eat_horizontal_whitespace();
-        self.expect(SyntaxKind::Colon);
-        self.eat_horizontal_whitespace();
-        self.expect(value);
+        self.finish();
+    }
+
+    fn parse_list_expression(&mut self) {
+        self.start(SyntaxKind::ListExpression);
+        self.expect(SyntaxKind::LeftBracket);
+        self.eat_expression_layout();
+        while !self.at_end() && !self.at(SyntaxKind::RightBracket) {
+            self.parse_expression();
+            self.eat_expression_layout();
+            if self.at(SyntaxKind::Comma) {
+                self.bump();
+                self.eat_expression_layout();
+            } else if !self.at_end() && !self.at(SyntaxKind::RightBracket) {
+                self.unexpected_current();
+                self.bump();
+                self.eat_expression_layout();
+            }
+        }
+        self.expect(SyntaxKind::RightBracket);
         self.finish();
     }
 
@@ -566,6 +590,7 @@ impl<'source, 'tokens> Parser<'source, 'tokens> {
             Some(SyntaxKind::IntegerLiteral) => MarkupLine::OrderedListItem,
             Some(SyntaxKind::ListKeyword) => MarkupLine::List,
             Some(SyntaxKind::ItemKeyword) => MarkupLine::Item,
+            Some(SyntaxKind::TableKeyword) => MarkupLine::Table,
             Some(SyntaxKind::RightBrace) => MarkupLine::CloseDocument,
             None => MarkupLine::End,
             Some(_) => MarkupLine::Other,
@@ -594,6 +619,12 @@ impl<'source, 'tokens> Parser<'source, 'tokens> {
         }
     }
 
+    fn eat_expression_layout(&mut self) {
+        while self.current_kind().is_some_and(Self::is_root_layout) {
+            self.bump();
+        }
+    }
+
     fn first_non_layout_kind(&self) -> Option<SyntaxKind> {
         self.tokens
             .iter()
@@ -615,10 +646,6 @@ impl<'source, 'tokens> Parser<'source, 'tokens> {
             kind,
             SyntaxKind::Whitespace | SyntaxKind::Newline | SyntaxKind::LineComment
         )
-    }
-
-    fn at_identifier(&self, expected: &str) -> bool {
-        self.at(SyntaxKind::Identifier) && self.tokens[self.position].text(self.source) == expected
     }
 
     fn expect(&mut self, kind: SyntaxKind) -> bool {
@@ -656,7 +683,7 @@ impl<'source, 'tokens> Parser<'source, 'tokens> {
     }
 
     fn at_end(&self) -> bool {
-        self.position == self.tokens.len()
+        self.position >= self.tokens.len()
     }
 
     fn current_kind(&self) -> Option<SyntaxKind> {

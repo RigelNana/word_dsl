@@ -104,6 +104,58 @@ fn list_forms_are_lossless_grouped_and_expose_typed_markers() {
 }
 
 #[test]
+fn table_expression_is_lossless_and_exposes_nested_lists() {
+    let source = concat!(
+        "document {\r\n",
+        "  table(\r\n",
+        "    columns: [40mm, 2.5cm, 1in,], // fixed grid\r\n",
+        "    header: [\"区域\", '金额', \"增长\",],\r\n",
+        "    rows: [[\"华东\", \"1200\", \"8%\",], [\"华南\", \"900\", \"5%\",],],\r\n",
+        "  )\r\n",
+        "}\r\n",
+    );
+    let parse = Parse::new(source);
+
+    assert!(parse.diagnostics().is_empty());
+    assert_eq!(parse.syntax().text().to_string(), source);
+    let document = parse.document().expect("valid source has a document");
+    let Some(Block::Table(table)) = document.blocks().next() else {
+        panic!("document block was not a table");
+    };
+    let arguments: Vec<_> = table.arguments().collect();
+    assert_eq!(arguments.len(), 3);
+    assert_eq!(
+        arguments
+            .iter()
+            .map(|argument| argument.name().expect("argument name").text().to_string())
+            .collect::<Vec<_>>(),
+        ["columns", "header", "rows"]
+    );
+    let columns = arguments[0]
+        .value()
+        .expect("columns value")
+        .list()
+        .expect("columns list");
+    assert_eq!(
+        columns
+            .items()
+            .map(|item| item
+                .scalar_token()
+                .expect("column width")
+                .text()
+                .to_string())
+            .collect::<Vec<_>>(),
+        ["40mm", "2.5cm", "1in"]
+    );
+    let rows = arguments[2]
+        .value()
+        .expect("rows value")
+        .list()
+        .expect("rows list");
+    assert_eq!(rows.items().count(), 2);
+}
+
+#[test]
 fn empty_list_items_report_exact_syntax_errors_losslessly() {
     let source = "- \nlist(kind: ordered) {\n  item []\n}\n";
     let parse = Parse::new(source);
@@ -169,6 +221,13 @@ fn arbitrary_unicode_is_lossless_and_does_not_panic() {
         let parse = Parse::new(&source);
         assert_eq!(parse.syntax().text().to_string(), source);
     }
+}
+
+#[test]
+fn malformed_multiline_expression_recovers_at_end_of_source() {
+    let source = "} documentparagraph){文α]{)\nheading(](//a\r\npara\r\npara\r\npara\r\n";
+    let parse = Parse::new(source);
+    assert_eq!(parse.syntax().text().to_string(), source);
 }
 
 struct UnicodeCorpus {

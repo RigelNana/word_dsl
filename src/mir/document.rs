@@ -62,17 +62,33 @@ impl Section {
 }
 
 pub(crate) struct Story {
-    paragraphs: Vec<Paragraph>,
+    blocks: Vec<Block>,
 }
 
 impl Story {
-    pub(crate) const fn new(paragraphs: Vec<Paragraph>) -> Self {
-        Self { paragraphs }
+    pub(crate) const fn new(blocks: Vec<Block>) -> Self {
+        Self { blocks }
     }
 
-    pub(crate) fn into_paragraphs(self) -> Vec<Paragraph> {
-        self.paragraphs
+    pub(crate) fn into_blocks(self) -> Vec<Block> {
+        self.blocks
     }
+
+    #[cfg(test)]
+    pub(crate) fn into_paragraphs(self) -> Vec<Paragraph> {
+        self.blocks
+            .into_iter()
+            .filter_map(|block| match block {
+                Block::Paragraph(paragraph) => Some(paragraph),
+                Block::Table(_) => None,
+            })
+            .collect()
+    }
+}
+
+pub(crate) enum Block {
+    Paragraph(Paragraph),
+    Table(Table),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -190,5 +206,105 @@ impl Paragraph {
         ParagraphSyntaxOrigin,
     ) {
         (self.runs, self.properties, self.origin, self.syntax)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct Twips(u32);
+
+impl Twips {
+    pub(crate) const fn from_rounded(value: u32) -> Self {
+        Self(value)
+    }
+
+    pub(crate) const fn value(self) -> u32 {
+        self.0
+    }
+}
+
+pub(crate) struct TableGrid {
+    columns: Vec<Twips>,
+}
+
+impl TableGrid {
+    pub(crate) const fn new(columns: Vec<Twips>) -> Self {
+        Self { columns }
+    }
+
+    pub(crate) fn into_columns(self) -> Vec<Twips> {
+        self.columns
+    }
+}
+
+pub(crate) struct Table {
+    width: Twips,
+    grid: TableGrid,
+    header: Option<TableRow>,
+    rows: Vec<TableRow>,
+    origin: SourceSpan,
+}
+
+impl Table {
+    pub(crate) const fn new(
+        width: Twips,
+        grid: TableGrid,
+        header: Option<TableRow>,
+        rows: Vec<TableRow>,
+        origin: SourceSpan,
+    ) -> Self {
+        Self {
+            width,
+            grid,
+            header,
+            rows,
+            origin,
+        }
+    }
+
+    pub(crate) fn into_parts(
+        self,
+    ) -> (
+        Twips,
+        TableGrid,
+        Option<TableRow>,
+        Vec<TableRow>,
+        SourceSpan,
+    ) {
+        (self.width, self.grid, self.header, self.rows, self.origin)
+    }
+}
+
+pub(crate) struct TableRow {
+    cells: Vec<TableCell>,
+    origin: SourceSpan,
+}
+
+impl TableRow {
+    pub(crate) const fn new(cells: Vec<TableCell>, origin: SourceSpan) -> Self {
+        Self { cells, origin }
+    }
+
+    pub(crate) fn into_parts(self) -> (Vec<TableCell>, SourceSpan) {
+        (self.cells, self.origin)
+    }
+}
+
+pub(crate) struct TableCell {
+    width: Twips,
+    paragraph: Paragraph,
+    origin: SourceSpan,
+}
+
+impl TableCell {
+    pub(crate) const fn new(width: Twips, paragraph: Paragraph, origin: SourceSpan) -> Self {
+        Self {
+            width,
+            paragraph,
+            origin,
+        }
+    }
+
+    pub(crate) fn into_parts(self) -> (Twips, Paragraph, SourceSpan) {
+        (self.width, self.paragraph, self.origin)
     }
 }

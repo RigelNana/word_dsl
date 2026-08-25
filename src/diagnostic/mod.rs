@@ -19,6 +19,22 @@ pub enum DiagnosticCode {
     InvalidListKind,
     /// A list start was outside Word's supported numbering range.
     InvalidListStart,
+    /// A required fixed-table argument was absent.
+    MissingTableArgument,
+    /// A fixed-table argument appeared more than once.
+    DuplicateTableArgument,
+    /// A table argument belongs to a later unsupported capability slice.
+    UnsupportedTableArgument,
+    /// A table argument had the wrong value shape.
+    InvalidTableArgument,
+    /// A fixed table used a zero, negative, unsupported, or overflowing width.
+    InvalidTableWidth,
+    /// A fixed table declared no columns.
+    EmptyTableColumns,
+    /// A header or body row did not match the declared column count.
+    TableColumnMismatch,
+    /// A string literal contained an invalid escape.
+    InvalidStringEscape,
     /// A compiler invariant failed without writing output.
     InternalInvariant,
 }
@@ -34,6 +50,14 @@ impl DiagnosticCode {
             Self::InvalidHeadingLevel => "WDSL0005",
             Self::InvalidListKind => "WDSL0006",
             Self::InvalidListStart => "WDSL0007",
+            Self::MissingTableArgument => "WDSL0008",
+            Self::DuplicateTableArgument => "WDSL0009",
+            Self::UnsupportedTableArgument => "WDSL0010",
+            Self::InvalidTableArgument => "WDSL0011",
+            Self::InvalidTableWidth => "WDSL0012",
+            Self::EmptyTableColumns => "WDSL0013",
+            Self::TableColumnMismatch => "WDSL0014",
+            Self::InvalidStringEscape => "WDSL0015",
             Self::InternalInvariant => "WDSL9001",
         }
     }
@@ -119,6 +143,83 @@ impl Diagnostic {
         Self {
             code: DiagnosticCode::InvalidListStart,
             message: format!("unordered list does not accept `start`, found `{found}`"),
+            primary_span,
+        }
+    }
+
+    pub(crate) fn missing_table_argument(name: &str, primary_span: SourceSpan) -> Self {
+        Self {
+            code: DiagnosticCode::MissingTableArgument,
+            message: format!("table requires `{name}`"),
+            primary_span,
+        }
+    }
+
+    pub(crate) fn duplicate_table_argument(name: &str, primary_span: SourceSpan) -> Self {
+        Self {
+            code: DiagnosticCode::DuplicateTableArgument,
+            message: format!("table argument `{name}` may appear only once"),
+            primary_span,
+        }
+    }
+
+    pub(crate) fn unsupported_table_argument(name: &str, primary_span: SourceSpan) -> Self {
+        Self {
+            code: DiagnosticCode::UnsupportedTableArgument,
+            message: format!("table argument `{name}` is not supported by fixed-width tables"),
+            primary_span,
+        }
+    }
+
+    pub(crate) fn invalid_table_argument(
+        name: &str,
+        expected: &str,
+        primary_span: SourceSpan,
+    ) -> Self {
+        Self {
+            code: DiagnosticCode::InvalidTableArgument,
+            message: format!("table argument `{name}` must be {expected}"),
+            primary_span,
+        }
+    }
+
+    pub(crate) fn invalid_table_width(found: &str, primary_span: SourceSpan) -> Self {
+        Self {
+            code: DiagnosticCode::InvalidTableWidth,
+            message: format!(
+                "table column width must be a positive absolute `pt`, `mm`, `cm`, or `in` length representable in twips, found `{found}`"
+            ),
+            primary_span,
+        }
+    }
+
+    pub(crate) fn empty_table_columns(primary_span: SourceSpan) -> Self {
+        Self {
+            code: DiagnosticCode::EmptyTableColumns,
+            message: "table `columns` must contain at least one width".to_owned(),
+            primary_span,
+        }
+    }
+
+    pub(crate) fn table_column_mismatch(
+        row_kind: &str,
+        expected: usize,
+        found: usize,
+        primary_span: SourceSpan,
+    ) -> Self {
+        Self {
+            code: DiagnosticCode::TableColumnMismatch,
+            message: format!(
+                "table {row_kind} must contain exactly {expected} cells, found {found}"
+            ),
+            primary_span,
+        }
+    }
+
+    pub(crate) fn invalid_string_escape(found: &str, primary_span: SourceSpan) -> Self {
+        Self {
+            code: DiagnosticCode::InvalidStringEscape,
+            message: format!("invalid string escape `{found}`"),
             primary_span,
         }
     }

@@ -3,7 +3,7 @@ use crate::hir::{self, Block, CoreLower, ListKind, ParagraphRole};
 use crate::source::{HeadingSyntaxOrigin, ListSyntaxOrigin, ParagraphSyntaxOrigin};
 use crate::syntax::Parse;
 
-use super::{BuiltinParagraphStyle, HirLower};
+use super::{Block as MirBlock, BuiltinParagraphStyle, HirLower};
 
 #[test]
 fn heading_role_normalizes_to_mir_paragraph_properties() {
@@ -94,6 +94,61 @@ fn hir_lists_lower_to_numbered_mir_paragraphs_and_catalogs() {
             .iter()
             .all(|reference| reference.level().value() == 0)
     );
+}
+
+#[test]
+fn fixed_table_keeps_hir_semantics_and_builds_complete_mir_grid() {
+    let source = concat!(
+        "paragraph [before]\n",
+        "table(columns: [1in, 2.54cm, 25.4mm], ",
+        "header: [\"A\", \"B\", \"C\"], rows: [[\"1\", \"2\", \"3\"]])\n",
+        "paragraph [after]\n",
+    );
+    let hir = lower_hir(source);
+    let (hir_blocks, _, _, _) = hir.into_parts();
+    assert_eq!(hir_blocks.len(), 3);
+    let crate::hir::Block::Table(hir_table) =
+        hir_blocks.into_iter().nth(1).expect("middle HIR block")
+    else {
+        panic!("middle HIR block was not a table");
+    };
+    let (hir_columns, _, _, _) = hir_table.into_parts();
+    assert_eq!(hir_columns.len(), 3);
+    assert_eq!(
+        hir_columns[0].into_parts(),
+        (1, 1, crate::hir::LengthUnit::Inches)
+    );
+
+    let mir = HirLower::new(lower_hir(source)).lower();
+    let (section, styles, numbering, _, _) = mir.into_parts();
+    assert!(!styles.includes_headings());
+    assert!(numbering.into_parts().0.is_empty());
+    let (story, _) = section.into_parts();
+    let mut blocks = story.into_blocks().into_iter();
+    assert!(matches!(blocks.next(), Some(MirBlock::Paragraph(_))));
+    let Some(MirBlock::Table(table)) = blocks.next() else {
+        panic!("middle MIR block was not a table");
+    };
+    assert!(matches!(blocks.next(), Some(MirBlock::Paragraph(_))));
+    assert!(blocks.next().is_none());
+
+    let (width, grid, header, rows, _) = table.into_parts();
+    assert_eq!(width.value(), 4_320);
+    assert_eq!(
+        grid.into_columns()
+            .into_iter()
+            .map(super::Twips::value)
+            .collect::<Vec<_>>(),
+        [1_440, 1_440, 1_440]
+    );
+    let (header_cells, _) = header.expect("MIR header row").into_parts();
+    assert_eq!(header_cells.len(), 3);
+    for cell in header_cells {
+        let (width, paragraph, _) = cell.into_parts();
+        assert_eq!(width.value(), 1_440);
+        assert_eq!(paragraph.into_parts().3, ParagraphSyntaxOrigin::TableCell);
+    }
+    assert_eq!(rows.len(), 1);
 }
 
 fn lower_hir(source: &str) -> hir::Document {

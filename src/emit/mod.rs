@@ -8,8 +8,9 @@ use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, DateTime, ZipWriter};
 
 use crate::lir::{
-    BuiltinParagraphStyle, NumberingKind, PackagePlan, Part, PartBody, PartId, PartKind,
-    RelationshipSource, RelationshipTarget, WordDocument, WordNumbering, WordStyles,
+    BuiltinParagraphStyle, DocumentBlock, NumberingKind, PackagePlan, Paragraph, Part, PartBody,
+    PartId, PartKind, RelationshipSource, RelationshipTarget, Table, TableRow, WordDocument,
+    WordNumbering, WordStyles,
 };
 
 const CONTENT_TYPES_ENTRY: &str = "[Content_Types].xml";
@@ -197,67 +198,140 @@ where
         xml.write_event(Event::Start(root))?;
         xml.write_event(Event::Start(BytesStart::new("w:body")))?;
 
-        for paragraph in document.paragraphs() {
-            xml.write_event(Event::Start(BytesStart::new("w:p")))?;
-            let properties = paragraph.properties();
-            if properties.style().is_some()
-                || properties.outline_level().is_some()
-                || properties.numbering().is_some()
-                || properties.keeps_with_next()
-                || properties.keeps_together()
-            {
-                xml.write_event(Event::Start(BytesStart::new("w:pPr")))?;
-                if let Some(BuiltinParagraphStyle::Heading(level)) = properties.style() {
-                    let style_id = format!("Heading{level}");
-                    Self::write_empty_value(&mut xml, "w:pStyle", style_id.as_str())?;
+        for block in document.blocks() {
+            match block {
+                DocumentBlock::Paragraph(paragraph) => {
+                    Self::write_paragraph(&mut xml, paragraph)?;
                 }
-                if properties.keeps_with_next() {
-                    xml.write_event(Event::Empty(BytesStart::new("w:keepNext")))?;
-                }
-                if properties.keeps_together() {
-                    xml.write_event(Event::Empty(BytesStart::new("w:keepLines")))?;
-                }
-                if let Some(numbering) = properties.numbering() {
-                    xml.write_event(Event::Start(BytesStart::new("w:numPr")))?;
-                    let level = numbering.level().value().to_string();
-                    Self::write_empty_value(&mut xml, "w:ilvl", level.as_str())?;
-                    let number_id = numbering.number_id().value().to_string();
-                    Self::write_empty_value(&mut xml, "w:numId", number_id.as_str())?;
-                    xml.write_event(Event::End(BytesEnd::new("w:numPr")))?;
-                }
-                if let Some(level) = properties.outline_level() {
-                    let level = level.value().to_string();
-                    Self::write_empty_value(&mut xml, "w:outlineLvl", level.as_str())?;
-                }
-                xml.write_event(Event::End(BytesEnd::new("w:pPr")))?;
+                DocumentBlock::Table(table) => Self::write_table(&mut xml, table)?,
             }
-            for run in paragraph.runs() {
-                xml.write_event(Event::Start(BytesStart::new("w:r")))?;
-                if run.is_bold() || run.is_italic() {
-                    xml.write_event(Event::Start(BytesStart::new("w:rPr")))?;
-                    if run.is_bold() {
-                        xml.write_event(Event::Empty(BytesStart::new("w:b")))?;
-                    }
-                    if run.is_italic() {
-                        xml.write_event(Event::Empty(BytesStart::new("w:i")))?;
-                    }
-                    xml.write_event(Event::End(BytesEnd::new("w:rPr")))?;
-                }
-
-                let mut text = BytesStart::new("w:t");
-                if run.text().preserves_space() {
-                    text.push_attribute(("xml:space", "preserve"));
-                }
-                xml.write_event(Event::Start(text))?;
-                xml.write_event(Event::Text(BytesText::new(run.text().as_str())))?;
-                xml.write_event(Event::End(BytesEnd::new("w:t")))?;
-                xml.write_event(Event::End(BytesEnd::new("w:r")))?;
-            }
-            xml.write_event(Event::End(BytesEnd::new("w:p")))?;
         }
 
         xml.write_event(Event::End(BytesEnd::new("w:body")))?;
         xml.write_event(Event::End(BytesEnd::new("w:document")))?;
+        Ok(())
+    }
+
+    fn write_paragraph<T: Write>(
+        xml: &mut Writer<T>,
+        paragraph: &Paragraph,
+    ) -> Result<(), EmitError> {
+        xml.write_event(Event::Start(BytesStart::new("w:p")))?;
+        let properties = paragraph.properties();
+        if properties.style().is_some()
+            || properties.outline_level().is_some()
+            || properties.numbering().is_some()
+            || properties.keeps_with_next()
+            || properties.keeps_together()
+        {
+            xml.write_event(Event::Start(BytesStart::new("w:pPr")))?;
+            if let Some(BuiltinParagraphStyle::Heading(level)) = properties.style() {
+                let style_id = format!("Heading{level}");
+                Self::write_empty_value(xml, "w:pStyle", style_id.as_str())?;
+            }
+            if properties.keeps_with_next() {
+                xml.write_event(Event::Empty(BytesStart::new("w:keepNext")))?;
+            }
+            if properties.keeps_together() {
+                xml.write_event(Event::Empty(BytesStart::new("w:keepLines")))?;
+            }
+            if let Some(numbering) = properties.numbering() {
+                xml.write_event(Event::Start(BytesStart::new("w:numPr")))?;
+                let level = numbering.level().value().to_string();
+                Self::write_empty_value(xml, "w:ilvl", level.as_str())?;
+                let number_id = numbering.number_id().value().to_string();
+                Self::write_empty_value(xml, "w:numId", number_id.as_str())?;
+                xml.write_event(Event::End(BytesEnd::new("w:numPr")))?;
+            }
+            if let Some(level) = properties.outline_level() {
+                let level = level.value().to_string();
+                Self::write_empty_value(xml, "w:outlineLvl", level.as_str())?;
+            }
+            xml.write_event(Event::End(BytesEnd::new("w:pPr")))?;
+        }
+        for run in paragraph.runs() {
+            xml.write_event(Event::Start(BytesStart::new("w:r")))?;
+            if run.is_bold() || run.is_italic() {
+                xml.write_event(Event::Start(BytesStart::new("w:rPr")))?;
+                if run.is_bold() {
+                    xml.write_event(Event::Empty(BytesStart::new("w:b")))?;
+                }
+                if run.is_italic() {
+                    xml.write_event(Event::Empty(BytesStart::new("w:i")))?;
+                }
+                xml.write_event(Event::End(BytesEnd::new("w:rPr")))?;
+            }
+
+            let mut text = BytesStart::new("w:t");
+            if run.text().preserves_space() {
+                text.push_attribute(("xml:space", "preserve"));
+            }
+            xml.write_event(Event::Start(text))?;
+            xml.write_event(Event::Text(BytesText::new(run.text().as_str())))?;
+            xml.write_event(Event::End(BytesEnd::new("w:t")))?;
+            xml.write_event(Event::End(BytesEnd::new("w:r")))?;
+        }
+        xml.write_event(Event::End(BytesEnd::new("w:p")))?;
+        Ok(())
+    }
+
+    fn write_table<T: Write>(xml: &mut Writer<T>, table: &Table) -> Result<(), EmitError> {
+        xml.write_event(Event::Start(BytesStart::new("w:tbl")))?;
+
+        xml.write_event(Event::Start(BytesStart::new("w:tblPr")))?;
+        let width = table.width().value().to_string();
+        let mut table_width = BytesStart::new("w:tblW");
+        table_width.push_attribute(("w:w", width.as_str()));
+        table_width.push_attribute(("w:type", "dxa"));
+        xml.write_event(Event::Empty(table_width))?;
+        let mut layout = BytesStart::new("w:tblLayout");
+        layout.push_attribute(("w:type", "fixed"));
+        xml.write_event(Event::Empty(layout))?;
+        xml.write_event(Event::End(BytesEnd::new("w:tblPr")))?;
+
+        xml.write_event(Event::Start(BytesStart::new("w:tblGrid")))?;
+        for column in table.grid().columns() {
+            let width = column.value().to_string();
+            let mut grid_column = BytesStart::new("w:gridCol");
+            grid_column.push_attribute(("w:w", width.as_str()));
+            xml.write_event(Event::Empty(grid_column))?;
+        }
+        xml.write_event(Event::End(BytesEnd::new("w:tblGrid")))?;
+
+        if let Some(header) = table.header() {
+            Self::write_table_row(xml, header, true)?;
+        }
+        for row in table.rows() {
+            Self::write_table_row(xml, row, false)?;
+        }
+        xml.write_event(Event::End(BytesEnd::new("w:tbl")))?;
+        Ok(())
+    }
+
+    fn write_table_row<T: Write>(
+        xml: &mut Writer<T>,
+        row: &TableRow,
+        is_header: bool,
+    ) -> Result<(), EmitError> {
+        xml.write_event(Event::Start(BytesStart::new("w:tr")))?;
+        if is_header {
+            xml.write_event(Event::Start(BytesStart::new("w:trPr")))?;
+            xml.write_event(Event::Empty(BytesStart::new("w:tblHeader")))?;
+            xml.write_event(Event::End(BytesEnd::new("w:trPr")))?;
+        }
+        for cell in row.cells() {
+            xml.write_event(Event::Start(BytesStart::new("w:tc")))?;
+            xml.write_event(Event::Start(BytesStart::new("w:tcPr")))?;
+            let width = cell.width().value().to_string();
+            let mut cell_width = BytesStart::new("w:tcW");
+            cell_width.push_attribute(("w:w", width.as_str()));
+            cell_width.push_attribute(("w:type", "dxa"));
+            xml.write_event(Event::Empty(cell_width))?;
+            xml.write_event(Event::End(BytesEnd::new("w:tcPr")))?;
+            Self::write_paragraph(xml, cell.paragraph())?;
+            xml.write_event(Event::End(BytesEnd::new("w:tc")))?;
+        }
+        xml.write_event(Event::End(BytesEnd::new("w:tr")))?;
         Ok(())
     }
 

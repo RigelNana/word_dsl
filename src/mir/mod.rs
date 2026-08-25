@@ -6,8 +6,8 @@ mod run;
 mod tests;
 
 pub(crate) use document::{
-    BuiltinParagraphStyle, Document, Paragraph, ParagraphProperties, Section, Story,
-    WordStyleCatalog,
+    Block, BuiltinParagraphStyle, Document, Paragraph, ParagraphProperties, Section, Story, Table,
+    TableCell, TableGrid, TableRow, Twips, WordStyleCatalog,
 };
 pub(crate) use lower::HirLower;
 pub(crate) use numbering::{NumberingCatalog, NumberingKind, NumberingReference};

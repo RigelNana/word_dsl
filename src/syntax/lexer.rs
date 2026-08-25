@@ -28,6 +28,7 @@ impl Token {
 enum Mode {
     LineStart,
     SyntaxLine,
+    Expression,
     ParagraphText,
 }
 
@@ -35,6 +36,7 @@ pub(super) struct Lexer<'source> {
     source: &'source str,
     cursor: usize,
     mode: Mode,
+    expression_parenthesis_depth: u32,
     tokens: Vec<Token>,
 }
 
@@ -44,6 +46,7 @@ impl<'source> Lexer<'source> {
             source,
             cursor: 0,
             mode: Mode::LineStart,
+            expression_parenthesis_depth: 0,
             tokens: Vec::new(),
         }
     }
@@ -53,6 +56,7 @@ impl<'source> Lexer<'source> {
             match self.mode {
                 Mode::LineStart => self.lex_line_start(),
                 Mode::SyntaxLine => self.lex_syntax_line(),
+                Mode::Expression => self.lex_expression(),
                 Mode::ParagraphText => self.lex_paragraph_text(),
             }
         }
@@ -142,6 +146,7 @@ impl<'source> Lexer<'source> {
             || Self::has_complete_shape(content, "heading", '(')
             || Self::has_complete_shape(content, "list", '(')
             || Self::has_complete_shape(content, "item", '[')
+            || Self::has_complete_shape(content, "table", '(')
             || content.starts_with('}')
         {
             self.mode = Mode::SyntaxLine;
@@ -165,7 +170,11 @@ impl<'source> Lexer<'source> {
                 self.mode = Mode::ParagraphText;
             }
             ']' => self.push_character(SyntaxKind::RightBracket, start, character),
-            '(' => self.push_character(SyntaxKind::LeftParen, start, character),
+            '(' => {
+                self.push_character(SyntaxKind::LeftParen, start, character);
+                self.expression_parenthesis_depth = 1;
+                self.mode = Mode::Expression;
+            }
             ')' => self.push_character(SyntaxKind::RightParen, start, character),
             ':' => self.push_character(SyntaxKind::Colon, start, character),
             ',' => self.push_character(SyntaxKind::Comma, start, character),
@@ -208,12 +217,139 @@ impl<'source> Lexer<'source> {
                     "heading" => SyntaxKind::HeadingKeyword,
                     "list" => SyntaxKind::ListKeyword,
                     "item" => SyntaxKind::ItemKeyword,
+                    "table" => SyntaxKind::TableKeyword,
                     _ => SyntaxKind::Identifier,
                 };
                 self.push_range(kind, start);
             }
             _ => self.push_character(SyntaxKind::ErrorToken, start, character),
         }
+    }
+
+    fn lex_expression(&mut self) {
+        let Some(character) = self.current_character() else {
+            return;
+        };
+        let start = self.cursor;
+        match character {
+            '\n' | '\r' => self.lex_newline_preserving(Mode::Expression),
+            '(' => {
+                self.push_character(SyntaxKind::LeftParen, start, character);
+                self.expression_parenthesis_depth += 1;
+            }
+            ')' => {
+                self.push_character(SyntaxKind::RightParen, start, character);
+                self.expression_parenthesis_depth -= 1;
+                if self.expression_parenthesis_depth == 0 {
+                    self.mode = Mode::SyntaxLine;
+                }
+            }
+            '[' => self.push_character(SyntaxKind::LeftBracket, start, character),
+            ']' => self.push_character(SyntaxKind::RightBracket, start, character),
+            ':' => self.push_character(SyntaxKind::Colon, start, character),
+            ',' => self.push_character(SyntaxKind::Comma, start, character),
+            '-' => self.push_character(SyntaxKind::Minus, start, character),
+            '\'' | '"' => self.lex_string_literal(character),
+            '/' if self.source[start..].starts_with("//") => {
+                self.cursor = self.line_end();
+                self.push_range(SyntaxKind::LineComment, start);
+            }
+            character if Self::is_horizontal_whitespace(character) => {
+                self.advance_character();
+                while self
+                    .current_character()
+                    .is_some_and(Self::is_horizontal_whitespace)
+                {
+                    self.advance_character();
+                }
+                self.push_range(SyntaxKind::Whitespace, start);
+            }
+            character if character.is_ascii_digit() => self.lex_expression_number(),
+            character if Self::is_identifier_start(character) => {
+                self.advance_character();
+                while self
+                    .current_character()
+                    .is_some_and(Self::is_identifier_continue)
+                {
+                    self.advance_character();
+                }
+                self.push_range(SyntaxKind::Identifier, start);
+            }
+            _ => self.push_character(SyntaxKind::ErrorToken, start, character),
+        }
+    }
+
+    fn lex_expression_number(&mut self) {
+        let start = self.cursor;
+        while self
+            .current_character()
+            .is_some_and(|character| character.is_ascii_digit())
+        {
+            self.advance_character();
+        }
+        let mut decimal = false;
+        if self.source[self.cursor..].starts_with('.')
+            && self.source[self.cursor + 1..]
+                .chars()
+                .next()
+                .is_some_and(|character| character.is_ascii_digit())
+        {
+            decimal = true;
+            self.advance_character();
+            while self
+                .current_character()
+                .is_some_and(|character| character.is_ascii_digit())
+            {
+                self.advance_character();
+            }
+        }
+
+        let unit_start = self.cursor;
+        while self
+            .current_character()
+            .is_some_and(|character| character.is_ascii_alphabetic())
+        {
+            self.advance_character();
+        }
+        if self.source[self.cursor..].starts_with('%') {
+            self.advance_character();
+        }
+        let unit = &self.source[unit_start..self.cursor];
+        if matches!(unit, "pt" | "mm" | "cm" | "in" | "%") {
+            self.push_range(SyntaxKind::LengthLiteral, start);
+        } else {
+            self.cursor = unit_start;
+            self.push_range(
+                if decimal {
+                    SyntaxKind::DecimalLiteral
+                } else {
+                    SyntaxKind::IntegerLiteral
+                },
+                start,
+            );
+        }
+    }
+
+    fn lex_string_literal(&mut self, quote: char) {
+        let start = self.cursor;
+        self.advance_character();
+        let mut escaped = false;
+        while let Some(character) = self.current_character() {
+            if Self::is_newline(character) {
+                self.push_range(SyntaxKind::ErrorToken, start);
+                return;
+            }
+            self.advance_character();
+            if escaped {
+                escaped = false;
+            } else if character == '\\' {
+                escaped = true;
+            } else if character == quote {
+                self.push_range(SyntaxKind::StringLiteral, start);
+                return;
+            }
+        }
+        self.push_range(SyntaxKind::ErrorToken, start);
     }
 
     fn lex_paragraph_text(&mut self) {
@@ -248,6 +384,10 @@ impl<'source> Lexer<'source> {
     }
 
     fn lex_newline(&mut self) {
+        self.lex_newline_preserving(Mode::LineStart);
+    }
+
+    fn lex_newline_preserving(&mut self, next_mode: Mode) {
         let start = self.cursor;
         let Some(character) = self.current_character() else {
             return;
@@ -257,7 +397,7 @@ impl<'source> Lexer<'source> {
             self.cursor += '\n'.len_utf8();
         }
         self.push_range(SyntaxKind::Newline, start);
-        self.mode = Mode::LineStart;
+        self.mode = next_mode;
     }
 
     fn push_character(&mut self, kind: SyntaxKind, start: usize, character: char) {

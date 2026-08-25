@@ -31,6 +31,7 @@ pub(crate) enum Block {
     Paragraph(Paragraph),
     Heading(Heading),
     List(ListBlock),
+    Table(Table),
     Prose(ProseParagraph),
 }
 
@@ -40,6 +41,7 @@ impl Block {
             SyntaxKind::Paragraph => Some(Self::Paragraph(Paragraph { syntax })),
             SyntaxKind::Heading => Some(Self::Heading(Heading { syntax })),
             SyntaxKind::List => Some(Self::List(ListBlock { syntax })),
+            SyntaxKind::Table => Some(Self::Table(Table { syntax })),
             SyntaxKind::ProseParagraph => Some(Self::Prose(ProseParagraph { syntax })),
             _ => None,
         }
@@ -110,14 +112,18 @@ impl ListBlock {
         if self.is_markdown() {
             return self.items().next().and_then(ListItem::marker_token);
         }
-        self.argument("kind").and_then(|argument| argument.value())
+        self.argument("kind")
+            .and_then(|argument| argument.value())
+            .and_then(|value| value.scalar_token())
     }
 
     pub(crate) fn start_token(&self) -> Option<SyntaxToken> {
         if self.is_markdown() {
             return self.items().next().and_then(ListItem::ordered_start_token);
         }
-        self.argument("start").and_then(|argument| argument.value())
+        self.argument("start")
+            .and_then(|argument| argument.value())
+            .and_then(|value| value.scalar_token())
     }
 
     pub(crate) fn items(&self) -> impl Iterator<Item = ListItem> + '_ {
@@ -173,7 +179,21 @@ impl ListItem {
     }
 }
 
-struct NamedArgument {
+pub(crate) struct Table {
+    syntax: SyntaxNode,
+}
+
+impl Table {
+    pub(crate) fn arguments(&self) -> impl Iterator<Item = NamedArgument> + '_ {
+        self.syntax.descendants().filter_map(NamedArgument::cast)
+    }
+
+    pub(crate) fn origin(&self) -> SourceSpan {
+        SourceSpan::from_range(self.syntax.text_range())
+    }
+}
+
+pub(crate) struct NamedArgument {
     syntax: SyntaxNode,
 }
 
@@ -182,29 +202,78 @@ impl NamedArgument {
         (syntax.kind() == SyntaxKind::NamedArgument).then_some(Self { syntax })
     }
 
-    fn name(&self) -> Option<SyntaxToken> {
+    pub(crate) fn name(&self) -> Option<SyntaxToken> {
         self.syntax
             .children_with_tokens()
             .filter_map(|element| element.into_token())
             .find(|token| token.kind() == SyntaxKind::Identifier)
     }
 
-    fn value(&self) -> Option<SyntaxToken> {
-        let mut saw_colon = false;
+    pub(crate) fn value(&self) -> Option<Expression> {
+        self.syntax.children().find_map(Expression::cast)
+    }
+
+    pub(crate) fn origin(&self) -> SourceSpan {
+        SourceSpan::from_range(self.syntax.text_range())
+    }
+}
+
+pub(crate) struct Expression {
+    syntax: SyntaxNode,
+}
+
+impl Expression {
+    fn cast(syntax: SyntaxNode) -> Option<Self> {
+        (syntax.kind() == SyntaxKind::Expression).then_some(Self { syntax })
+    }
+
+    pub(crate) fn scalar_token(&self) -> Option<SyntaxToken> {
         self.syntax
             .children_with_tokens()
             .filter_map(|element| element.into_token())
             .find(|token| {
-                if token.kind() == SyntaxKind::Colon {
-                    saw_colon = true;
-                    return false;
-                }
-                saw_colon
-                    && matches!(
-                        token.kind(),
-                        SyntaxKind::Identifier | SyntaxKind::IntegerLiteral
-                    )
+                matches!(
+                    token.kind(),
+                    SyntaxKind::Identifier
+                        | SyntaxKind::IntegerLiteral
+                        | SyntaxKind::DecimalLiteral
+                        | SyntaxKind::StringLiteral
+                        | SyntaxKind::LengthLiteral
+                )
             })
+    }
+
+    pub(crate) fn is_negative(&self) -> bool {
+        self.syntax
+            .children_with_tokens()
+            .filter_map(|element| element.into_token())
+            .any(|token| token.kind() == SyntaxKind::Minus)
+    }
+
+    pub(crate) fn list(&self) -> Option<ListExpression> {
+        self.syntax.children().find_map(ListExpression::cast)
+    }
+
+    pub(crate) fn origin(&self) -> SourceSpan {
+        SourceSpan::from_range(self.syntax.text_range())
+    }
+}
+
+pub(crate) struct ListExpression {
+    syntax: SyntaxNode,
+}
+
+impl ListExpression {
+    fn cast(syntax: SyntaxNode) -> Option<Self> {
+        (syntax.kind() == SyntaxKind::ListExpression).then_some(Self { syntax })
+    }
+
+    pub(crate) fn items(&self) -> impl Iterator<Item = Expression> + '_ {
+        self.syntax.children().filter_map(Expression::cast)
+    }
+
+    pub(crate) fn origin(&self) -> SourceSpan {
+        SourceSpan::from_range(self.syntax.text_range())
     }
 }
 

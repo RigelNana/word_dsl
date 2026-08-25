@@ -32,6 +32,7 @@ impl Document {
 pub(crate) enum Block {
     Paragraph(Paragraph),
     List(ListBlock),
+    Table(Table),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -97,6 +98,96 @@ pub(crate) struct ListItem {
 }
 
 impl ListItem {
+    pub(crate) const fn new(content: InlineSequence, origin: SourceSpan) -> Self {
+        Self { content, origin }
+    }
+
+    pub(crate) fn into_parts(self) -> (InlineSequence, SourceSpan) {
+        (self.content, self.origin)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum LengthUnit {
+    Points,
+    Millimeters,
+    Centimeters,
+    Inches,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct Length {
+    numerator: u128,
+    denominator: u128,
+    unit: LengthUnit,
+}
+
+impl Length {
+    pub(crate) const fn from_validated(
+        numerator: u128,
+        denominator: u128,
+        unit: LengthUnit,
+    ) -> Self {
+        Self {
+            numerator,
+            denominator,
+            unit,
+        }
+    }
+
+    pub(crate) const fn into_parts(self) -> (u128, u128, LengthUnit) {
+        (self.numerator, self.denominator, self.unit)
+    }
+}
+
+pub(crate) struct Table {
+    columns: Vec<Length>,
+    header: Option<TableRow>,
+    rows: Vec<TableRow>,
+    origin: SourceSpan,
+}
+
+impl Table {
+    pub(crate) const fn new(
+        columns: Vec<Length>,
+        header: Option<TableRow>,
+        rows: Vec<TableRow>,
+        origin: SourceSpan,
+    ) -> Self {
+        Self {
+            columns,
+            header,
+            rows,
+            origin,
+        }
+    }
+
+    pub(crate) fn into_parts(self) -> (Vec<Length>, Option<TableRow>, Vec<TableRow>, SourceSpan) {
+        (self.columns, self.header, self.rows, self.origin)
+    }
+}
+
+pub(crate) struct TableRow {
+    cells: Vec<TableCell>,
+    origin: SourceSpan,
+}
+
+impl TableRow {
+    pub(crate) const fn new(cells: Vec<TableCell>, origin: SourceSpan) -> Self {
+        Self { cells, origin }
+    }
+
+    pub(crate) fn into_parts(self) -> (Vec<TableCell>, SourceSpan) {
+        (self.cells, self.origin)
+    }
+}
+
+pub(crate) struct TableCell {
+    content: InlineSequence,
+    origin: SourceSpan,
+}
+
+impl TableCell {
     pub(crate) const fn new(content: InlineSequence, origin: SourceSpan) -> Self {
         Self { content, origin }
     }

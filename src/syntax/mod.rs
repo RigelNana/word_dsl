@@ -7,7 +7,8 @@ mod tests;
 use rowan::{GreenNode, Language, SyntaxKind as RawSyntaxKind};
 
 pub(crate) use ast::{
-    Block, Document, Heading, Inline, InlineSequence, ListBlock, Paragraph, ProseParagraph,
+    Block, Document, Expression, Heading, Inline, InlineSequence, ListBlock, Paragraph,
+    ProseParagraph, Table,
 };
 use lexer::Lexer;
 use parser::Parser;
@@ -65,6 +66,14 @@ impl Language for WordLanguage {
             39 => SyntaxKind::ItemKeyword,
             40 => SyntaxKind::UnorderedListMarker,
             41 => SyntaxKind::Dot,
+            42 => SyntaxKind::Table,
+            43 => SyntaxKind::TableKeyword,
+            44 => SyntaxKind::Expression,
+            45 => SyntaxKind::ListExpression,
+            46 => SyntaxKind::StringLiteral,
+            47 => SyntaxKind::LengthLiteral,
+            48 => SyntaxKind::DecimalLiteral,
+            49 => SyntaxKind::Minus,
             _ => unreachable!("green trees contain only Word DSL syntax kinds"),
         }
     }
@@ -119,6 +128,14 @@ pub(crate) enum SyntaxKind {
     ItemKeyword,
     UnorderedListMarker,
     Dot,
+    Table,
+    TableKeyword,
+    Expression,
+    ListExpression,
+    StringLiteral,
+    LengthLiteral,
+    DecimalLiteral,
+    Minus,
 }
 
 impl SyntaxKind {
@@ -166,6 +183,14 @@ impl SyntaxKind {
             Self::ItemKeyword => "`item`",
             Self::UnorderedListMarker => "`-`",
             Self::Dot => "`.`",
+            Self::Table => "table",
+            Self::TableKeyword => "`table`",
+            Self::Expression => "expression",
+            Self::ListExpression => "list expression",
+            Self::StringLiteral => "string literal",
+            Self::LengthLiteral => "length literal",
+            Self::DecimalLiteral => "decimal literal",
+            Self::Minus => "`-`",
         }
     }
 }

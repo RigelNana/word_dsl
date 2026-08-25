@@ -2,8 +2,8 @@ use crate::core;
 use crate::source::ParagraphSyntaxOrigin;
 
 use super::{
-    Block, Document, Inline, InlineSequence, ListBlock, ListItem, ListKind, ListStart,
-    OutlineLevel, Paragraph, ParagraphRole, TextFragment,
+    Block, Document, Inline, InlineSequence, Length, LengthUnit, ListBlock, ListItem, ListKind,
+    ListStart, OutlineLevel, Paragraph, ParagraphRole, Table, TableCell, TableRow, TextFragment,
 };
 
 pub(crate) struct CoreLower {
@@ -60,11 +60,46 @@ impl CoreLower {
                         syntax,
                     ))
                 }
+                core::Block::Table(table) => {
+                    let (columns, header, rows, origin) = table.into_parts();
+                    let columns = columns
+                        .into_iter()
+                        .map(|length| {
+                            let (numerator, denominator, unit) = length.into_parts();
+                            let unit = match unit {
+                                core::LengthUnit::Points => LengthUnit::Points,
+                                core::LengthUnit::Millimeters => LengthUnit::Millimeters,
+                                core::LengthUnit::Centimeters => LengthUnit::Centimeters,
+                                core::LengthUnit::Inches => LengthUnit::Inches,
+                            };
+                            Length::from_validated(numerator, denominator, unit)
+                        })
+                        .collect();
+                    Block::Table(Table::new(
+                        columns,
+                        header.map(Self::lower_table_row),
+                        rows.into_iter().map(Self::lower_table_row).collect(),
+                        origin,
+                    ))
+                }
             })
             .collect();
         Document::new(blocks, origin, section_origin, syntax)
     }
 
+    fn lower_table_row(row: core::TableRow) -> TableRow {
+        let (cells, origin) = row.into_parts();
+        TableRow::new(
+            cells
+                .into_iter()
+                .map(|cell| {
+                    let (content, origin) = cell.into_parts();
+                    TableCell::new(Self::lower_inline_sequence(content), origin)
+                })
+                .collect(),
+            origin,
+        )
+    }
     fn lower_inline_sequence(sequence: core::InlineSequence) -> InlineSequence {
         InlineSequence::new(
             sequence

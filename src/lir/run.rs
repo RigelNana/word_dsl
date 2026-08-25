@@ -1,6 +1,6 @@
 use crate::source::{ParagraphSyntaxOrigin, SourceSpan};
 
-use super::{NumberingReference, Text, WordField};
+use super::{NumberingReference, SectionProperties, Text, WordField};
 
 /// A validated WordprocessingML text run.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -118,6 +118,7 @@ pub(crate) struct ParagraphProperties {
     numbering: Option<NumberingReference>,
     keep_with_next: bool,
     keep_together: bool,
+    section: Option<SectionProperties>,
 }
 
 impl ParagraphProperties {
@@ -128,6 +129,7 @@ impl ParagraphProperties {
             numbering: None,
             keep_with_next: false,
             keep_together: false,
+            section: None,
         }
     }
 
@@ -144,6 +146,7 @@ impl ParagraphProperties {
             numbering,
             keep_with_next,
             keep_together,
+            section: None,
         }
     }
 
@@ -165,6 +168,14 @@ impl ParagraphProperties {
 
     pub(crate) const fn keeps_together(self) -> bool {
         self.keep_together
+    }
+    pub(crate) const fn section(self) -> Option<SectionProperties> {
+        self.section
+    }
+
+    pub(crate) const fn with_section(mut self, section: SectionProperties) -> Self {
+        self.section = Some(section);
+        self
     }
 }
 
@@ -208,6 +219,18 @@ impl Paragraph {
                 span: origin,
                 syntax,
             }),
+        }
+    }
+    pub(crate) fn with_section_properties(mut self, section: SectionProperties) -> Self {
+        self.properties = self.properties.with_section(section);
+        self
+    }
+
+    pub(crate) fn generated_section_boundary(section: SectionProperties) -> Self {
+        Self {
+            runs: vec![Run::new(Text::empty())],
+            properties: ParagraphProperties::new().with_section(section),
+            origin: None,
         }
     }
 

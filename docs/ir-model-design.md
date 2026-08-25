@@ -981,6 +981,8 @@ SectionPlan {
 
 最后一个 section 在 MIR 中仍有显式计划；MIR → LIR 决定它进入 body 末尾而不是段落属性。
 
+当前 v0.7 narrow slice 保留上述 placement invariant，但只实现其可执行子集：Core `Section` 持有 `PageSetup`/`ColumnCount` 与 scoped block；HIR 把 A4 和统一 margin 展开为四边 semantic `Length`；MIR `SectionPropertiesPlan` 固化 Word page twips、必需的 header/footer/gutter 距离、等宽栏数和 `NextPage`；LIR 非末节把 section properties 附到边界 paragraph，末节单独保存在 `WordDocument` body 末尾。隐式 consumer-default section 不生成 `w:sectPr`，因此不改变旧的最小包。
+
 ## 11. MIR Definition Plane
 
 ### 11.1 WordStyleCatalog

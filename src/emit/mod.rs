@@ -10,8 +10,8 @@ use zip::{CompressionMethod, DateTime, ZipWriter};
 use crate::lir::{
     BuiltinParagraphStyle, CoreProperties, DocumentBlock, FieldRepresentation, InlineImage,
     NumberingKind, PackagePlan, Paragraph, Part, PartBody, PartId, PartKind, RelationshipSource,
-    RelationshipTarget, Run, Table, TableRow, Text, WordDocument, WordField, WordNumbering,
-    WordSettings, WordStyles,
+    RelationshipTarget, Run, SectionBreakKind, SectionProperties, Table, TableRow, Text,
+    WordDocument, WordField, WordNumbering, WordSettings, WordStyles,
 };
 
 const CONTENT_TYPES_ENTRY: &str = "[Content_Types].xml";
@@ -288,6 +288,9 @@ where
                 }
             }
         }
+        if let Some(section) = document.final_section() {
+            Self::write_section_properties(&mut xml, section)?;
+        }
 
         xml.write_event(Event::End(BytesEnd::new("w:body")))?;
         xml.write_event(Event::End(BytesEnd::new("w:document")))?;
@@ -305,6 +308,7 @@ where
             || properties.numbering().is_some()
             || properties.keeps_with_next()
             || properties.keeps_together()
+            || properties.section().is_some()
         {
             xml.write_event(Event::Start(BytesStart::new("w:pPr")))?;
             if let Some(BuiltinParagraphStyle::Heading(level)) = properties.style() {
@@ -329,6 +333,9 @@ where
                 let level = level.value().to_string();
                 Self::write_empty_value(xml, "w:outlineLvl", level.as_str())?;
             }
+            if let Some(section) = properties.section() {
+                Self::write_section_properties(xml, section)?;
+            }
             xml.write_event(Event::End(BytesEnd::new("w:pPr")))?;
         }
         for run in paragraph.runs() {
@@ -337,6 +344,50 @@ where
         xml.write_event(Event::End(BytesEnd::new("w:p")))?;
         Ok(())
     }
+    fn write_section_properties<T: Write>(
+        xml: &mut Writer<T>,
+        properties: SectionProperties,
+    ) -> io::Result<()> {
+        xml.write_event(Event::Start(BytesStart::new("w:sectPr")))?;
+        if let Some(SectionBreakKind::NextPage) = properties.break_kind() {
+            Self::write_empty_value(xml, "w:type", "nextPage")?;
+        }
+        if let Some(page) = properties.page() {
+            let size = page.size();
+            let width = size.width().value().to_string();
+            let height = size.height().value().to_string();
+            let mut element = BytesStart::new("w:pgSz");
+            element.push_attribute(("w:w", width.as_str()));
+            element.push_attribute(("w:h", height.as_str()));
+            xml.write_event(Event::Empty(element))?;
+
+            let margins = page.margins();
+            let top = margins.top().value().to_string();
+            let right = margins.right().value().to_string();
+            let bottom = margins.bottom().value().to_string();
+            let left = margins.left().value().to_string();
+            let header = margins.header().value().to_string();
+            let footer = margins.footer().value().to_string();
+            let gutter = margins.gutter().value().to_string();
+            let mut element = BytesStart::new("w:pgMar");
+            element.push_attribute(("w:top", top.as_str()));
+            element.push_attribute(("w:right", right.as_str()));
+            element.push_attribute(("w:bottom", bottom.as_str()));
+            element.push_attribute(("w:left", left.as_str()));
+            element.push_attribute(("w:header", header.as_str()));
+            element.push_attribute(("w:footer", footer.as_str()));
+            element.push_attribute(("w:gutter", gutter.as_str()));
+            xml.write_event(Event::Empty(element))?;
+        }
+        if let Some(columns) = properties.columns() {
+            let count = columns.count().to_string();
+            let mut element = BytesStart::new("w:cols");
+            element.push_attribute(("w:num", count.as_str()));
+            xml.write_event(Event::Empty(element))?;
+        }
+        xml.write_event(Event::End(BytesEnd::new("w:sectPr")))
+    }
+
     fn write_run<T: Write>(xml: &mut Writer<T>, run: &Run) -> Result<(), EmitError> {
         if let Some(field) = run.field() {
             return Self::write_field(xml, field, run);

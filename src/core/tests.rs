@@ -1,4 +1,4 @@
-use super::{Block, Inline, LengthUnit, SurfaceDesugar};
+use super::{Block, Inline, LengthUnit, PageSizePreset, SurfaceDesugar};
 use crate::DiagnosticCode;
 use crate::source::{DocumentSyntaxOrigin, HeadingSyntaxOrigin, ParagraphSyntaxOrigin};
 use crate::syntax::Parse;
@@ -15,14 +15,15 @@ fn prose_desugars_with_segmented_source_provenance() {
     let document = SurfaceDesugar::new(document, parse.metadata().collect())
         .lower()
         .expect("valid source desugars");
-    let (section, _, document_origin, document_syntax) = document.into_parts();
+    let (sections, _, document_origin, document_syntax) = document.into_parts();
+    let section = sections.into_iter().next().expect("one implicit section");
     assert_eq!(document_syntax, DocumentSyntaxOrigin::Implicit);
     assert_eq!(
         (document_origin.start(), document_origin.end()),
         (0, source.len() as u32)
     );
 
-    let (blocks, section_origin) = section.into_parts();
+    let (blocks, _, _, _, section_origin) = section.into_parts();
     assert_eq!(section_origin, document_origin);
     assert_eq!(blocks.len(), 1);
     let Some(Block::Paragraph(paragraph)) = blocks.into_iter().next() else {
@@ -71,14 +72,100 @@ fn explicit_surface_origin_survives_desugaring() {
     let document = SurfaceDesugar::new(document, parse.metadata().collect())
         .lower()
         .expect("valid source desugars");
-    let (section, _, _, document_syntax) = document.into_parts();
+    let (sections, _, _, document_syntax) = document.into_parts();
+    let section = sections.into_iter().next().expect("one explicit section");
     assert_eq!(document_syntax, DocumentSyntaxOrigin::Explicit);
-    let (blocks, _) = section.into_parts();
+    let (blocks, _, _, _, _) = section.into_parts();
     let Some(Block::Paragraph(paragraph)) = blocks.into_iter().next() else {
         panic!("explicit document had no paragraph");
     };
     let (_, _, paragraph_syntax) = paragraph.into_parts();
     assert_eq!(paragraph_syntax, ParagraphSyntaxOrigin::Explicit);
+}
+
+#[test]
+fn explicit_sections_desugar_to_typed_page_and_column_intent() {
+    let source = concat!(
+        "section(page: (size: a4, margin: 25mm), columns: 1) {\n",
+        "  paragraph [First]\n",
+        "}\n",
+        "section(page: (size: a4, margin: 20mm), columns: 2) {\n",
+        "  paragraph [Second]\n",
+        "}\n",
+    );
+    let parse = Parse::new(source);
+    assert!(parse.diagnostics().is_empty());
+    let document = SurfaceDesugar::new(
+        parse.document().expect("valid source has a document"),
+        parse.metadata().collect(),
+    )
+    .lower()
+    .expect("valid sections desugar");
+    let (sections, _, _, _) = document.into_parts();
+    assert_eq!(sections.len(), 2);
+
+    let mut sections = sections.into_iter();
+    let (first_blocks, first_page, first_columns, first_explicit, _) =
+        sections.next().expect("first section").into_parts();
+    assert_eq!(first_blocks.len(), 1);
+    assert!(first_explicit);
+    assert_eq!(first_columns.expect("first column count").value(), 1);
+    let first_page = first_page.expect("first section page setup");
+    let (size, margin) = first_page.into_parts();
+    assert_eq!(size, PageSizePreset::A4);
+    assert_eq!(margin.into_parts(), (25, 1, LengthUnit::Millimeters));
+
+    let (_, second_page, second_columns, second_explicit, _) =
+        sections.next().expect("second section").into_parts();
+    assert!(second_explicit);
+    assert_eq!(second_columns.expect("second column count").value(), 2);
+    let second_page = second_page.expect("second section page setup");
+    let (size, margin) = second_page.into_parts();
+    assert_eq!(size, PageSizePreset::A4);
+    assert_eq!(margin.into_parts(), (20, 1, LengthUnit::Millimeters));
+    assert!(sections.next().is_none());
+}
+
+#[test]
+fn invalid_section_shapes_report_stable_diagnostics() {
+    let cases = [
+        (
+            "section(columns: 0) {}\n",
+            DiagnosticCode::InvalidSectionArgument,
+        ),
+        (
+            "section(page: (size: letter, margin: 25mm)) {}\n",
+            DiagnosticCode::InvalidSectionArgument,
+        ),
+        (
+            "section(page: (size: a4, margin: 25mm), page: (size: a4, margin: 20mm)) {}\n",
+            DiagnosticCode::DuplicateSectionArgument,
+        ),
+        (
+            "paragraph [unscoped]\nsection { paragraph [scoped] }\n",
+            DiagnosticCode::MixedSectionContent,
+        ),
+    ];
+
+    for (source, expected_code) in cases {
+        let parse = Parse::new(source);
+        assert!(parse.diagnostics().is_empty());
+        let diagnostics = match SurfaceDesugar::new(
+            parse.document().expect("parsed source has a document"),
+            parse.metadata().collect(),
+        )
+        .lower()
+        {
+            Err(diagnostics) => diagnostics,
+            Ok(_) => panic!("invalid section source unexpectedly desugared"),
+        };
+        assert!(
+            diagnostics
+                .iter()
+                .any(|diagnostic| diagnostic.code() == expected_code),
+            "missing {expected_code:?} for {source:?}: {diagnostics:#?}"
+        );
+    }
 }
 
 #[test]
@@ -90,8 +177,12 @@ fn heading_forms_desugar_to_typed_core_headings() {
     let document = SurfaceDesugar::new(document, parse.metadata().collect())
         .lower()
         .expect("valid headings desugar");
-    let (section, _, _, _) = document.into_parts();
-    let (blocks, _) = section.into_parts();
+    let (sections, _, _, _) = document.into_parts();
+    let (blocks, _, _, _, _) = sections
+        .into_iter()
+        .next()
+        .expect("one implicit section")
+        .into_parts();
     let mut blocks = blocks.into_iter();
 
     let Some(Block::Heading(markdown)) = blocks.next() else {
@@ -133,8 +224,12 @@ fn fixed_table_desugars_to_word_independent_core_values() {
     )
     .lower()
     .expect("valid fixed table desugars");
-    let (section, _, _, _) = document.into_parts();
-    let (blocks, _) = section.into_parts();
+    let (sections, _, _, _) = document.into_parts();
+    let (blocks, _, _, _, _) = sections
+        .into_iter()
+        .next()
+        .expect("one implicit section")
+        .into_parts();
     let Some(Block::Table(table)) = blocks.into_iter().next() else {
         panic!("Core block was not a table");
     };

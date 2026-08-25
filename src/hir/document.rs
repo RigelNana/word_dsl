@@ -4,28 +4,25 @@ use super::{AssetCatalog, HirAssetId, InlineSequence, Metadata, TableOfContentsI
 
 pub(crate) struct Document {
     metadata: Option<Metadata>,
-    blocks: Vec<Block>,
+    sections: Vec<Section>,
     assets: AssetCatalog,
     origin: SourceSpan,
-    section_origin: SourceSpan,
     syntax: DocumentSyntaxOrigin,
 }
 
 impl Document {
     pub(crate) const fn new(
         metadata: Option<Metadata>,
-        blocks: Vec<Block>,
+        sections: Vec<Section>,
         assets: AssetCatalog,
         origin: SourceSpan,
-        section_origin: SourceSpan,
         syntax: DocumentSyntaxOrigin,
     ) -> Self {
         Self {
             metadata,
+            sections,
             assets,
-            blocks,
             origin,
-            section_origin,
             syntax,
         }
     }
@@ -33,21 +30,113 @@ impl Document {
     pub(crate) fn into_parts(
         self,
     ) -> (
-        Vec<Block>,
+        Vec<Section>,
         Option<Metadata>,
         AssetCatalog,
-        SourceSpan,
         SourceSpan,
         DocumentSyntaxOrigin,
     ) {
         (
-            self.blocks,
+            self.sections,
             self.metadata,
             self.assets,
             self.origin,
-            self.section_origin,
             self.syntax,
         )
+    }
+}
+
+pub(crate) struct Section {
+    blocks: Vec<Block>,
+    page: PageIntent,
+    columns: Option<ColumnCount>,
+    explicit: bool,
+    origin: SourceSpan,
+}
+
+impl Section {
+    pub(crate) const fn new(
+        blocks: Vec<Block>,
+        page: PageIntent,
+        columns: Option<ColumnCount>,
+        explicit: bool,
+        origin: SourceSpan,
+    ) -> Self {
+        Self {
+            blocks,
+            page,
+            columns,
+            explicit,
+            origin,
+        }
+    }
+
+    pub(crate) fn into_parts(
+        self,
+    ) -> (
+        Vec<Block>,
+        PageIntent,
+        Option<ColumnCount>,
+        bool,
+        SourceSpan,
+    ) {
+        (
+            self.blocks,
+            self.page,
+            self.columns,
+            self.explicit,
+            self.origin,
+        )
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum PageIntent {
+    ConsumerDefault,
+    Preset {
+        size: PageSizePreset,
+        margins: PageMargins,
+    },
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum PageSizePreset {
+    A4,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct PageMargins {
+    top: Length,
+    right: Length,
+    bottom: Length,
+    left: Length,
+}
+
+impl PageMargins {
+    pub(crate) const fn uniform(value: Length) -> Self {
+        Self {
+            top: value,
+            right: value,
+            bottom: value,
+            left: value,
+        }
+    }
+
+    pub(crate) const fn into_parts(self) -> (Length, Length, Length, Length) {
+        (self.top, self.right, self.bottom, self.left)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct ColumnCount(u16);
+
+impl ColumnCount {
+    pub(crate) const fn from_validated(value: u16) -> Self {
+        Self(value)
+    }
+
+    pub(crate) const fn value(self) -> u16 {
+        self.0
     }
 }
 

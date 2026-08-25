@@ -58,12 +58,42 @@ impl Document {
     pub(crate) fn blocks(&self) -> impl Iterator<Item = Block> + '_ {
         self.syntax.children().filter_map(Block::cast)
     }
+    pub(crate) fn sections(&self) -> impl Iterator<Item = Section> + '_ {
+        self.syntax.children().filter_map(Section::cast)
+    }
 
     pub(crate) fn is_explicit(&self) -> bool {
         self.syntax
             .children_with_tokens()
             .filter_map(|element| element.into_token())
             .any(|token| token.kind() == SyntaxKind::DocumentKeyword)
+    }
+
+    pub(crate) fn origin(&self) -> SourceSpan {
+        SourceSpan::from_range(self.syntax.text_range())
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct Section {
+    syntax: SyntaxNode,
+}
+
+impl Section {
+    fn cast(syntax: SyntaxNode) -> Option<Self> {
+        (syntax.kind() == SyntaxKind::Section).then_some(Self { syntax })
+    }
+
+    pub(crate) fn arguments(&self) -> impl Iterator<Item = NamedArgument> + '_ {
+        self.syntax
+            .children()
+            .find(|child| child.kind() == SyntaxKind::ArgumentList)
+            .into_iter()
+            .flat_map(|arguments| arguments.children().filter_map(NamedArgument::cast))
+    }
+
+    pub(crate) fn blocks(&self) -> impl Iterator<Item = Block> + '_ {
+        self.syntax.children().filter_map(Block::cast)
     }
 
     pub(crate) fn origin(&self) -> SourceSpan {
@@ -92,6 +122,17 @@ impl Block {
             SyntaxKind::Toc => Some(Self::Toc(Toc { syntax })),
             SyntaxKind::ProseParagraph => Some(Self::Prose(ProseParagraph { syntax })),
             _ => None,
+        }
+    }
+    pub(crate) fn origin(&self) -> SourceSpan {
+        match self {
+            Self::Paragraph(value) => value.origin(),
+            Self::Heading(value) => value.origin(),
+            Self::List(value) => value.origin(),
+            Self::Table(value) => value.origin(),
+            Self::Image(value) => value.origin(),
+            Self::Toc(value) => value.origin(),
+            Self::Prose(value) => value.origin(),
         }
     }
 }

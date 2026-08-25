@@ -1149,7 +1149,7 @@ Expert Typed 和 Unchecked 入口放在独立命名空间，不混入普通 buil
 建议首个切片包含：
 
 1. metadata（当前 v0.5 narrow slice 已贯通 typed Surface/HIR/MIR、package-root Core Properties relationship、`docProps/core.xml`、content type 与确定性 emitter）；
-2. 一个 section；
+2. typed section（当前 v0.7 narrow slice 已贯通多 section Surface/Core/HIR/MIR/LIR；支持 A4、统一绝对页边距、等宽栏数和 `nextPage` 边界，并按 OOXML 内容模型分别落到非末节段落 `w:pPr/w:sectPr` 与末节 `w:body/w:sectPr`）；
 3. paragraph、heading 和 text；
 4. paragraph/character style；
 5. 简单列表；

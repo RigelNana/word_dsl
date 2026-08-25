@@ -11,6 +11,46 @@ fn cst_retains_every_source_byte() {
 }
 
 #[test]
+fn explicit_sections_are_lossless_and_expose_typed_arguments_and_blocks() {
+    let source = concat!(
+        "section (\n",
+        "  page : ( size : a4, margin : 25mm, ),\n",
+        "  columns : 2,\n",
+        ") {\n",
+        "  paragraph [Two columns]\n",
+        "}\n",
+    );
+    let parse = Parse::new(source);
+
+    assert!(parse.diagnostics().is_empty());
+    assert_eq!(parse.syntax().text().to_string(), source);
+    let document = parse.document().expect("valid source has a document");
+    assert!(document.blocks().next().is_none());
+    let section = document.sections().next().expect("one explicit section");
+    let arguments: Vec<_> = section.arguments().collect();
+    assert_eq!(arguments.len(), 2);
+    assert_eq!(
+        arguments
+            .iter()
+            .map(|argument| argument.name().expect("argument name").text().to_string())
+            .collect::<Vec<_>>(),
+        ["page", "columns"]
+    );
+    let page = arguments[0]
+        .value()
+        .expect("page value")
+        .record()
+        .expect("page record");
+    assert_eq!(
+        page.arguments()
+            .map(|field| field.name().expect("field name").text().to_string())
+            .collect::<Vec<_>>(),
+        ["size", "margin"]
+    );
+    assert!(matches!(section.blocks().next(), Some(Block::Paragraph(_))));
+}
+
+#[test]
 fn heading_forms_are_lossless_and_expose_typed_levels() {
     let source = "document {\r\n  ##  标题 **粗体**\r\n  heading ( level : 9 ) [显式标题]\r\n}\r\n";
     let parse = Parse::new(source);

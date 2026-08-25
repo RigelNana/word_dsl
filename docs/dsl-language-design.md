@@ -513,6 +513,15 @@ document(compatibility: word_365) {
 | `word.*` | typed field parameters | FieldIntent |
 | `unsafe.ooxml` | parent、reason、raw | UncheckedRequest |
 
+当前 v0.7 section 垂直切片采用严格窄面：
+
+- 文件可直接包含一个或多个 `section { ... }`，也可把它们放在显式 `document { ... }` 中；同一 document 不允许同时出现 unscoped body block 和显式 section，避免隐式边界猜测。
+- `section` 当前只接受可选的 `page` 与 `columns` 参数，均不可重复；未知参数在 emission 前返回稳定诊断。
+- `page` 只接受 `(size: a4, margin: <length>)`；两个字段都必填且不可重复。`margin` 是四边统一、严格大于零的 `pt`/`mm`/`cm`/`in` 绝对长度。orientation、非 A4 纸型、四边独立边距、gutter、header/footer distance 和镜像边距尚未开放。
+- `columns` 只接受 `1..=65535` 的整数字面量；当前只生成等宽栏，不开放栏间距、分隔线和逐栏宽度。
+- 没有显式 section 时，正文仍进入 consumer-default 的隐式 section，并保持既有最小 DOCX 字节不变。显式 section 会形成 typed Core/HIR/MIR/LIR section plan；非末节写入该节末段落的 `w:pPr/w:sectPr` 并显式使用 `nextPage`，末节写入 `w:body/w:sectPr`。
+
+
 当前 v0.3 的可执行子集把 `image` 定义为 block constructor：
 
 ```text

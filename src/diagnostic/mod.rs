@@ -67,6 +67,14 @@ pub enum DiagnosticCode {
     InvalidMetadataProperty,
     /// A metadata property belongs to a later unsupported capability slice.
     UnsupportedMetadataProperty,
+    /// A section argument appeared more than once.
+    DuplicateSectionArgument,
+    /// A section argument had the wrong value shape or value.
+    InvalidSectionArgument,
+    /// A section argument belongs to a later unsupported capability slice.
+    UnsupportedSectionArgument,
+    /// Explicit sections and unscoped document blocks were mixed.
+    MixedSectionContent,
     /// A compiler invariant failed without writing output.
     InternalInvariant,
 }
@@ -105,6 +113,10 @@ impl DiagnosticCode {
             Self::DuplicateMetadataProperty => "WD1141",
             Self::InvalidMetadataProperty => "WD1142",
             Self::UnsupportedMetadataProperty => "WD4006",
+            Self::DuplicateSectionArgument => "WD1150",
+            Self::InvalidSectionArgument => "WD1151",
+            Self::MixedSectionContent => "WD1152",
+            Self::UnsupportedSectionArgument => "WD4007",
             Self::InvalidXmlCharacter => "WD5001",
             Self::InternalInvariant => "WD6001",
         }
@@ -446,6 +458,41 @@ impl Diagnostic {
         Self {
             code: DiagnosticCode::UnsupportedMetadataProperty,
             message: format!("metadata property `{name}` is not supported"),
+            primary_span,
+        }
+    }
+    pub(crate) fn duplicate_section_argument(name: &str, primary_span: SourceSpan) -> Self {
+        Self {
+            code: DiagnosticCode::DuplicateSectionArgument,
+            message: format!("section argument `{name}` may appear only once"),
+            primary_span,
+        }
+    }
+
+    pub(crate) fn invalid_section_argument(
+        name: &str,
+        expected: &str,
+        primary_span: SourceSpan,
+    ) -> Self {
+        Self {
+            code: DiagnosticCode::InvalidSectionArgument,
+            message: format!("section argument `{name}` must be {expected}"),
+            primary_span,
+        }
+    }
+
+    pub(crate) fn unsupported_section_argument(name: &str, primary_span: SourceSpan) -> Self {
+        Self {
+            code: DiagnosticCode::UnsupportedSectionArgument,
+            message: format!("section argument `{name}` is not supported"),
+            primary_span,
+        }
+    }
+
+    pub(crate) fn mixed_section_content(primary_span: SourceSpan) -> Self {
+        Self {
+            code: DiagnosticCode::MixedSectionContent,
+            message: "document blocks cannot be mixed with explicit sections".to_owned(),
             primary_span,
         }
     }

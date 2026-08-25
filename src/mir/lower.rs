@@ -6,8 +6,9 @@ use crate::source::{ParagraphSyntaxOrigin, SourceSpan};
 use super::{
     AlternativeText, Block, CorePropertiesPlan, Document, DrawingParagraph, Emu, EmuSize,
     ImageFormat, ImageResourceCatalog, LanguageTag, NumberingCatalog, NumberingKind, Paragraph,
-    ParagraphProperties, PropertyText, Run, RunProperties, Section, Story, Table, TableCell,
-    TableGrid, TableRow, TocOptions, Twips, WordFieldPlan, WordStyleCatalog,
+    ParagraphProperties, PropertyText, Run, RunProperties, Section, SectionBreakKind,
+    SectionPropertiesPlan, Story, Table, TableCell, TableGrid, TableRow, TocOptions, Twips,
+    WordColumnPlan, WordFieldPlan, WordPageMargins, WordPagePlan, WordPageSize, WordStyleCatalog,
 };
 
 pub(crate) struct HirLower {
@@ -23,8 +24,7 @@ impl HirLower {
     where
         S: AssetStore + ?Sized,
     {
-        let (hir_blocks, metadata, hir_assets, origin, section_origin, syntax) =
-            self.document.into_parts();
+        let (hir_sections, metadata, hir_assets, origin, syntax) = self.document.into_parts();
         let core_properties = metadata.map(Self::lower_core_properties);
         let mut images = ImageResourceCatalog::new();
         let mut resource_by_asset = Vec::new();
@@ -54,89 +54,97 @@ impl HirLower {
 
         let mut includes_headings = false;
         let mut numbering = NumberingCatalog::new();
-        let mut blocks = Vec::new();
-        for block in hir_blocks {
-            match block {
-                hir::Block::Paragraph(paragraph) => {
-                    let (content, role, paragraph_origin, paragraph_syntax) =
-                        paragraph.into_parts();
-                    let properties = match role {
-                        hir::ParagraphRole::Body => ParagraphProperties::default(),
-                        hir::ParagraphRole::Heading(level) => {
-                            includes_headings = true;
-                            ParagraphProperties::heading(level.value())
-                        }
-                    };
-                    blocks.push(Block::Paragraph(Self::lower_paragraph(
-                        content,
-                        properties,
-                        paragraph_origin,
-                        paragraph_syntax,
-                    )));
-                }
-                hir::Block::List(list) => {
-                    let (kind, start, items, _list_origin, list_syntax) = list.into_parts();
-                    let kind = match kind {
-                        hir::ListKind::Unordered => NumberingKind::Bullet,
-                        hir::ListKind::Ordered => NumberingKind::Decimal,
-                    };
-                    let reference = numbering.register_list(kind, start.value());
-                    for item in items {
-                        let (content, item_origin) = item.into_parts();
+        let mut sections = Vec::with_capacity(hir_sections.len());
+        for section in hir_sections {
+            let (hir_blocks, page, columns, explicit, section_origin) = section.into_parts();
+            let mut blocks = Vec::new();
+            for block in hir_blocks {
+                match block {
+                    hir::Block::Paragraph(paragraph) => {
+                        let (content, role, paragraph_origin, paragraph_syntax) =
+                            paragraph.into_parts();
+                        let properties = match role {
+                            hir::ParagraphRole::Body => ParagraphProperties::default(),
+                            hir::ParagraphRole::Heading(level) => {
+                                includes_headings = true;
+                                ParagraphProperties::heading(level.value())
+                            }
+                        };
                         blocks.push(Block::Paragraph(Self::lower_paragraph(
                             content,
-                            ParagraphProperties::numbered(reference),
-                            item_origin,
-                            ParagraphSyntaxOrigin::ListItem(list_syntax),
+                            properties,
+                            paragraph_origin,
+                            paragraph_syntax,
+                        )));
+                    }
+                    hir::Block::List(list) => {
+                        let (kind, start, items, _list_origin, list_syntax) = list.into_parts();
+                        let kind = match kind {
+                            hir::ListKind::Unordered => NumberingKind::Bullet,
+                            hir::ListKind::Ordered => NumberingKind::Decimal,
+                        };
+                        let reference = numbering.register_list(kind, start.value());
+                        for item in items {
+                            let (content, item_origin) = item.into_parts();
+                            blocks.push(Block::Paragraph(Self::lower_paragraph(
+                                content,
+                                ParagraphProperties::numbered(reference),
+                                item_origin,
+                                ParagraphSyntaxOrigin::ListItem(list_syntax),
+                            )));
+                        }
+                    }
+                    hir::Block::Table(table) => {
+                        blocks.push(Block::Table(Self::lower_table(table)));
+                    }
+                    hir::Block::Figure(figure) => {
+                        let (asset, width, height, alt_text, figure_origin) = figure.into_parts();
+                        let Some(resource) =
+                            resource_by_asset.get(asset.index()).copied().flatten()
+                        else {
+                            continue;
+                        };
+                        let (text, provenance, text_origin) = alt_text.into_parts();
+                        blocks.push(Block::Drawing(DrawingParagraph::new(
+                            resource,
+                            EmuSize::new(Self::lower_emu(width), Self::lower_emu(height)),
+                            AlternativeText::new(text, provenance, text_origin),
+                            figure_origin,
+                        )));
+                    }
+                    hir::Block::TableOfContents(toc) => {
+                        let (levels, include_page_numbers, hyperlinks, toc_origin) =
+                            toc.into_parts();
+                        let (level_start, level_end) = levels.into_parts();
+                        let field = WordFieldPlan::table_of_contents(
+                            TocOptions::from_validated(
+                                level_start,
+                                level_end,
+                                include_page_numbers,
+                                hyperlinks,
+                            ),
+                            toc_origin,
+                        );
+                        blocks.push(Block::Paragraph(Paragraph::new(
+                            vec![Run::field(
+                                field,
+                                RunProperties::default(),
+                                Some(toc_origin),
+                            )],
+                            ParagraphProperties::default(),
+                            toc_origin,
+                            ParagraphSyntaxOrigin::TableOfContents,
                         )));
                     }
                 }
-                hir::Block::Table(table) => {
-                    blocks.push(Block::Table(Self::lower_table(table)));
-                }
-                hir::Block::Figure(figure) => {
-                    let (asset, width, height, alt_text, figure_origin) = figure.into_parts();
-                    let Some(resource) = resource_by_asset.get(asset.index()).copied().flatten()
-                    else {
-                        continue;
-                    };
-                    let (text, provenance, text_origin) = alt_text.into_parts();
-                    blocks.push(Block::Drawing(DrawingParagraph::new(
-                        resource,
-                        EmuSize::new(Self::lower_emu(width), Self::lower_emu(height)),
-                        AlternativeText::new(text, provenance, text_origin),
-                        figure_origin,
-                    )));
-                }
-                hir::Block::TableOfContents(toc) => {
-                    let (levels, include_page_numbers, hyperlinks, toc_origin) = toc.into_parts();
-                    let (level_start, level_end) = levels.into_parts();
-                    let field = WordFieldPlan::table_of_contents(
-                        TocOptions::from_validated(
-                            level_start,
-                            level_end,
-                            include_page_numbers,
-                            hyperlinks,
-                        ),
-                        toc_origin,
-                    );
-                    blocks.push(Block::Paragraph(Paragraph::new(
-                        vec![Run::field(
-                            field,
-                            RunProperties::default(),
-                            Some(toc_origin),
-                        )],
-                        ParagraphProperties::default(),
-                        toc_origin,
-                        ParagraphSyntaxOrigin::TableOfContents,
-                    )));
-                }
             }
+            let properties = explicit.then(|| Self::lower_section_properties(page, columns));
+            sections.push(Section::new(Story::new(blocks), properties, section_origin));
         }
         if diagnostics.is_empty() {
             Ok(Document::new(
                 core_properties,
-                Section::new(Story::new(blocks), section_origin),
+                sections,
                 WordStyleCatalog::new(includes_headings),
                 numbering,
                 images,
@@ -146,6 +154,34 @@ impl HirLower {
         } else {
             Err(diagnostics)
         }
+    }
+
+    fn lower_section_properties(
+        page: hir::PageIntent,
+        columns: Option<hir::ColumnCount>,
+    ) -> SectionPropertiesPlan {
+        let page = match page {
+            hir::PageIntent::ConsumerDefault => None,
+            hir::PageIntent::Preset { size, margins } => {
+                let size = match size {
+                    hir::PageSizePreset::A4 => {
+                        WordPageSize::new(Twips::from_rounded(11_906), Twips::from_rounded(16_838))
+                    }
+                };
+                let (top, right, bottom, left) = margins.into_parts();
+                Some(WordPagePlan::new(
+                    size,
+                    WordPageMargins::new(
+                        Self::lower_twips(top),
+                        Self::lower_twips(right),
+                        Self::lower_twips(bottom),
+                        Self::lower_twips(left),
+                    ),
+                ))
+            }
+        };
+        let columns = columns.map(|value| WordColumnPlan::from_validated(value.value()));
+        SectionPropertiesPlan::new(page, columns, SectionBreakKind::NextPage)
     }
 
     fn lower_core_properties(metadata: hir::Metadata) -> CorePropertiesPlan {
@@ -175,6 +211,13 @@ impl HirLower {
             .and_then(|value| i64::try_from(value).ok())
             .expect("Surface validation guarantees representable image dimensions");
         Emu::from_rounded(rounded)
+    }
+    fn lower_twips(length: hir::Length) -> Twips {
+        let (numerator, denominator, unit) = length.into_parts();
+        Twips::from_rounded(
+            Self::length_to_twips(numerator, denominator, unit)
+                .expect("Surface validation guarantees representable absolute lengths"),
+        )
     }
 
     fn lower_table(table: hir::Table) -> Table {

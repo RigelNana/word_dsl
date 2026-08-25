@@ -23,6 +23,7 @@ enum MarkupLine {
     Comment,
     Blank,
     Paragraph,
+    Section,
     Heading,
     UnorderedListItem,
     OrderedListItem,
@@ -166,20 +167,26 @@ impl<'source, 'tokens> Parser<'source, 'tokens> {
         self.bump();
         self.eat_horizontal_whitespace();
         self.expect(SyntaxKind::LeftBrace);
-        self.parse_document_body(true);
+        self.parse_document_body(true, true);
         self.expect(SyntaxKind::RightBrace);
         self.finish();
     }
 
     fn parse_implicit_document(&mut self) {
         self.start(SyntaxKind::Document);
-        self.parse_document_body(false);
+        self.parse_document_body(false, true);
         self.finish();
     }
 
-    fn parse_document_body(&mut self, explicit: bool) {
+    fn parse_document_body(&mut self, explicit: bool, allow_sections: bool) {
         loop {
             match self.markup_line() {
+                MarkupLine::Section if allow_sections => self.parse_section(),
+                MarkupLine::Section => {
+                    self.eat_horizontal_whitespace();
+                    self.unexpected_current();
+                    self.parse_section();
+                }
                 MarkupLine::Prose | MarkupLine::EscapedProse => self.parse_prose_paragraph(),
                 MarkupLine::Paragraph => self.parse_paragraph(),
                 MarkupLine::Heading => self.parse_heading(),
@@ -203,6 +210,22 @@ impl<'source, 'tokens> Parser<'source, 'tokens> {
                 }
             }
         }
+    }
+
+    fn parse_section(&mut self) {
+        self.start(SyntaxKind::Section);
+        self.eat_horizontal_whitespace();
+        self.expect(SyntaxKind::SectionKeyword);
+        self.eat_horizontal_whitespace();
+        if self.at(SyntaxKind::LeftParen) {
+            self.parse_argument_list();
+            self.eat_horizontal_whitespace();
+        }
+        if self.expect(SyntaxKind::LeftBrace) {
+            self.parse_document_body(true, false);
+            self.expect(SyntaxKind::RightBrace);
+        }
+        self.finish();
     }
 
     fn parse_paragraph(&mut self) {
@@ -716,6 +739,7 @@ impl<'source, 'tokens> Parser<'source, 'tokens> {
             Some(SyntaxKind::Newline) | None if position > self.position => MarkupLine::Blank,
             Some(SyntaxKind::Newline) => MarkupLine::Blank,
             Some(SyntaxKind::ParagraphKeyword) => MarkupLine::Paragraph,
+            Some(SyntaxKind::SectionKeyword) => MarkupLine::Section,
             Some(SyntaxKind::HeadingMarker | SyntaxKind::HeadingKeyword) => MarkupLine::Heading,
             Some(SyntaxKind::UnorderedListMarker) => MarkupLine::UnorderedListItem,
             Some(SyntaxKind::IntegerLiteral) => MarkupLine::OrderedListItem,

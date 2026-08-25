@@ -2,10 +2,10 @@ use crate::core;
 use crate::source::ParagraphSyntaxOrigin;
 
 use super::{
-    AssetCatalog, Block, Document, Figure, Inline, InlineFieldIntent, InlineFieldKind,
+    AssetCatalog, Block, ColumnCount, Document, Figure, Inline, InlineFieldIntent, InlineFieldKind,
     InlineSequence, LanguageTag, Length, LengthUnit, ListBlock, ListItem, ListKind, ListStart,
-    Metadata, OutlineLevel, Paragraph, ParagraphRole, Table, TableCell, TableOfContentsIntent,
-    TableRow, TextFragment, TocLevelRange,
+    Metadata, OutlineLevel, PageIntent, PageMargins, PageSizePreset, Paragraph, ParagraphRole,
+    Section, Table, TableCell, TableOfContentsIntent, TableRow, TextFragment, TocLevelRange,
 };
 
 pub(crate) struct CoreLower {
@@ -18,11 +18,44 @@ impl CoreLower {
     }
 
     pub(crate) fn lower(self) -> Document {
-        let (section, metadata, origin, syntax) = self.document.into_parts();
-        let (blocks, section_origin) = section.into_parts();
+        let (sections, metadata, origin, syntax) = self.document.into_parts();
         let metadata = metadata.map(Self::lower_metadata);
         let mut assets = AssetCatalog::new();
-        let mut lowered_blocks = Vec::with_capacity(blocks.len());
+        let sections = sections
+            .into_iter()
+            .map(|section| Self::lower_section(section, &mut assets))
+            .collect();
+        Document::new(metadata, sections, assets, origin, syntax)
+    }
+
+    fn lower_section(section: core::Section, assets: &mut AssetCatalog) -> Section {
+        let (blocks, page, columns, explicit, origin) = section.into_parts();
+        let page = match page {
+            None => PageIntent::ConsumerDefault,
+            Some(page) => {
+                let (size, margin) = page.into_parts();
+                let size = match size {
+                    core::PageSizePreset::A4 => PageSizePreset::A4,
+                };
+                let margin = Self::lower_length(margin);
+                PageIntent::Preset {
+                    size,
+                    margins: PageMargins::uniform(margin),
+                }
+            }
+        };
+        let columns = columns.map(|value| ColumnCount::from_validated(value.value()));
+        Section::new(
+            Self::lower_blocks(blocks, assets),
+            page,
+            columns,
+            explicit,
+            origin,
+        )
+    }
+
+    fn lower_blocks(blocks: Vec<core::Block>, assets: &mut AssetCatalog) -> Vec<Block> {
+        let mut lowered = Vec::with_capacity(blocks.len());
         for block in blocks {
             let block = match block {
                 core::Block::Paragraph(paragraph) => {
@@ -97,16 +130,9 @@ impl CoreLower {
                     ))
                 }
             };
-            lowered_blocks.push(block);
+            lowered.push(block);
         }
-        Document::new(
-            metadata,
-            lowered_blocks,
-            assets,
-            origin,
-            section_origin,
-            syntax,
-        )
+        lowered
     }
 
     fn lower_metadata(metadata: core::Metadata) -> Metadata {

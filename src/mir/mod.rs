@@ -9,8 +9,9 @@ mod run;
 mod tests;
 
 pub(crate) use document::{
-    Block, BuiltinParagraphStyle, Document, Paragraph, ParagraphProperties, Section, Story, Table,
-    TableCell, TableGrid, TableRow, Twips, WordStyleCatalog,
+    Block, BuiltinParagraphStyle, Document, Paragraph, ParagraphProperties, Section,
+    SectionBreakKind, SectionPropertiesPlan, Story, Table, TableCell, TableGrid, TableRow, Twips,
+    WordColumnPlan, WordPageMargins, WordPagePlan, WordPageSize, WordStyleCatalog,
 };
 pub(crate) use field::{FieldInstruction, FieldRepresentation, TocOptions, WordFieldPlan};
 pub(crate) use image::{

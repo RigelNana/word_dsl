@@ -150,6 +150,8 @@ impl<'source> Lexer<'source> {
             self.lex_metadata();
         } else if Self::has_complete_shape(content, "word.toc", '(')
             || Self::has_complete_shape(content, "document", '{')
+            || Self::has_complete_shape(content, "section", '(')
+            || Self::has_complete_shape(content, "section", '{')
             || Self::has_complete_shape(content, "paragraph", '[')
             || Self::has_complete_shape(content, "heading", '(')
             || Self::has_complete_shape(content, "list", '(')
@@ -222,6 +224,7 @@ impl<'source> Lexer<'source> {
                 }
                 let kind = match &self.source[start..self.cursor] {
                     "document" => SyntaxKind::DocumentKeyword,
+                    "section" => SyntaxKind::SectionKeyword,
                     "paragraph" => SyntaxKind::ParagraphKeyword,
                     "heading" => SyntaxKind::HeadingKeyword,
                     "list" => SyntaxKind::ListKeyword,

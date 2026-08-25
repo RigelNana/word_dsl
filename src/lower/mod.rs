@@ -3,9 +3,10 @@ use crate::lir::{
     AbstractNumberId, AbstractNumbering, BuiltinParagraphStyle, CoreProperties, DocumentBlock, Emu,
     EmuSize, FieldRepresentation, ImageFormat, ImageHandle, InlineImage,
     LanguageTag as LirLanguageTag, NumberId, NumberingInstance, NumberingKind, NumberingLevel,
-    NumberingReference, PackagePlan, Paragraph, ParagraphProperties, Run, SourcePackageParts,
-    Table, TableCell, TableGrid, TableRow, Text, Twips, WordDocument, WordField, WordImage,
-    WordNumbering, WordOutlineLevel, WordSettings, WordStyles,
+    NumberingReference, PackagePlan, PageMargins, PageProperties, PageSize, Paragraph,
+    ParagraphProperties, Run, SectionBreakKind as LirSectionBreakKind, SectionColumns,
+    SectionProperties, SourcePackageParts, Table, TableCell, TableGrid, TableRow, Text, Twips,
+    WordDocument, WordField, WordImage, WordNumbering, WordOutlineLevel, WordSettings, WordStyles,
 };
 use crate::mir;
 use crate::source::{SourceSpan, TextProvenance};
@@ -21,7 +22,7 @@ impl MirLower {
 
     pub(crate) fn lower(self) -> Result<PackagePlan, Vec<Diagnostic>> {
         let (
-            section,
+            sections,
             core_properties,
             style_catalog,
             numbering_catalog,
@@ -32,32 +33,66 @@ impl MirLower {
         let mut diagnostics = Vec::new();
         let core_properties = core_properties
             .and_then(|properties| Self::lower_core_properties(properties, &mut diagnostics));
-        let (story, _section_origin) = section.into_parts();
+        let section_count = sections.len();
         let mut blocks = Vec::new();
+        let mut final_section = None;
         let mut next_drawing_id = 1_u32;
 
-        for block in story.into_blocks() {
-            match block {
-                mir::Block::Paragraph(paragraph) => blocks.push(DocumentBlock::Paragraph(
-                    Self::lower_paragraph(paragraph, &mut diagnostics),
-                )),
-                mir::Block::Table(table) => blocks.push(DocumentBlock::Table(Self::lower_table(
-                    table,
-                    &mut diagnostics,
-                ))),
-                mir::Block::Drawing(drawing) => {
-                    if let Some(image) =
-                        Self::lower_inline_image(drawing, next_drawing_id, &mut diagnostics)
-                    {
-                        blocks.push(DocumentBlock::InlineImage(image));
-                        next_drawing_id = next_drawing_id
-                            .checked_add(1)
-                            .expect("a Vec cannot contain more than u32::MAX drawings");
+        for (section_index, section) in sections.into_iter().enumerate() {
+            let is_final = section_index + 1 == section_count;
+            let (story, properties, _section_origin) = section.into_parts();
+            let mut section_blocks = Vec::new();
+            for block in story.into_blocks() {
+                match block {
+                    mir::Block::Paragraph(paragraph) => {
+                        section_blocks.push(DocumentBlock::Paragraph(Self::lower_paragraph(
+                            paragraph,
+                            &mut diagnostics,
+                        )));
+                    }
+                    mir::Block::Table(table) => {
+                        section_blocks.push(DocumentBlock::Table(Self::lower_table(
+                            table,
+                            &mut diagnostics,
+                        )));
+                    }
+                    mir::Block::Drawing(drawing) => {
+                        if let Some(image) =
+                            Self::lower_inline_image(drawing, next_drawing_id, &mut diagnostics)
+                        {
+                            section_blocks.push(DocumentBlock::InlineImage(image));
+                            next_drawing_id = next_drawing_id
+                                .checked_add(1)
+                                .expect("a Vec cannot contain more than u32::MAX drawings");
+                        }
                     }
                 }
             }
+            if let Some(properties) = properties {
+                let properties = Self::lower_section_properties(properties, !is_final);
+                if is_final {
+                    final_section = Some(properties);
+                } else {
+                    match section_blocks.pop() {
+                        Some(DocumentBlock::Paragraph(paragraph)) => {
+                            section_blocks.push(DocumentBlock::Paragraph(
+                                paragraph.with_section_properties(properties),
+                            ));
+                        }
+                        Some(block) => {
+                            section_blocks.push(block);
+                            section_blocks.push(DocumentBlock::Paragraph(
+                                Paragraph::generated_section_boundary(properties),
+                            ));
+                        }
+                        None => section_blocks.push(DocumentBlock::Paragraph(
+                            Paragraph::generated_section_boundary(properties),
+                        )),
+                    }
+                }
+            }
+            blocks.extend(section_blocks);
         }
-
         let (definitions, instances) = numbering_catalog.into_parts();
         let numbering = if definitions.is_empty() {
             None
@@ -99,7 +134,7 @@ impl MirLower {
             })
             .collect();
         if diagnostics.is_empty() {
-            let document = WordDocument::from_blocks(blocks);
+            let document = WordDocument::from_blocks(blocks, final_section);
             let settings = document
                 .requires_field_update()
                 .then_some(WordSettings::update_fields_on_open());
@@ -120,6 +155,38 @@ impl MirLower {
         } else {
             Err(diagnostics)
         }
+    }
+
+    fn lower_section_properties(
+        properties: mir::SectionPropertiesPlan,
+        include_break: bool,
+    ) -> SectionProperties {
+        let (page, columns, break_kind) = properties.into_parts();
+        let page = page.map(|page| {
+            let (size, margins) = page.into_parts();
+            let (width, height) = size.into_parts();
+            let (top, right, bottom, left, header, footer, gutter) = margins.into_parts();
+            PageProperties::new(
+                PageSize::new(
+                    Twips::from_validated(width.value()),
+                    Twips::from_validated(height.value()),
+                ),
+                PageMargins::new(
+                    Twips::from_validated(top.value()),
+                    Twips::from_validated(right.value()),
+                    Twips::from_validated(bottom.value()),
+                    Twips::from_validated(left.value()),
+                    Twips::from_validated(header.value()),
+                    Twips::from_validated(footer.value()),
+                    Twips::from_validated(gutter.value()),
+                ),
+            )
+        });
+        let columns = columns.map(|columns| SectionColumns::from_validated(columns.count()));
+        let break_kind = include_break.then_some(match break_kind {
+            mir::SectionBreakKind::NextPage => LirSectionBreakKind::NextPage,
+        });
+        SectionProperties::new(page, columns, break_kind)
     }
 
     fn lower_core_properties(

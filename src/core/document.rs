@@ -6,7 +6,7 @@ use super::{InlineSequence, Metadata, TableOfContentsIntent, TextFragment};
 
 pub(crate) struct Document {
     metadata: Option<Metadata>,
-    section: Section,
+    sections: Vec<Section>,
     origin: SourceSpan,
     syntax: DocumentSyntaxOrigin,
 }
@@ -14,13 +14,13 @@ pub(crate) struct Document {
 impl Document {
     pub(crate) const fn new(
         metadata: Option<Metadata>,
-        section: Section,
+        sections: Vec<Section>,
         origin: SourceSpan,
         syntax: DocumentSyntaxOrigin,
     ) -> Self {
         Self {
             metadata,
-            section,
+            sections,
             origin,
             syntax,
         }
@@ -28,23 +28,100 @@ impl Document {
 
     pub(crate) fn into_parts(
         self,
-    ) -> (Section, Option<Metadata>, SourceSpan, DocumentSyntaxOrigin) {
-        (self.section, self.metadata, self.origin, self.syntax)
+    ) -> (
+        Vec<Section>,
+        Option<Metadata>,
+        SourceSpan,
+        DocumentSyntaxOrigin,
+    ) {
+        (self.sections, self.metadata, self.origin, self.syntax)
     }
 }
 
 pub(crate) struct Section {
     blocks: Vec<Block>,
+    page: Option<PageSetup>,
+    columns: Option<ColumnCount>,
+    explicit: bool,
     origin: SourceSpan,
 }
 
 impl Section {
-    pub(crate) const fn new(blocks: Vec<Block>, origin: SourceSpan) -> Self {
-        Self { blocks, origin }
+    pub(crate) const fn implicit(blocks: Vec<Block>, origin: SourceSpan) -> Self {
+        Self {
+            blocks,
+            page: None,
+            columns: None,
+            explicit: false,
+            origin,
+        }
     }
 
-    pub(crate) fn into_parts(self) -> (Vec<Block>, SourceSpan) {
-        (self.blocks, self.origin)
+    pub(crate) const fn explicit(
+        blocks: Vec<Block>,
+        page: Option<PageSetup>,
+        columns: Option<ColumnCount>,
+        origin: SourceSpan,
+    ) -> Self {
+        Self {
+            blocks,
+            page,
+            columns,
+            explicit: true,
+            origin,
+        }
+    }
+
+    pub(crate) fn into_parts(
+        self,
+    ) -> (
+        Vec<Block>,
+        Option<PageSetup>,
+        Option<ColumnCount>,
+        bool,
+        SourceSpan,
+    ) {
+        (
+            self.blocks,
+            self.page,
+            self.columns,
+            self.explicit,
+            self.origin,
+        )
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum PageSizePreset {
+    A4,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct PageSetup {
+    size: PageSizePreset,
+    margin: Length,
+}
+
+impl PageSetup {
+    pub(crate) const fn new(size: PageSizePreset, margin: Length) -> Self {
+        Self { size, margin }
+    }
+
+    pub(crate) const fn into_parts(self) -> (PageSizePreset, Length) {
+        (self.size, self.margin)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct ColumnCount(u16);
+
+impl ColumnCount {
+    pub(crate) const fn new(value: u16) -> Option<Self> {
+        if value > 0 { Some(Self(value)) } else { None }
+    }
+
+    pub(crate) const fn value(self) -> u16 {
+        self.0
     }
 }
 

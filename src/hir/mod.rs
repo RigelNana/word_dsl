@@ -7,8 +7,9 @@ mod metadata;
 
 pub(crate) use asset::{AssetCatalog, HirAssetId};
 pub(crate) use document::{
-    Block, Document, Figure, Length, LengthUnit, ListBlock, ListItem, ListKind, ListStart,
-    OutlineLevel, Paragraph, ParagraphRole, Table, TableCell, TableRow,
+    Block, ColumnCount, Document, Figure, Length, LengthUnit, ListBlock, ListItem, ListKind,
+    ListStart, OutlineLevel, PageIntent, PageMargins, PageSizePreset, Paragraph, ParagraphRole,
+    Section, Table, TableCell, TableRow,
 };
 pub(crate) use field::{InlineFieldIntent, InlineFieldKind, TableOfContentsIntent, TocLevelRange};
 pub(crate) use inline::{Inline, InlineSequence, TextFragment};

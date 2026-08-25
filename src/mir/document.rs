@@ -4,7 +4,7 @@ use super::{CorePropertiesPlan, NumberingCatalog, NumberingReference, Run};
 
 pub(crate) struct Document {
     core_properties: Option<CorePropertiesPlan>,
-    section: Section,
+    sections: Vec<Section>,
     styles: WordStyleCatalog,
     numbering: NumberingCatalog,
     images: super::ImageResourceCatalog,
@@ -15,7 +15,7 @@ pub(crate) struct Document {
 impl Document {
     pub(crate) const fn new(
         core_properties: Option<CorePropertiesPlan>,
-        section: Section,
+        sections: Vec<Section>,
         styles: WordStyleCatalog,
         numbering: NumberingCatalog,
         images: super::ImageResourceCatalog,
@@ -24,7 +24,7 @@ impl Document {
     ) -> Self {
         Self {
             core_properties,
-            section,
+            sections,
             styles,
             numbering,
             images,
@@ -36,7 +36,7 @@ impl Document {
     pub(crate) fn into_parts(
         self,
     ) -> (
-        Section,
+        Vec<Section>,
         Option<CorePropertiesPlan>,
         WordStyleCatalog,
         NumberingCatalog,
@@ -45,7 +45,7 @@ impl Document {
         DocumentSyntaxOrigin,
     ) {
         (
-            self.section,
+            self.sections,
             self.core_properties,
             self.styles,
             self.numbering,
@@ -58,16 +58,143 @@ impl Document {
 
 pub(crate) struct Section {
     body: Story,
+    properties: Option<SectionPropertiesPlan>,
     origin: SourceSpan,
 }
 
 impl Section {
-    pub(crate) const fn new(body: Story, origin: SourceSpan) -> Self {
-        Self { body, origin }
+    pub(crate) const fn new(
+        body: Story,
+        properties: Option<SectionPropertiesPlan>,
+        origin: SourceSpan,
+    ) -> Self {
+        Self {
+            body,
+            properties,
+            origin,
+        }
     }
 
-    pub(crate) fn into_parts(self) -> (Story, SourceSpan) {
-        (self.body, self.origin)
+    pub(crate) fn into_parts(self) -> (Story, Option<SectionPropertiesPlan>, SourceSpan) {
+        (self.body, self.properties, self.origin)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct SectionPropertiesPlan {
+    page: Option<WordPagePlan>,
+    columns: Option<WordColumnPlan>,
+    break_to_next: SectionBreakKind,
+}
+
+impl SectionPropertiesPlan {
+    pub(crate) const fn new(
+        page: Option<WordPagePlan>,
+        columns: Option<WordColumnPlan>,
+        break_to_next: SectionBreakKind,
+    ) -> Self {
+        Self {
+            page,
+            columns,
+            break_to_next,
+        }
+    }
+
+    pub(crate) const fn into_parts(
+        self,
+    ) -> (
+        Option<WordPagePlan>,
+        Option<WordColumnPlan>,
+        SectionBreakKind,
+    ) {
+        (self.page, self.columns, self.break_to_next)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum SectionBreakKind {
+    NextPage,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct WordPagePlan {
+    size: WordPageSize,
+    margins: WordPageMargins,
+}
+
+impl WordPagePlan {
+    pub(crate) const fn new(size: WordPageSize, margins: WordPageMargins) -> Self {
+        Self { size, margins }
+    }
+
+    pub(crate) const fn into_parts(self) -> (WordPageSize, WordPageMargins) {
+        (self.size, self.margins)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct WordPageSize {
+    width: Twips,
+    height: Twips,
+}
+
+impl WordPageSize {
+    pub(crate) const fn new(width: Twips, height: Twips) -> Self {
+        Self { width, height }
+    }
+
+    pub(crate) const fn into_parts(self) -> (Twips, Twips) {
+        (self.width, self.height)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct WordPageMargins {
+    top: Twips,
+    right: Twips,
+    bottom: Twips,
+    left: Twips,
+    header: Twips,
+    footer: Twips,
+    gutter: Twips,
+}
+
+impl WordPageMargins {
+    pub(crate) const fn new(top: Twips, right: Twips, bottom: Twips, left: Twips) -> Self {
+        Self {
+            top,
+            right,
+            bottom,
+            left,
+            header: Twips::from_rounded(720),
+            footer: Twips::from_rounded(720),
+            gutter: Twips::from_rounded(0),
+        }
+    }
+
+    pub(crate) const fn into_parts(self) -> (Twips, Twips, Twips, Twips, Twips, Twips, Twips) {
+        (
+            self.top,
+            self.right,
+            self.bottom,
+            self.left,
+            self.header,
+            self.footer,
+            self.gutter,
+        )
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct WordColumnPlan(u16);
+
+impl WordColumnPlan {
+    pub(crate) const fn from_validated(count: u16) -> Self {
+        Self(count)
+    }
+
+    pub(crate) const fn count(self) -> u16 {
+        self.0
     }
 }
 

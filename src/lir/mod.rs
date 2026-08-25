@@ -8,6 +8,7 @@ mod field;
 mod image;
 mod numbering;
 mod run;
+mod section;
 mod settings;
 mod style;
 
@@ -21,6 +22,9 @@ pub(crate) use numbering::{
 };
 pub(crate) use run::{BuiltinParagraphStyle, ParagraphProperties, WordOutlineLevel};
 pub use run::{Paragraph, Run};
+pub(crate) use section::{
+    PageMargins, PageProperties, PageSize, SectionBreakKind, SectionColumns, SectionProperties,
+};
 pub(crate) use settings::WordSettings;
 pub(crate) use style::WordStyles;
 
@@ -185,16 +189,26 @@ pub enum DocumentBlock {
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct WordDocument {
     blocks: Vec<DocumentBlock>,
+    final_section: Option<SectionProperties>,
 }
 
 impl WordDocument {
     /// Creates an empty document body.
     pub const fn new() -> Self {
-        Self { blocks: Vec::new() }
+        Self {
+            blocks: Vec::new(),
+            final_section: None,
+        }
     }
 
-    pub(crate) const fn from_blocks(blocks: Vec<DocumentBlock>) -> Self {
-        Self { blocks }
+    pub(crate) const fn from_blocks(
+        blocks: Vec<DocumentBlock>,
+        final_section: Option<SectionProperties>,
+    ) -> Self {
+        Self {
+            blocks,
+            final_section,
+        }
     }
 
     /// Appends a paragraph while preserving document order.
@@ -221,6 +235,9 @@ impl WordDocument {
     /// Returns body children in document order.
     pub fn blocks(&self) -> &[DocumentBlock] {
         &self.blocks
+    }
+    pub(crate) const fn final_section(&self) -> Option<SectionProperties> {
+        self.final_section
     }
 
     /// Iterates over paragraphs, excluding paragraphs nested inside tables.

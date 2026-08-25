@@ -6,10 +6,10 @@ use crate::source::{
 use crate::syntax;
 
 use super::{
-    Block, Document, Heading, Image, Inline, InlineFieldIntent, InlineFieldKind, InlineSequence,
-    LanguageTag, Length, LengthUnit, ListBlock, ListItem, ListKind, ListStart, Metadata,
-    OutlineLevel, Paragraph, Section, Table, TableCell, TableOfContentsIntent, TableRow,
-    TextFragment, TocLevelRange,
+    Block, ColumnCount, Document, Heading, Image, Inline, InlineFieldIntent, InlineFieldKind,
+    InlineSequence, LanguageTag, Length, LengthUnit, ListBlock, ListItem, ListKind, ListStart,
+    Metadata, OutlineLevel, PageSetup, PageSizePreset, Paragraph, Section, Table, TableCell,
+    TableOfContentsIntent, TableRow, TextFragment, TocLevelRange,
 };
 
 pub(crate) struct SurfaceDesugar {
@@ -29,53 +29,286 @@ impl SurfaceDesugar {
             DocumentSyntaxOrigin::Implicit
         };
         let origin = self.document.origin();
-        let mut blocks = Vec::new();
         let mut diagnostics = Vec::new();
         let metadata = Self::lower_metadata(self.metadata, &mut diagnostics);
-        for block in self.document.blocks() {
-            match block {
-                syntax::Block::Paragraph(paragraph) => {
-                    match Self::lower_explicit_paragraph(paragraph) {
-                        Ok(paragraph) => blocks.push(Block::Paragraph(paragraph)),
-                        Err(mut inline_diagnostics) => diagnostics.append(&mut inline_diagnostics),
-                    }
-                }
-                syntax::Block::Heading(heading) => match Self::lower_heading(heading) {
-                    Ok(heading) => blocks.push(Block::Heading(heading)),
-                    Err(mut heading_diagnostics) => diagnostics.append(&mut heading_diagnostics),
-                },
-                syntax::Block::List(list) => match Self::lower_list(list) {
-                    Ok(list) => blocks.push(Block::List(list)),
-                    Err(mut list_diagnostics) => diagnostics.append(&mut list_diagnostics),
-                },
-                syntax::Block::Table(table) => match Self::lower_table(table) {
-                    Ok(table) => blocks.push(Block::Table(table)),
-                    Err(mut table_diagnostics) => diagnostics.append(&mut table_diagnostics),
-                },
-                syntax::Block::Image(image) => match Self::lower_image(image) {
-                    Ok(image) => blocks.push(Block::Image(image)),
-                    Err(mut image_diagnostics) => diagnostics.append(&mut image_diagnostics),
-                },
-                syntax::Block::Toc(toc) => match Self::lower_toc(toc) {
-                    Ok(toc) => blocks.push(Block::TableOfContents(toc)),
-                    Err(mut field_diagnostics) => diagnostics.append(&mut field_diagnostics),
-                },
-                syntax::Block::Prose(paragraph) => match Self::lower_prose_paragraph(paragraph) {
-                    Ok(paragraph) => blocks.push(Block::Paragraph(paragraph)),
-                    Err(mut inline_diagnostics) => diagnostics.append(&mut inline_diagnostics),
-                },
-            }
+        let explicit_sections: Vec<_> = self.document.sections().collect();
+        let unscoped_blocks: Vec<_> = self.document.blocks().collect();
+
+        if !explicit_sections.is_empty() && !unscoped_blocks.is_empty() {
+            diagnostics.push(Diagnostic::mixed_section_content(
+                unscoped_blocks[0].origin(),
+            ));
         }
-        if diagnostics.is_empty() {
-            Ok(Document::new(
-                metadata,
-                Section::new(blocks, origin),
+
+        let sections = if explicit_sections.is_empty() {
+            vec![Section::implicit(
+                Self::lower_blocks(unscoped_blocks, &mut diagnostics),
                 origin,
-                syntax,
-            ))
+            )]
+        } else {
+            explicit_sections
+                .into_iter()
+                .map(|section| Self::lower_section(section, &mut diagnostics))
+                .collect()
+        };
+
+        if diagnostics.is_empty() {
+            Ok(Document::new(metadata, sections, origin, syntax))
         } else {
             Err(diagnostics)
         }
+    }
+
+    fn lower_section(section: syntax::Section, diagnostics: &mut Vec<Diagnostic>) -> Section {
+        let origin = section.origin();
+        let mut page = None;
+        let mut columns = None;
+        let mut page_seen = false;
+        let mut columns_seen = false;
+
+        for argument in section.arguments() {
+            let argument_origin = argument.origin();
+            let Some(name_token) = argument.name() else {
+                diagnostics.push(Diagnostic::internal_invariant(
+                    "parsed section argument has no name",
+                    argument_origin,
+                ));
+                continue;
+            };
+            let name = name_token.text();
+            let Some(value) = argument.value() else {
+                diagnostics.push(Diagnostic::internal_invariant(
+                    "parsed section argument has no value",
+                    argument_origin,
+                ));
+                continue;
+            };
+            match name {
+                "page" => {
+                    if page_seen {
+                        diagnostics.push(Diagnostic::duplicate_section_argument(
+                            name,
+                            SourceSpan::from_range(name_token.text_range()),
+                        ));
+                    } else {
+                        page_seen = true;
+                        page = Self::lower_section_page(value, diagnostics);
+                    }
+                }
+                "columns" => {
+                    if columns_seen {
+                        diagnostics.push(Diagnostic::duplicate_section_argument(
+                            name,
+                            SourceSpan::from_range(name_token.text_range()),
+                        ));
+                    } else {
+                        columns_seen = true;
+                        columns = Self::lower_section_columns(value, diagnostics);
+                    }
+                }
+                unsupported => diagnostics.push(Diagnostic::unsupported_section_argument(
+                    unsupported,
+                    SourceSpan::from_range(name_token.text_range()),
+                )),
+            }
+        }
+
+        let blocks = Self::lower_blocks(section.blocks(), diagnostics);
+        Section::explicit(blocks, page, columns, origin)
+    }
+
+    fn lower_section_page(
+        expression: syntax::Expression,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) -> Option<PageSetup> {
+        let origin = expression.origin();
+        let Some(record) = expression.record() else {
+            diagnostics.push(Diagnostic::invalid_section_argument(
+                "page",
+                "a `(size: a4, margin: length)` record",
+                origin,
+            ));
+            return None;
+        };
+        let mut size = None;
+        let mut margin = None;
+        let mut size_seen = false;
+        let mut margin_seen = false;
+
+        for argument in record.arguments() {
+            let argument_origin = argument.origin();
+            let Some(name_token) = argument.name() else {
+                diagnostics.push(Diagnostic::internal_invariant(
+                    "parsed section page argument has no name",
+                    argument_origin,
+                ));
+                continue;
+            };
+            let name = name_token.text();
+            let Some(value) = argument.value() else {
+                diagnostics.push(Diagnostic::internal_invariant(
+                    "parsed section page argument has no value",
+                    argument_origin,
+                ));
+                continue;
+            };
+            match name {
+                "size" => {
+                    if size_seen {
+                        diagnostics.push(Diagnostic::duplicate_section_argument(
+                            "page.size",
+                            SourceSpan::from_range(name_token.text_range()),
+                        ));
+                    } else {
+                        size_seen = true;
+                        size = Self::lower_section_page_size(value, diagnostics);
+                    }
+                }
+                "margin" => {
+                    if margin_seen {
+                        diagnostics.push(Diagnostic::duplicate_section_argument(
+                            "page.margin",
+                            SourceSpan::from_range(name_token.text_range()),
+                        ));
+                    } else {
+                        margin_seen = true;
+                        margin = Self::lower_section_margin(value, diagnostics);
+                    }
+                }
+                unsupported => diagnostics.push(Diagnostic::unsupported_section_argument(
+                    &format!("page.{unsupported}"),
+                    SourceSpan::from_range(name_token.text_range()),
+                )),
+            }
+        }
+
+        if !size_seen {
+            diagnostics.push(Diagnostic::invalid_section_argument(
+                "page.size",
+                "`a4`",
+                origin,
+            ));
+        }
+        if !margin_seen {
+            diagnostics.push(Diagnostic::invalid_section_argument(
+                "page.margin",
+                "a positive absolute length",
+                origin,
+            ));
+        }
+        size.zip(margin)
+            .map(|(size, margin)| PageSetup::new(size, margin))
+    }
+
+    fn lower_section_page_size(
+        expression: syntax::Expression,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) -> Option<PageSizePreset> {
+        let origin = expression.origin();
+        let size = (!expression.is_negative())
+            .then(|| expression.scalar_token())
+            .flatten()
+            .filter(|token| token.kind() == syntax::SyntaxKind::Identifier)
+            .and_then(|token| match token.text() {
+                "a4" => Some(PageSizePreset::A4),
+                _ => None,
+            });
+        if size.is_none() {
+            diagnostics.push(Diagnostic::invalid_section_argument(
+                "page.size",
+                "`a4`",
+                origin,
+            ));
+        }
+        size
+    }
+
+    fn lower_section_columns(
+        expression: syntax::Expression,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) -> Option<ColumnCount> {
+        let origin = expression.origin();
+        let columns = (!expression.is_negative())
+            .then(|| expression.scalar_token())
+            .flatten()
+            .filter(|token| token.kind() == syntax::SyntaxKind::IntegerLiteral)
+            .and_then(|token| token.text().parse::<u16>().ok())
+            .and_then(ColumnCount::new);
+        if columns.is_none() {
+            diagnostics.push(Diagnostic::invalid_section_argument(
+                "columns",
+                "a positive integer no greater than 65535",
+                origin,
+            ));
+        }
+        columns
+    }
+
+    fn lower_section_margin(
+        expression: syntax::Expression,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) -> Option<Length> {
+        let origin = expression.origin();
+        let margin = (!expression.is_negative())
+            .then(|| expression.scalar_token())
+            .flatten()
+            .filter(|token| token.kind() == syntax::SyntaxKind::LengthLiteral)
+            .and_then(|token| {
+                let (number, unit) = Self::split_absolute_length(token.text())?;
+                let (numerator, denominator) = Self::parse_positive_decimal(number)?;
+                Self::length_to_twips(numerator, denominator, unit)?;
+                Some(Length::new(numerator, denominator, unit))
+            });
+        if margin.is_none() {
+            diagnostics.push(Diagnostic::invalid_section_argument(
+                "page.margin",
+                "a positive absolute length in `pt`, `mm`, `cm`, or `in`",
+                origin,
+            ));
+        }
+        margin
+    }
+
+    fn lower_blocks(
+        blocks: impl IntoIterator<Item = syntax::Block>,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) -> Vec<Block> {
+        let mut lowered = Vec::new();
+        for block in blocks {
+            match block {
+                syntax::Block::Paragraph(paragraph) => {
+                    match Self::lower_explicit_paragraph(paragraph) {
+                        Ok(paragraph) => lowered.push(Block::Paragraph(paragraph)),
+                        Err(mut errors) => diagnostics.append(&mut errors),
+                    }
+                }
+                syntax::Block::Heading(heading) => match Self::lower_heading(heading) {
+                    Ok(heading) => lowered.push(Block::Heading(heading)),
+                    Err(mut errors) => diagnostics.append(&mut errors),
+                },
+                syntax::Block::List(list) => match Self::lower_list(list) {
+                    Ok(list) => lowered.push(Block::List(list)),
+                    Err(mut errors) => diagnostics.append(&mut errors),
+                },
+                syntax::Block::Table(table) => match Self::lower_table(table) {
+                    Ok(table) => lowered.push(Block::Table(table)),
+                    Err(mut errors) => diagnostics.append(&mut errors),
+                },
+                syntax::Block::Image(image) => match Self::lower_image(image) {
+                    Ok(image) => lowered.push(Block::Image(image)),
+                    Err(mut errors) => diagnostics.append(&mut errors),
+                },
+                syntax::Block::Toc(toc) => match Self::lower_toc(toc) {
+                    Ok(toc) => lowered.push(Block::TableOfContents(toc)),
+                    Err(mut errors) => diagnostics.append(&mut errors),
+                },
+                syntax::Block::Prose(paragraph) => match Self::lower_prose_paragraph(paragraph) {
+                    Ok(paragraph) => lowered.push(Block::Paragraph(paragraph)),
+                    Err(mut errors) => diagnostics.append(&mut errors),
+                },
+            }
+        }
+        lowered
     }
 
     fn lower_metadata(

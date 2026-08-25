@@ -8,7 +8,7 @@ use rowan::{GreenNode, Language, SyntaxKind as RawSyntaxKind};
 
 pub(crate) use ast::{
     Block, Document, Expression, FieldInterpolation, Heading, Image, Inline, InlineSequence,
-    ListBlock, Metadata, Paragraph, ProseParagraph, Table, Toc,
+    ListBlock, Metadata, Paragraph, ProseParagraph, Section, Table, Toc,
 };
 use lexer::Lexer;
 use parser::Parser;
@@ -87,6 +87,8 @@ impl Language for WordLanguage {
             60 => SyntaxKind::Metadata,
             61 => SyntaxKind::MetadataKeyword,
             62 => SyntaxKind::MetadataProperty,
+            63 => SyntaxKind::Section,
+            64 => SyntaxKind::SectionKeyword,
             _ => unreachable!("green trees contain only Word DSL syntax kinds"),
         }
     }
@@ -162,6 +164,8 @@ pub(crate) enum SyntaxKind {
     Metadata,
     MetadataKeyword,
     MetadataProperty,
+    Section,
+    SectionKeyword,
 }
 
 impl SyntaxKind {
@@ -230,6 +234,8 @@ impl SyntaxKind {
             Self::Metadata => "metadata declaration",
             Self::MetadataKeyword => "`metadata`",
             Self::MetadataProperty => "metadata property",
+            Self::Section => "section",
+            Self::SectionKeyword => "`section`",
         }
     }
 }

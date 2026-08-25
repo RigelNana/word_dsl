@@ -2,6 +2,50 @@ use super::{SyntaxKind, SyntaxNode, SyntaxToken};
 use crate::source::SourceSpan;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct Metadata {
+    syntax: SyntaxNode,
+}
+
+impl Metadata {
+    pub(super) fn cast(syntax: SyntaxNode) -> Option<Self> {
+        (syntax.kind() == SyntaxKind::Metadata).then_some(Self { syntax })
+    }
+
+    pub(crate) fn properties(&self) -> impl Iterator<Item = MetadataProperty> + '_ {
+        self.syntax.children().filter_map(MetadataProperty::cast)
+    }
+
+    pub(crate) fn origin(&self) -> SourceSpan {
+        SourceSpan::from_range(self.syntax.text_range())
+    }
+}
+
+pub(crate) struct MetadataProperty {
+    syntax: SyntaxNode,
+}
+
+impl MetadataProperty {
+    fn cast(syntax: SyntaxNode) -> Option<Self> {
+        (syntax.kind() == SyntaxKind::MetadataProperty).then_some(Self { syntax })
+    }
+
+    pub(crate) fn name(&self) -> Option<SyntaxToken> {
+        self.syntax
+            .children_with_tokens()
+            .filter_map(|element| element.into_token())
+            .find(|token| token.kind() == SyntaxKind::Identifier)
+    }
+
+    pub(crate) fn value(&self) -> Option<Expression> {
+        self.syntax.children().find_map(Expression::cast)
+    }
+
+    pub(crate) fn origin(&self) -> SourceSpan {
+        SourceSpan::from_range(self.syntax.text_range())
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct Document {
     syntax: SyntaxNode,
 }

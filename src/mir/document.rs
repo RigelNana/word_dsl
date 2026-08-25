@@ -1,8 +1,9 @@
 use crate::source::{DocumentSyntaxOrigin, ParagraphSyntaxOrigin, SourceSpan};
 
-use super::{NumberingCatalog, NumberingReference, Run};
+use super::{CorePropertiesPlan, NumberingCatalog, NumberingReference, Run};
 
 pub(crate) struct Document {
+    core_properties: Option<CorePropertiesPlan>,
     section: Section,
     styles: WordStyleCatalog,
     numbering: NumberingCatalog,
@@ -13,6 +14,7 @@ pub(crate) struct Document {
 
 impl Document {
     pub(crate) const fn new(
+        core_properties: Option<CorePropertiesPlan>,
         section: Section,
         styles: WordStyleCatalog,
         numbering: NumberingCatalog,
@@ -21,6 +23,7 @@ impl Document {
         syntax: DocumentSyntaxOrigin,
     ) -> Self {
         Self {
+            core_properties,
             section,
             styles,
             numbering,
@@ -34,6 +37,7 @@ impl Document {
         self,
     ) -> (
         Section,
+        Option<CorePropertiesPlan>,
         WordStyleCatalog,
         NumberingCatalog,
         super::ImageResourceCatalog,
@@ -42,6 +46,7 @@ impl Document {
     ) {
         (
             self.section,
+            self.core_properties,
             self.styles,
             self.numbering,
             self.images,

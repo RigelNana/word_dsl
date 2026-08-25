@@ -11,7 +11,7 @@ use super::{Block as MirBlock, BuiltinParagraphStyle, HirLower};
 #[test]
 fn heading_role_normalizes_to_mir_paragraph_properties() {
     let hir = lower_hir("## Typed heading\n");
-    let (paragraphs, _, _, _, _) = hir.into_parts();
+    let (paragraphs, _, _, _, _, _) = hir.into_parts();
     let Block::Paragraph(paragraph) = paragraphs
         .into_iter()
         .next()
@@ -30,7 +30,7 @@ fn heading_role_normalizes_to_mir_paragraph_properties() {
     );
 
     let mir = lower_mir("## Typed heading\n");
-    let (section, styles, _, _, _, _) = mir.into_parts();
+    let (section, _, styles, _, _, _, _) = mir.into_parts();
     assert!(styles.includes_headings());
     let (story, _) = section.into_parts();
     let (_, properties, _, _) = story
@@ -54,7 +54,7 @@ fn heading_role_normalizes_to_mir_paragraph_properties() {
 #[test]
 fn hir_lists_lower_to_numbered_mir_paragraphs_and_catalogs() {
     let hir = lower_hir("- first\n- second\n3. third\n1. fourth\n");
-    let (blocks, _, _, _, _) = hir.into_parts();
+    let (blocks, _, _, _, _, _) = hir.into_parts();
     assert_eq!(blocks.len(), 2);
     let Block::List(unordered) = blocks.into_iter().next().expect("unordered HIR list") else {
         panic!("first HIR block was not a list");
@@ -66,7 +66,7 @@ fn hir_lists_lower_to_numbered_mir_paragraphs_and_catalogs() {
     assert_eq!(syntax, ListSyntaxOrigin::Markdown);
 
     let mir = lower_mir("- first\n- second\n3. third\n1. fourth\n");
-    let (section, _, numbering, _, _, _) = mir.into_parts();
+    let (section, _, _, numbering, _, _, _) = mir.into_parts();
     let (definitions, instances) = numbering.into_parts();
     assert_eq!(definitions.len(), 2);
     assert_eq!(instances.len(), 2);
@@ -108,7 +108,7 @@ fn fixed_table_keeps_hir_semantics_and_builds_complete_mir_grid() {
         "paragraph [after]\n",
     );
     let hir = lower_hir(source);
-    let (hir_blocks, _, _, _, _) = hir.into_parts();
+    let (hir_blocks, _, _, _, _, _) = hir.into_parts();
     assert_eq!(hir_blocks.len(), 3);
     let crate::hir::Block::Table(hir_table) =
         hir_blocks.into_iter().nth(1).expect("middle HIR block")
@@ -123,7 +123,7 @@ fn fixed_table_keeps_hir_semantics_and_builds_complete_mir_grid() {
     );
 
     let mir = lower_mir(source);
-    let (section, styles, numbering, _, _, _) = mir.into_parts();
+    let (section, _, styles, numbering, _, _, _) = mir.into_parts();
     assert!(!styles.includes_headings());
     assert!(numbering.into_parts().0.is_empty());
     let (story, _) = section.into_parts();
@@ -160,7 +160,7 @@ fn typed_fields_lower_without_fabricated_cached_results() {
         "word.toc(levels: 1..=3, include_page_numbers: true, hyperlinks: true)\n",
     );
     let mir = lower_mir(source);
-    let (section, _, _, _, _, _) = mir.into_parts();
+    let (section, _, _, _, _, _, _) = mir.into_parts();
     let (story, _) = section.into_parts();
     let mut blocks = story.into_blocks().into_iter();
     let Some(MirBlock::Paragraph(inline)) = blocks.next() else {
@@ -212,7 +212,7 @@ fn lower_hir(source: &str) -> hir::Document {
     let parse = Parse::new(source);
     assert!(parse.diagnostics().is_empty());
     let surface = parse.document().expect("valid source has a document");
-    let core = SurfaceDesugar::new(surface)
+    let core = SurfaceDesugar::new(surface, parse.metadata().collect())
         .lower()
         .expect("valid heading desugars");
     CoreLower::new(core).lower()

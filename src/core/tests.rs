@@ -12,10 +12,10 @@ fn prose_desugars_with_segmented_source_provenance() {
         panic!("valid prose source had no document node");
     };
 
-    let document = SurfaceDesugar::new(document)
+    let document = SurfaceDesugar::new(document, parse.metadata().collect())
         .lower()
         .expect("valid source desugars");
-    let (section, document_origin, document_syntax) = document.into_parts();
+    let (section, _, document_origin, document_syntax) = document.into_parts();
     assert_eq!(document_syntax, DocumentSyntaxOrigin::Implicit);
     assert_eq!(
         (document_origin.start(), document_origin.end()),
@@ -68,10 +68,10 @@ fn explicit_surface_origin_survives_desugaring() {
         panic!("valid explicit source had no document node");
     };
 
-    let document = SurfaceDesugar::new(document)
+    let document = SurfaceDesugar::new(document, parse.metadata().collect())
         .lower()
         .expect("valid source desugars");
-    let (section, _, document_syntax) = document.into_parts();
+    let (section, _, _, document_syntax) = document.into_parts();
     assert_eq!(document_syntax, DocumentSyntaxOrigin::Explicit);
     let (blocks, _) = section.into_parts();
     let Some(Block::Paragraph(paragraph)) = blocks.into_iter().next() else {
@@ -87,10 +87,10 @@ fn heading_forms_desugar_to_typed_core_headings() {
     let parse = Parse::new(source);
     assert!(parse.diagnostics().is_empty());
     let document = parse.document().expect("valid source has a document");
-    let document = SurfaceDesugar::new(document)
+    let document = SurfaceDesugar::new(document, parse.metadata().collect())
         .lower()
         .expect("valid headings desugar");
-    let (section, _, _) = document.into_parts();
+    let (section, _, _, _) = document.into_parts();
     let (blocks, _) = section.into_parts();
     let mut blocks = blocks.into_iter();
 
@@ -127,10 +127,13 @@ fn fixed_table_desugars_to_word_independent_core_values() {
 "#;
     let parse = Parse::new(source);
     assert!(parse.diagnostics().is_empty());
-    let document = SurfaceDesugar::new(parse.document().expect("table document"))
-        .lower()
-        .expect("valid fixed table desugars");
-    let (section, _, _) = document.into_parts();
+    let document = SurfaceDesugar::new(
+        parse.document().expect("table document"),
+        parse.metadata().collect(),
+    )
+    .lower()
+    .expect("valid fixed table desugars");
+    let (section, _, _, _) = document.into_parts();
     let (blocks, _) = section.into_parts();
     let Some(Block::Table(table)) = blocks.into_iter().next() else {
         panic!("Core block was not a table");
@@ -174,7 +177,7 @@ fn invalid_explicit_heading_levels_report_their_literal_spans() {
     let parse = Parse::new(source);
     assert!(parse.diagnostics().is_empty());
     let document = parse.document().expect("parsed source has a document");
-    let diagnostics = match SurfaceDesugar::new(document).lower() {
+    let diagnostics = match SurfaceDesugar::new(document, parse.metadata().collect()).lower() {
         Err(diagnostics) => diagnostics,
         Ok(_) => panic!("invalid heading levels desugared successfully"),
     };

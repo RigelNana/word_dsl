@@ -3,6 +3,7 @@ use std::borrow::Cow;
 use std::error::Error;
 use std::fmt;
 
+mod core_properties;
 mod field;
 mod image;
 mod numbering;
@@ -10,6 +11,7 @@ mod run;
 mod settings;
 mod style;
 
+pub(crate) use core_properties::{CoreProperties, LanguageTag};
 pub(crate) use field::{FieldRepresentation, WordField};
 pub use image::{Emu, EmuSize, InlineImage};
 pub(crate) use image::{ImageFormat, ImageHandle, WordImage};
@@ -36,6 +38,9 @@ const NUMBERING_CONTENT_TYPE: ContentType = ContentType::new(
 const SETTINGS_NAME: PartName = PartName::new("/word/settings.xml", "word/settings.xml");
 const SETTINGS_CONTENT_TYPE: ContentType =
     ContentType::new("application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml");
+const CORE_PROPERTIES_NAME: PartName = PartName::new("/docProps/core.xml", "docProps/core.xml");
+const CORE_PROPERTIES_CONTENT_TYPE: ContentType =
+    ContentType::new("application/vnd.openxmlformats-package.core-properties+xml");
 const OFFICE_DOCUMENT_RELATIONSHIP_TYPE: &str =
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument";
 const STYLES_RELATIONSHIP_TYPE: &str =
@@ -46,6 +51,8 @@ const SETTINGS_RELATIONSHIP_TYPE: &str =
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings";
 const IMAGE_RELATIONSHIP_TYPE: &str =
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image";
+const CORE_PROPERTIES_RELATIONSHIP_TYPE: &str =
+    "http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties";
 
 /// A validated, immutable text node in the WordprocessingML vocabulary.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -372,6 +379,15 @@ impl TableCell {
     }
 }
 
+pub(crate) struct SourcePackageParts {
+    pub(crate) document: WordDocument,
+    pub(crate) styles: Option<WordStyles>,
+    pub(crate) numbering: Option<WordNumbering>,
+    pub(crate) settings: Option<WordSettings>,
+    pub(crate) core_properties: Option<CoreProperties>,
+    pub(crate) images: Vec<WordImage>,
+}
+
 /// A complete, validated plan for one minimal Word Transitional package.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PackagePlan {
@@ -394,14 +410,18 @@ impl PackagePlan {
     }
 
     pub(crate) fn from_source(
-        document: WordDocument,
-        styles: Option<WordStyles>,
-        numbering: Option<WordNumbering>,
-        settings: Option<WordSettings>,
-        images: Vec<WordImage>,
+        source: SourcePackageParts,
         origin: SourceSpan,
         syntax: DocumentSyntaxOrigin,
     ) -> Self {
+        let SourcePackageParts {
+            document,
+            styles,
+            numbering,
+            settings,
+            core_properties,
+            images,
+        } = source;
         let document_id = PartId::from_index(0);
         let mut parts = vec![Part::main_document(document)];
         let mut relationships = vec![Relationship::office_document(document_id)];
@@ -420,6 +440,11 @@ impl PackagePlan {
             let settings_id = PartId::from_index(parts.len() as u32);
             parts.push(Part::settings(settings));
             relationships.push(Relationship::settings(document_id, settings_id));
+        }
+        if let Some(core_properties) = core_properties {
+            let core_properties_id = PartId::from_index(parts.len() as u32);
+            parts.push(Part::core_properties(core_properties));
+            relationships.push(Relationship::core_properties(core_properties_id));
         }
         for (index, image) in images.into_iter().enumerate() {
             let image_id = PartId::from_index(parts.len() as u32);
@@ -512,6 +537,7 @@ pub(crate) enum PartKind {
     Numbering,
     Image,
     Settings,
+    CoreProperties,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -658,6 +684,15 @@ impl Part {
             body: PartBody::Settings(settings),
         }
     }
+    fn core_properties(core_properties: CoreProperties) -> Self {
+        Self {
+            kind: PartKind::CoreProperties,
+            name: CORE_PROPERTIES_NAME,
+            content_type: CORE_PROPERTIES_CONTENT_TYPE,
+            body: PartBody::CoreProperties(core_properties),
+        }
+    }
+
     fn image(index: usize, image: WordImage) -> Self {
         let extension = image.format().extension();
         Self {
@@ -692,6 +727,7 @@ pub(crate) enum PartBody {
     Numbering(WordNumbering),
     Image(WordImage),
     Settings(WordSettings),
+    CoreProperties(CoreProperties),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -707,6 +743,7 @@ pub(crate) enum RelationshipKind {
     Numbering,
     Image,
     Settings,
+    CoreProperties,
 }
 
 impl RelationshipKind {
@@ -717,6 +754,7 @@ impl RelationshipKind {
             Self::Numbering => NUMBERING_RELATIONSHIP_TYPE,
             Self::Image => IMAGE_RELATIONSHIP_TYPE,
             Self::Settings => SETTINGS_RELATIONSHIP_TYPE,
+            Self::CoreProperties => CORE_PROPERTIES_RELATIONSHIP_TYPE,
         }
     }
 }
@@ -739,6 +777,14 @@ impl Relationship {
             source: RelationshipSource::PackageRoot,
             kind: RelationshipKind::OfficeDocument,
             target: RelationshipTarget::Internal(document),
+        }
+    }
+
+    const fn core_properties(core_properties: PartId) -> Self {
+        Self {
+            source: RelationshipSource::PackageRoot,
+            kind: RelationshipKind::CoreProperties,
+            target: RelationshipTarget::Internal(core_properties),
         }
     }
 

@@ -8,10 +8,10 @@ use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, DateTime, ZipWriter};
 
 use crate::lir::{
-    BuiltinParagraphStyle, DocumentBlock, FieldRepresentation, InlineImage, NumberingKind,
-    PackagePlan, Paragraph, Part, PartBody, PartId, PartKind, RelationshipSource,
-    RelationshipTarget, Run, Table, TableRow, WordDocument, WordField, WordNumbering, WordSettings,
-    WordStyles,
+    BuiltinParagraphStyle, CoreProperties, DocumentBlock, FieldRepresentation, InlineImage,
+    NumberingKind, PackagePlan, Paragraph, Part, PartBody, PartId, PartKind, RelationshipSource,
+    RelationshipTarget, Run, Table, TableRow, Text, WordDocument, WordField, WordNumbering,
+    WordSettings, WordStyles,
 };
 
 const CONTENT_TYPES_ENTRY: &str = "[Content_Types].xml";
@@ -20,6 +20,9 @@ const CONTENT_TYPES_NAMESPACE: &str =
     "http://schemas.openxmlformats.org/package/2006/content-types";
 const RELATIONSHIPS_NAMESPACE: &str =
     "http://schemas.openxmlformats.org/package/2006/relationships";
+const CORE_PROPERTIES_NAMESPACE: &str =
+    "http://schemas.openxmlformats.org/package/2006/metadata/core-properties";
+const DUBLIN_CORE_ELEMENTS_NAMESPACE: &str = "http://purl.org/dc/elements/1.1/";
 const WORDPROCESSINGML_NAMESPACE: &str =
     "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 const OFFICE_DOCUMENT_RELATIONSHIPS_NAMESPACE: &str =
@@ -197,12 +200,57 @@ where
             (PartKind::Settings, PartBody::Settings(settings)) => {
                 Self::write_word_settings(archive, *settings)
             }
+            (PartKind::CoreProperties, PartBody::CoreProperties(core_properties)) => {
+                Self::write_core_properties(archive, core_properties)
+            }
             (PartKind::Image, PartBody::Image(image)) => {
                 archive.write_all(image.bytes())?;
                 Ok(())
             }
             _ => unreachable!("validated part kind and body must agree"),
         }
+    }
+
+    fn write_core_properties(
+        archive: &mut ZipWriter<W>,
+        properties: &CoreProperties,
+    ) -> Result<(), EmitError> {
+        let mut xml = Writer::new(archive);
+        Self::write_declaration(&mut xml)?;
+
+        let mut root = BytesStart::new("cp:coreProperties");
+        root.push_attribute(("xmlns:cp", CORE_PROPERTIES_NAMESPACE));
+        root.push_attribute(("xmlns:dc", DUBLIN_CORE_ELEMENTS_NAMESPACE));
+        xml.write_event(Event::Start(root))?;
+
+        if let Some(title) = properties.title() {
+            Self::write_core_property_text(&mut xml, "dc:title", title)?;
+        }
+        if !properties.authors().is_empty() {
+            xml.write_event(Event::Start(BytesStart::new("dc:creator")))?;
+            for (index, author) in properties.authors().iter().enumerate() {
+                if index > 0 {
+                    xml.write_event(Event::Text(BytesText::new("; ")))?;
+                }
+                xml.write_event(Event::Text(BytesText::new(author.as_str())))?;
+            }
+            xml.write_event(Event::End(BytesEnd::new("dc:creator")))?;
+        }
+        if let Some(language) = properties.language() {
+            Self::write_core_property_text(&mut xml, "dc:language", language.as_text())?;
+        }
+
+        xml.write_event(Event::End(BytesEnd::new("cp:coreProperties")))?;
+        Ok(())
+    }
+
+    fn write_core_property_text<T>(xml: &mut Writer<T>, name: &str, value: &Text) -> io::Result<()>
+    where
+        T: Write,
+    {
+        xml.write_event(Event::Start(BytesStart::new(name)))?;
+        xml.write_event(Event::Text(BytesText::new(value.as_str())))?;
+        xml.write_event(Event::End(BytesEnd::new(name)))
     }
 
     fn write_word_document(

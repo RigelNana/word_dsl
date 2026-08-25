@@ -205,6 +205,8 @@ hir::Document {
 
 具体设计对上层架构中的 `Block::Section` 作出收敛：**section 是 Document 的顶层有序列表，不是任意可嵌套 block**。没有显式 section 时，AST → HIR 创建一个隐式默认 section。
 
+当前 v0.5 narrow slice 将该平面的可执行子集收窄为 `title`、有序 `authors` 和 `language`。Surface 阶段完成形状、重复项与 BCP 47 lexical validation；HIR 保留 typed text/provenance，MIR 形成 `CorePropertiesPlan`，LIR 形成可直接序列化的 `CoreProperties` part body。该 part 只在 metadata 存在时加入 `PartGraph`，由 package root relationship 指向 `/docProps/core.xml`，并同步登记 content type；无 metadata 时 package graph 与序列化字节均不变化。Extended/Custom Properties 仍属于后续切片。
+
 理由：
 
 - Word section 不允许任意树状嵌套；

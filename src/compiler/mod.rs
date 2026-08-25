@@ -80,8 +80,9 @@ impl Compiler {
                 )],
             )));
         };
+        let metadata = parse.metadata().collect();
 
-        let core = match SurfaceDesugar::new(document).lower() {
+        let core = match SurfaceDesugar::new(document, metadata).lower() {
             Ok(core) => core,
             Err(diagnostics) => {
                 return Err(BuildError::InvalidSource(BuildFailure::new(

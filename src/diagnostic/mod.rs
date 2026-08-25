@@ -59,6 +59,14 @@ pub enum DiagnosticCode {
     UnsupportedFieldArgument,
     /// An inline interpolation named no supported field constructor.
     UnsupportedFieldCall,
+    /// More than one top-level metadata declaration was provided.
+    DuplicateMetadata,
+    /// A metadata property appeared more than once.
+    DuplicateMetadataProperty,
+    /// A metadata property had the wrong value shape or value.
+    InvalidMetadataProperty,
+    /// A metadata property belongs to a later unsupported capability slice.
+    UnsupportedMetadataProperty,
     /// A compiler invariant failed without writing output.
     InternalInvariant,
 }
@@ -93,6 +101,10 @@ impl DiagnosticCode {
             Self::InvalidFieldArgument => "WD1132",
             Self::UnsupportedFieldArgument => "WD4004",
             Self::UnsupportedFieldCall => "WD4005",
+            Self::DuplicateMetadata => "WD1140",
+            Self::DuplicateMetadataProperty => "WD1141",
+            Self::InvalidMetadataProperty => "WD1142",
+            Self::UnsupportedMetadataProperty => "WD4006",
             Self::InvalidXmlCharacter => "WD5001",
             Self::InternalInvariant => "WD6001",
         }
@@ -398,6 +410,42 @@ impl Diagnostic {
             message: format!(
                 "unsupported field call `{found}`; expected `word.page_number()` or `word.page_count()`"
             ),
+            primary_span,
+        }
+    }
+
+    pub(crate) fn duplicate_metadata(primary_span: SourceSpan) -> Self {
+        Self {
+            code: DiagnosticCode::DuplicateMetadata,
+            message: "metadata may be declared only once".to_owned(),
+            primary_span,
+        }
+    }
+
+    pub(crate) fn duplicate_metadata_property(name: &str, primary_span: SourceSpan) -> Self {
+        Self {
+            code: DiagnosticCode::DuplicateMetadataProperty,
+            message: format!("metadata property `{name}` may appear only once"),
+            primary_span,
+        }
+    }
+
+    pub(crate) fn invalid_metadata_property(
+        name: &str,
+        expected: &str,
+        primary_span: SourceSpan,
+    ) -> Self {
+        Self {
+            code: DiagnosticCode::InvalidMetadataProperty,
+            message: format!("metadata property `{name}` must be {expected}"),
+            primary_span,
+        }
+    }
+
+    pub(crate) fn unsupported_metadata_property(name: &str, primary_span: SourceSpan) -> Self {
+        Self {
+            code: DiagnosticCode::UnsupportedMetadataProperty,
+            message: format!("metadata property `{name}` is not supported"),
             primary_span,
         }
     }

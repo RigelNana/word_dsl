@@ -2,9 +2,10 @@ use crate::source::{
     DocumentSyntaxOrigin, HeadingSyntaxOrigin, ListSyntaxOrigin, ParagraphSyntaxOrigin, SourceSpan,
 };
 
-use super::{InlineSequence, TableOfContentsIntent, TextFragment};
+use super::{InlineSequence, Metadata, TableOfContentsIntent, TextFragment};
 
 pub(crate) struct Document {
+    metadata: Option<Metadata>,
     section: Section,
     origin: SourceSpan,
     syntax: DocumentSyntaxOrigin,
@@ -12,19 +13,23 @@ pub(crate) struct Document {
 
 impl Document {
     pub(crate) const fn new(
+        metadata: Option<Metadata>,
         section: Section,
         origin: SourceSpan,
         syntax: DocumentSyntaxOrigin,
     ) -> Self {
         Self {
+            metadata,
             section,
             origin,
             syntax,
         }
     }
 
-    pub(crate) fn into_parts(self) -> (Section, SourceSpan, DocumentSyntaxOrigin) {
-        (self.section, self.origin, self.syntax)
+    pub(crate) fn into_parts(
+        self,
+    ) -> (Section, Option<Metadata>, SourceSpan, DocumentSyntaxOrigin) {
+        (self.section, self.metadata, self.origin, self.syntax)
     }
 }
 

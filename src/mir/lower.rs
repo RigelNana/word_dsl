@@ -4,10 +4,10 @@ use crate::hir;
 use crate::source::{ParagraphSyntaxOrigin, SourceSpan};
 
 use super::{
-    AlternativeText, Block, Document, DrawingParagraph, Emu, EmuSize, ImageFormat,
-    ImageResourceCatalog, NumberingCatalog, NumberingKind, Paragraph, ParagraphProperties, Run,
-    RunProperties, Section, Story, Table, TableCell, TableGrid, TableRow, TocOptions, Twips,
-    WordFieldPlan, WordStyleCatalog,
+    AlternativeText, Block, CorePropertiesPlan, Document, DrawingParagraph, Emu, EmuSize,
+    ImageFormat, ImageResourceCatalog, LanguageTag, NumberingCatalog, NumberingKind, Paragraph,
+    ParagraphProperties, PropertyText, Run, RunProperties, Section, Story, Table, TableCell,
+    TableGrid, TableRow, TocOptions, Twips, WordFieldPlan, WordStyleCatalog,
 };
 
 pub(crate) struct HirLower {
@@ -23,7 +23,9 @@ impl HirLower {
     where
         S: AssetStore + ?Sized,
     {
-        let (hir_blocks, hir_assets, origin, section_origin, syntax) = self.document.into_parts();
+        let (hir_blocks, metadata, hir_assets, origin, section_origin, syntax) =
+            self.document.into_parts();
+        let core_properties = metadata.map(Self::lower_core_properties);
         let mut images = ImageResourceCatalog::new();
         let mut resource_by_asset = Vec::new();
         let mut diagnostics = Vec::new();
@@ -133,6 +135,7 @@ impl HirLower {
         }
         if diagnostics.is_empty() {
             Ok(Document::new(
+                core_properties,
                 Section::new(Story::new(blocks), section_origin),
                 WordStyleCatalog::new(includes_headings),
                 numbering,
@@ -143,6 +146,21 @@ impl HirLower {
         } else {
             Err(diagnostics)
         }
+    }
+
+    fn lower_core_properties(metadata: hir::Metadata) -> CorePropertiesPlan {
+        let (title, authors, language, origin) = metadata.into_parts();
+        let title = title.map(Self::lower_property_text);
+        let authors = authors.into_iter().map(Self::lower_property_text).collect();
+        let language = language.map(|language| {
+            LanguageTag::from_validated(Self::lower_property_text(language.into_value()))
+        });
+        CorePropertiesPlan::new(title, authors, language, origin)
+    }
+
+    fn lower_property_text(value: hir::TextFragment) -> PropertyText {
+        let (text, provenance, origin) = value.into_parts();
+        PropertyText::new(text, provenance, origin)
     }
 
     fn lower_emu(length: hir::Length) -> Emu {

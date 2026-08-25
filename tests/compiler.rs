@@ -49,6 +49,122 @@ fn compiler_matches_the_hand_built_lir_and_is_deterministic() -> Result<(), Box<
 }
 
 #[test]
+fn metadata_emits_deterministic_schema_valid_core_properties() -> Result<(), Box<dyn Error>> {
+    let source = concat!(
+        "metadata {\n",
+        "  title: \"季度 & 销售报告\"\n",
+        "  author: [\"销售部\", \"财务部\"]\n",
+        "  language: \"zh-CN\"\n",
+        "}\n",
+        "document { paragraph [Metadata contract] }\n",
+    );
+    let compiler = Compiler::new();
+    let first = compiler.build(source, Cursor::new(Vec::new()))?;
+    assert_eq!(
+        first.manifest().entries(),
+        &[
+            "[Content_Types].xml",
+            "_rels/.rels",
+            "word/document.xml",
+            "docProps/core.xml",
+        ]
+    );
+    let first_bytes = first.into_output().into_inner();
+    let repeated_bytes = compiler
+        .build(source, Cursor::new(Vec::new()))?
+        .into_output()
+        .into_inner();
+    assert_eq!(first_bytes, repeated_bytes);
+
+    assert_eq!(
+        zip_entry_text(&first_bytes, "docProps/core.xml")?,
+        concat!(
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+            r#"<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/">"#,
+            "<dc:title>季度 &amp; 销售报告</dc:title>",
+            "<dc:creator>销售部; 财务部</dc:creator>",
+            "<dc:language>zh-CN</dc:language>",
+            "</cp:coreProperties>",
+        )
+    );
+    assert!(zip_entry_text(&first_bytes, "_rels/.rels")?.contains(concat!(
+        r#"Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" "#,
+        r#"Target="docProps/core.xml""#,
+    )));
+    assert!(
+        zip_entry_text(&first_bytes, "[Content_Types].xml")?.contains(concat!(
+            r#"PartName="/docProps/core.xml" "#,
+            r#"ContentType="application/vnd.openxmlformats-package.core-properties+xml""#,
+        ))
+    );
+
+    let mut document = WordprocessingDocument::new(Cursor::new(first_bytes))?;
+    let validation_errors = document.validate()?;
+    assert!(
+        validation_errors.is_empty(),
+        "OOXML validation errors: {validation_errors:#?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn invalid_metadata_reports_all_diagnostics_without_writing() -> Result<(), Box<dyn Error>> {
+    let cases: [(&str, &[DiagnosticCode]); 2] = [
+        (
+            concat!(
+                "metadata {\n",
+                "  title: 1\n",
+                "  title: \"duplicate\"\n",
+                "  author: []\n",
+                "  language: \"not_a_tag\"\n",
+                "  company: \"unsupported\"\n",
+                "}\n",
+                "paragraph [Must not emit]\n",
+            ),
+            &[
+                DiagnosticCode::InvalidMetadataProperty,
+                DiagnosticCode::DuplicateMetadataProperty,
+                DiagnosticCode::InvalidMetadataProperty,
+                DiagnosticCode::InvalidMetadataProperty,
+                DiagnosticCode::UnsupportedMetadataProperty,
+            ],
+        ),
+        (
+            concat!(
+                "metadata { title: \"first\" }\n",
+                "metadata { title: \"second\" }\n",
+                "paragraph [Must not emit]\n",
+            ),
+            &[DiagnosticCode::DuplicateMetadata],
+        ),
+    ];
+
+    for (source, expected_codes) in cases {
+        let sentinel = b"untouched destination".to_vec();
+        let failure = match Compiler::new().build(source, Cursor::new(sentinel.clone())) {
+            Err(BuildError::InvalidSource(failure)) => failure,
+            Err(BuildError::Emit(error)) => return Err(Box::new(error)),
+            Ok(_) => {
+                return Err(io::Error::other(format!(
+                    "invalid metadata compiled successfully: {source:?}"
+                ))
+                .into());
+            }
+        };
+        assert_eq!(
+            failure
+                .diagnostics()
+                .iter()
+                .map(|diagnostic| diagnostic.code())
+                .collect::<Vec<_>>(),
+            expected_codes,
+        );
+        assert_eq!(failure.into_output().into_inner(), sentinel);
+    }
+    Ok(())
+}
+
+#[test]
 fn syntax_errors_leave_the_destination_empty() -> Result<(), Box<dyn Error>> {
     let source = "document {\n  paragraph [Hello\n}";
     let result = Compiler::new().build(source, Cursor::new(Vec::new()));

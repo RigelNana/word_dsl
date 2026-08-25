@@ -3,9 +3,9 @@ use crate::source::ParagraphSyntaxOrigin;
 
 use super::{
     AssetCatalog, Block, Document, Figure, Inline, InlineFieldIntent, InlineFieldKind,
-    InlineSequence, Length, LengthUnit, ListBlock, ListItem, ListKind, ListStart, OutlineLevel,
-    Paragraph, ParagraphRole, Table, TableCell, TableOfContentsIntent, TableRow, TextFragment,
-    TocLevelRange,
+    InlineSequence, LanguageTag, Length, LengthUnit, ListBlock, ListItem, ListKind, ListStart,
+    Metadata, OutlineLevel, Paragraph, ParagraphRole, Table, TableCell, TableOfContentsIntent,
+    TableRow, TextFragment, TocLevelRange,
 };
 
 pub(crate) struct CoreLower {
@@ -18,8 +18,9 @@ impl CoreLower {
     }
 
     pub(crate) fn lower(self) -> Document {
-        let (section, origin, syntax) = self.document.into_parts();
+        let (section, metadata, origin, syntax) = self.document.into_parts();
         let (blocks, section_origin) = section.into_parts();
+        let metadata = metadata.map(Self::lower_metadata);
         let mut assets = AssetCatalog::new();
         let mut lowered_blocks = Vec::with_capacity(blocks.len());
         for block in blocks {
@@ -98,7 +99,30 @@ impl CoreLower {
             };
             lowered_blocks.push(block);
         }
-        Document::new(lowered_blocks, assets, origin, section_origin, syntax)
+        Document::new(
+            metadata,
+            lowered_blocks,
+            assets,
+            origin,
+            section_origin,
+            syntax,
+        )
+    }
+
+    fn lower_metadata(metadata: core::Metadata) -> Metadata {
+        let (title, authors, language, origin) = metadata.into_parts();
+        let title = title.map(Self::lower_text_fragment);
+        let authors = authors.into_iter().map(Self::lower_text_fragment).collect();
+        let language = language.map(|language| {
+            let (text, provenance, origin) = language.into_value().into_parts();
+            LanguageTag::from_validated(text, provenance, origin)
+        });
+        Metadata::new(title, authors, language, origin)
+    }
+
+    fn lower_text_fragment(fragment: core::TextFragment) -> TextFragment {
+        let (text, provenance, origin) = fragment.into_parts();
+        TextFragment::new(text, provenance, origin)
     }
 
     fn lower_length(length: core::Length) -> Length {

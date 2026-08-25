@@ -332,6 +332,14 @@ style code_char: character {
 - 属性使用 schema，不接受 string bag；属性对目标节点无效时报类型诊断。
 - metadata 值可以引用 params，但不可引用文档动态域。
 
+当前 v0.5 metadata 垂直切片采用严格窄面：
+
+- 文件可在正文前声明零个或一个 `metadata { ... }`；重复声明是编译错误。没有 metadata 时不生成任何属性 part，现有 DOCX 字节保持不变。
+- `title` 只接受单个字符串；`author` 只接受非空字符串列表；`language` 只接受语法良好的 BCP 47 language tag 字符串。空标题、空作者项、空作者列表、非法 language tag、重复属性和未知属性都在 emission 前诊断。
+- 三个字段保持 typed 值和 source provenance，经 HIR `Metadata`、MIR `CorePropertiesPlan`、LIR `CoreProperties` 降级；作者按输入顺序稳定序列化为单个 `dc:creator` 值。
+- 有 metadata 时按需生成 `docProps/core.xml`、package-root core-properties relationship 与 content-type override；当前不生成 extended/custom properties，也不伪造 created/modified/revision 等动态字段。
+- 本切片尚未开放 params 引用；上面的“可以引用 params”是完整语言目标，不是当前可执行子集。
+
 ### 3.7 数据与 custom XML
 
 生成时数据：

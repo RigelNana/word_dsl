@@ -8,7 +8,7 @@ use rowan::{GreenNode, Language, SyntaxKind as RawSyntaxKind};
 
 pub(crate) use ast::{
     Block, Document, Expression, FieldInterpolation, Heading, Image, Inline, InlineSequence,
-    ListBlock, Paragraph, ProseParagraph, Table, Toc,
+    ListBlock, Metadata, Paragraph, ProseParagraph, Table, Toc,
 };
 use lexer::Lexer;
 use parser::Parser;
@@ -84,6 +84,9 @@ impl Language for WordLanguage {
             57 => SyntaxKind::InterpolationEnd,
             58 => SyntaxKind::RangeInclusive,
             59 => SyntaxKind::IntegerRangeExpression,
+            60 => SyntaxKind::Metadata,
+            61 => SyntaxKind::MetadataKeyword,
+            62 => SyntaxKind::MetadataProperty,
             _ => unreachable!("green trees contain only Word DSL syntax kinds"),
         }
     }
@@ -156,6 +159,9 @@ pub(crate) enum SyntaxKind {
     InterpolationEnd,
     RangeInclusive,
     IntegerRangeExpression,
+    Metadata,
+    MetadataKeyword,
+    MetadataProperty,
 }
 
 impl SyntaxKind {
@@ -221,6 +227,9 @@ impl SyntaxKind {
             Self::InterpolationEnd => "`}}`",
             Self::RangeInclusive => "`..=`",
             Self::IntegerRangeExpression => "inclusive integer range",
+            Self::Metadata => "metadata declaration",
+            Self::MetadataKeyword => "`metadata`",
+            Self::MetadataProperty => "metadata property",
         }
     }
 }
@@ -242,6 +251,10 @@ impl Parse {
 
     pub(crate) fn syntax(&self) -> SyntaxNode {
         SyntaxNode::new_root(self.green.clone())
+    }
+
+    pub(crate) fn metadata(&self) -> impl Iterator<Item = Metadata> {
+        self.syntax().children().filter_map(Metadata::cast)
     }
 
     pub(crate) fn document(&self) -> Option<Document> {

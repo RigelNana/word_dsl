@@ -1148,7 +1148,7 @@ Expert Typed 和 Unchecked 入口放在独立命名空间，不混入普通 buil
 
 建议首个切片包含：
 
-1. metadata；
+1. metadata（当前 v0.5 narrow slice 已贯通 typed Surface/HIR/MIR、package-root Core Properties relationship、`docProps/core.xml`、content type 与确定性 emitter）；
 2. 一个 section；
 3. paragraph、heading 和 text；
 4. paragraph/character style；

@@ -29,6 +29,7 @@ enum Mode {
     LineStart,
     SyntaxLine,
     Expression,
+    Metadata,
     ParagraphText,
 }
 
@@ -37,6 +38,7 @@ pub(super) struct Lexer<'source> {
     cursor: usize,
     mode: Mode,
     expression_parenthesis_depth: u32,
+    metadata_brace_depth: u32,
     tokens: Vec<Token>,
 }
 
@@ -47,6 +49,7 @@ impl<'source> Lexer<'source> {
             cursor: 0,
             mode: Mode::LineStart,
             expression_parenthesis_depth: 0,
+            metadata_brace_depth: 0,
             tokens: Vec::new(),
         }
     }
@@ -57,6 +60,7 @@ impl<'source> Lexer<'source> {
                 Mode::LineStart => self.lex_line_start(),
                 Mode::SyntaxLine => self.lex_syntax_line(),
                 Mode::Expression => self.lex_expression(),
+                Mode::Metadata => self.lex_metadata(),
                 Mode::ParagraphText => self.lex_paragraph_text(),
             }
         }
@@ -141,6 +145,9 @@ impl<'source> Lexer<'source> {
             }
             self.push_range(SyntaxKind::Whitespace, whitespace_start);
             self.lex_inline_until(line_end, SyntaxKind::ProseText);
+        } else if Self::has_complete_shape(content, "metadata", '{') {
+            self.mode = Mode::Metadata;
+            self.lex_metadata();
         } else if Self::has_complete_shape(content, "word.toc", '(')
             || Self::has_complete_shape(content, "document", '{')
             || Self::has_complete_shape(content, "paragraph", '[')
@@ -282,6 +289,66 @@ impl<'source> Lexer<'source> {
                     self.advance_character();
                 }
                 self.push_range(SyntaxKind::Identifier, start);
+            }
+            _ => self.push_character(SyntaxKind::ErrorToken, start, character),
+        }
+    }
+
+    fn lex_metadata(&mut self) {
+        let Some(character) = self.current_character() else {
+            return;
+        };
+        let start = self.cursor;
+        match character {
+            '\n' | '\r' => self.lex_newline_preserving(Mode::Metadata),
+            '{' => {
+                self.push_character(SyntaxKind::LeftBrace, start, character);
+                self.metadata_brace_depth += 1;
+            }
+            '}' => {
+                self.push_character(SyntaxKind::RightBrace, start, character);
+                self.metadata_brace_depth = self.metadata_brace_depth.saturating_sub(1);
+                if self.metadata_brace_depth == 0 {
+                    self.mode = Mode::SyntaxLine;
+                }
+            }
+            '[' => self.push_character(SyntaxKind::LeftBracket, start, character),
+            ']' => self.push_character(SyntaxKind::RightBracket, start, character),
+            ':' => self.push_character(SyntaxKind::Colon, start, character),
+            ',' => self.push_character(SyntaxKind::Comma, start, character),
+            '-' => self.push_character(SyntaxKind::Minus, start, character),
+            '\'' | '"' => self.lex_string_literal(character),
+            '/' if self.source[start..].starts_with("//") => {
+                self.cursor = self.line_end();
+                self.push_range(SyntaxKind::LineComment, start);
+            }
+            character if Self::is_horizontal_whitespace(character) => {
+                self.advance_character();
+                while self
+                    .current_character()
+                    .is_some_and(Self::is_horizontal_whitespace)
+                {
+                    self.advance_character();
+                }
+                self.push_range(SyntaxKind::Whitespace, start);
+            }
+            character if character.is_ascii_digit() => self.lex_expression_number(),
+            character if Self::is_identifier_start(character) => {
+                self.advance_character();
+                while self
+                    .current_character()
+                    .is_some_and(Self::is_identifier_continue)
+                {
+                    self.advance_character();
+                }
+                let kind = if self.metadata_brace_depth == 0
+                    && &self.source[start..self.cursor] == "metadata"
+                {
+                    SyntaxKind::MetadataKeyword
+                } else {
+                    SyntaxKind::Identifier
+                };
+                self.push_range(kind, start);
             }
             _ => self.push_character(SyntaxKind::ErrorToken, start, character),
         }

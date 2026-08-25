@@ -1,8 +1,9 @@
 use crate::source::{DocumentSyntaxOrigin, ListSyntaxOrigin, ParagraphSyntaxOrigin, SourceSpan};
 
-use super::{AssetCatalog, HirAssetId, InlineSequence, TableOfContentsIntent};
+use super::{AssetCatalog, HirAssetId, InlineSequence, Metadata, TableOfContentsIntent};
 
 pub(crate) struct Document {
+    metadata: Option<Metadata>,
     blocks: Vec<Block>,
     assets: AssetCatalog,
     origin: SourceSpan,
@@ -12,6 +13,7 @@ pub(crate) struct Document {
 
 impl Document {
     pub(crate) const fn new(
+        metadata: Option<Metadata>,
         blocks: Vec<Block>,
         assets: AssetCatalog,
         origin: SourceSpan,
@@ -19,6 +21,7 @@ impl Document {
         syntax: DocumentSyntaxOrigin,
     ) -> Self {
         Self {
+            metadata,
             assets,
             blocks,
             origin,
@@ -31,6 +34,7 @@ impl Document {
         self,
     ) -> (
         Vec<Block>,
+        Option<Metadata>,
         AssetCatalog,
         SourceSpan,
         SourceSpan,
@@ -38,6 +42,7 @@ impl Document {
     ) {
         (
             self.blocks,
+            self.metadata,
             self.assets,
             self.origin,
             self.section_origin,

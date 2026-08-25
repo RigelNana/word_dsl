@@ -2,6 +2,7 @@ mod document;
 mod field;
 mod image;
 mod lower;
+mod metadata;
 mod numbering;
 mod run;
 #[cfg(test)]
@@ -16,5 +17,6 @@ pub(crate) use image::{
     AlternativeText, DrawingParagraph, Emu, EmuSize, ImageFormat, ImageResourceCatalog,
 };
 pub(crate) use lower::HirLower;
+pub(crate) use metadata::{CorePropertiesPlan, LanguageTag, PropertyText};
 pub(crate) use numbering::{NumberingCatalog, NumberingKind, NumberingReference};
 pub(crate) use run::{Run, RunContent, RunProperties};

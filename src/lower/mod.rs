@@ -1,9 +1,10 @@
 use crate::diagnostic::Diagnostic;
 use crate::lir::{
-    AbstractNumberId, AbstractNumbering, BuiltinParagraphStyle, DocumentBlock, Emu, EmuSize,
-    FieldRepresentation, ImageFormat, ImageHandle, InlineImage, NumberId, NumberingInstance,
-    NumberingKind, NumberingLevel, NumberingReference, PackagePlan, Paragraph, ParagraphProperties,
-    Run, Table, TableCell, TableGrid, TableRow, Text, Twips, WordDocument, WordField, WordImage,
+    AbstractNumberId, AbstractNumbering, BuiltinParagraphStyle, CoreProperties, DocumentBlock, Emu,
+    EmuSize, FieldRepresentation, ImageFormat, ImageHandle, InlineImage,
+    LanguageTag as LirLanguageTag, NumberId, NumberingInstance, NumberingKind, NumberingLevel,
+    NumberingReference, PackagePlan, Paragraph, ParagraphProperties, Run, SourcePackageParts,
+    Table, TableCell, TableGrid, TableRow, Text, Twips, WordDocument, WordField, WordImage,
     WordNumbering, WordOutlineLevel, WordSettings, WordStyles,
 };
 use crate::mir;
@@ -21,15 +22,18 @@ impl MirLower {
     pub(crate) fn lower(self) -> Result<PackagePlan, Vec<Diagnostic>> {
         let (
             section,
+            core_properties,
             style_catalog,
             numbering_catalog,
             image_catalog,
             document_origin,
             document_syntax,
         ) = self.document.into_parts();
+        let mut diagnostics = Vec::new();
+        let core_properties = core_properties
+            .and_then(|properties| Self::lower_core_properties(properties, &mut diagnostics));
         let (story, _section_origin) = section.into_parts();
         let mut blocks = Vec::new();
-        let mut diagnostics = Vec::new();
         let mut next_drawing_id = 1_u32;
 
         for block in story.into_blocks() {
@@ -100,19 +104,48 @@ impl MirLower {
                 .requires_field_update()
                 .then_some(WordSettings::update_fields_on_open());
             Ok(PackagePlan::from_source(
-                document,
-                style_catalog
-                    .includes_headings()
-                    .then_some(WordStyles::with_headings()),
-                numbering,
-                settings,
-                images,
+                SourcePackageParts {
+                    document,
+                    styles: style_catalog
+                        .includes_headings()
+                        .then_some(WordStyles::with_headings()),
+                    numbering,
+                    settings,
+                    core_properties,
+                    images,
+                },
                 document_origin,
                 document_syntax,
             ))
         } else {
             Err(diagnostics)
         }
+    }
+
+    fn lower_core_properties(
+        properties: mir::CorePropertiesPlan,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) -> Option<CoreProperties> {
+        let (title, authors, language, origin) = properties.into_parts();
+        let title = title.and_then(|value| Self::lower_property_text(value, origin, diagnostics));
+        let authors = authors
+            .into_iter()
+            .filter_map(|value| Self::lower_property_text(value, origin, diagnostics))
+            .collect();
+        let language = language.and_then(|language| {
+            Self::lower_property_text(language.into_value(), origin, diagnostics)
+                .map(LirLanguageTag::from_validated)
+        });
+        Some(CoreProperties::new(title, authors, language))
+    }
+
+    fn lower_property_text(
+        value: mir::PropertyText,
+        fallback_origin: SourceSpan,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) -> Option<Text> {
+        let (text, provenance, origin) = value.into_parts();
+        Self::lower_text(text, provenance, origin, fallback_origin, diagnostics)
     }
 
     fn lower_inline_image(

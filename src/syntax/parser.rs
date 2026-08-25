@@ -86,6 +86,13 @@ impl<'source, 'tokens> Parser<'source, 'tokens> {
 
     pub(super) fn parse(mut self) -> Parsed {
         self.start(SyntaxKind::Root);
+        if self.first_non_layout_kind() == Some(SyntaxKind::MetadataKeyword) {
+            self.eat_root_layout();
+            while self.at(SyntaxKind::MetadataKeyword) {
+                self.parse_metadata();
+                self.eat_root_layout();
+            }
+        }
         if self.first_non_layout_kind() == Some(SyntaxKind::DocumentKeyword) {
             self.eat_root_layout();
             self.parse_explicit_document();
@@ -120,6 +127,38 @@ impl<'source, 'tokens> Parser<'source, 'tokens> {
             green: builder.finish(),
             diagnostics: self.diagnostics,
         }
+    }
+
+    fn parse_metadata(&mut self) {
+        self.start(SyntaxKind::Metadata);
+        self.expect(SyntaxKind::MetadataKeyword);
+        self.eat_horizontal_whitespace();
+        if !self.expect(SyntaxKind::LeftBrace) {
+            self.finish();
+            return;
+        }
+        self.eat_expression_layout();
+        while !self.at_end() && !self.at(SyntaxKind::RightBrace) {
+            if self.at(SyntaxKind::Identifier) {
+                self.start(SyntaxKind::MetadataProperty);
+                self.bump();
+                self.eat_expression_layout();
+                self.expect(SyntaxKind::Colon);
+                self.eat_expression_layout();
+                self.parse_expression();
+                self.finish();
+            } else {
+                self.unexpected_current();
+                self.bump();
+            }
+            self.eat_expression_layout();
+            if self.at(SyntaxKind::Comma) {
+                self.bump();
+                self.eat_expression_layout();
+            }
+        }
+        self.expect(SyntaxKind::RightBrace);
+        self.finish();
     }
 
     fn parse_explicit_document(&mut self) {
@@ -747,6 +786,7 @@ impl<'source, 'tokens> Parser<'source, 'tokens> {
     fn first_non_layout_kind(&self) -> Option<SyntaxKind> {
         self.tokens
             .iter()
+            .skip(self.position)
             .copied()
             .map(Token::kind)
             .find(|kind| !Self::is_root_layout(*kind))

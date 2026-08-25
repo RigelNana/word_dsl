@@ -15,6 +15,10 @@ pub enum DiagnosticCode {
     InvalidXmlCharacter,
     /// A heading level was outside Word's supported outline range.
     InvalidHeadingLevel,
+    /// A list kind was neither ordered nor unordered.
+    InvalidListKind,
+    /// A list start was outside Word's supported numbering range.
+    InvalidListStart,
     /// A compiler invariant failed without writing output.
     InternalInvariant,
 }
@@ -28,6 +32,8 @@ impl DiagnosticCode {
             Self::SourceTooLarge => "WDSL0003",
             Self::InvalidXmlCharacter => "WDSL0004",
             Self::InvalidHeadingLevel => "WDSL0005",
+            Self::InvalidListKind => "WDSL0006",
+            Self::InvalidListStart => "WDSL0007",
             Self::InternalInvariant => "WDSL9001",
         }
     }
@@ -87,6 +93,32 @@ impl Diagnostic {
         Self {
             code: DiagnosticCode::InvalidHeadingLevel,
             message: format!("heading level must be from 1 through 9, found `{found}`"),
+            primary_span,
+        }
+    }
+
+    pub(crate) fn invalid_list_kind(found: &str, primary_span: SourceSpan) -> Self {
+        Self {
+            code: DiagnosticCode::InvalidListKind,
+            message: format!("list kind must be `unordered` or `ordered`, found `{found}`"),
+            primary_span,
+        }
+    }
+
+    pub(crate) fn invalid_list_start(found: &str, primary_span: SourceSpan) -> Self {
+        Self {
+            code: DiagnosticCode::InvalidListStart,
+            message: format!(
+                "ordered list start must be from 1 through 2147483647, found `{found}`"
+            ),
+            primary_span,
+        }
+    }
+
+    pub(crate) fn invalid_unordered_list_start(found: &str, primary_span: SourceSpan) -> Self {
+        Self {
+            code: DiagnosticCode::InvalidListStart,
+            message: format!("unordered list does not accept `start`, found `{found}`"),
             primary_span,
         }
     }

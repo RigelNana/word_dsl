@@ -2,9 +2,14 @@ use crate::source::{DocumentSyntaxOrigin, SourceSpan};
 use std::error::Error;
 use std::fmt;
 
+mod numbering;
 mod run;
 mod style;
 
+pub(crate) use numbering::{
+    AbstractNumberId, AbstractNumbering, NumberId, NumberingInstance, NumberingKind,
+    NumberingLevel, NumberingReference, WordNumbering,
+};
 pub(crate) use run::{BuiltinParagraphStyle, ParagraphProperties, WordOutlineLevel};
 pub use run::{Paragraph, Run};
 pub(crate) use style::WordStyles;
@@ -16,10 +21,16 @@ const MAIN_DOCUMENT_CONTENT_TYPE: ContentType = ContentType::new(
 const STYLES_NAME: PartName = PartName::new("/word/styles.xml", "word/styles.xml");
 const STYLES_CONTENT_TYPE: ContentType =
     ContentType::new("application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml");
+const NUMBERING_NAME: PartName = PartName::new("/word/numbering.xml", "word/numbering.xml");
+const NUMBERING_CONTENT_TYPE: ContentType = ContentType::new(
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml",
+);
 const OFFICE_DOCUMENT_RELATIONSHIP_TYPE: &str =
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument";
 const STYLES_RELATIONSHIP_TYPE: &str =
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles";
+const NUMBERING_RELATIONSHIP_TYPE: &str =
+    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering";
 
 /// A validated, immutable text node in the WordprocessingML vocabulary.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -190,6 +201,7 @@ impl PackagePlan {
     pub(crate) fn from_source(
         document: WordDocument,
         styles: Option<WordStyles>,
+        numbering: Option<WordNumbering>,
         origin: SourceSpan,
         syntax: DocumentSyntaxOrigin,
     ) -> Self {
@@ -200,6 +212,11 @@ impl PackagePlan {
             let styles_id = PartId::from_index(parts.len() as u32);
             parts.push(Part::styles(styles));
             relationships.push(Relationship::styles(document_id, styles_id));
+        }
+        if let Some(numbering) = numbering {
+            let numbering_id = PartId::from_index(parts.len() as u32);
+            parts.push(Part::numbering(numbering));
+            relationships.push(Relationship::numbering(document_id, numbering_id));
         }
         Self {
             parts,
@@ -271,6 +288,7 @@ impl PartId {
 pub(crate) enum PartKind {
     MainDocument,
     Styles,
+    Numbering,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -389,6 +407,15 @@ impl Part {
         }
     }
 
+    fn numbering(numbering: WordNumbering) -> Self {
+        Self {
+            kind: PartKind::Numbering,
+            name: NUMBERING_NAME,
+            content_type: NUMBERING_CONTENT_TYPE,
+            body: PartBody::Numbering(numbering),
+        }
+    }
+
     pub(crate) const fn kind(&self) -> PartKind {
         self.kind
     }
@@ -410,6 +437,7 @@ impl Part {
 pub(crate) enum PartBody {
     MainDocument(WordDocument),
     Styles(WordStyles),
+    Numbering(WordNumbering),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -422,6 +450,7 @@ pub(crate) enum RelationshipSource {
 pub(crate) enum RelationshipKind {
     OfficeDocument,
     Styles,
+    Numbering,
 }
 
 impl RelationshipKind {
@@ -429,6 +458,7 @@ impl RelationshipKind {
         match self {
             Self::OfficeDocument => OFFICE_DOCUMENT_RELATIONSHIP_TYPE,
             Self::Styles => STYLES_RELATIONSHIP_TYPE,
+            Self::Numbering => NUMBERING_RELATIONSHIP_TYPE,
         }
     }
 }
@@ -459,6 +489,14 @@ impl Relationship {
             source: RelationshipSource::Part(document),
             kind: RelationshipKind::Styles,
             target: RelationshipTarget::Internal(styles),
+        }
+    }
+
+    const fn numbering(document: PartId, numbering: PartId) -> Self {
+        Self {
+            source: RelationshipSource::Part(document),
+            kind: RelationshipKind::Numbering,
+            target: RelationshipTarget::Internal(numbering),
         }
     }
 

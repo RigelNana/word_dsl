@@ -1,10 +1,11 @@
 use crate::source::{DocumentSyntaxOrigin, ParagraphSyntaxOrigin, SourceSpan};
 
-use super::Run;
+use super::{NumberingCatalog, NumberingReference, Run};
 
 pub(crate) struct Document {
     section: Section,
     styles: WordStyleCatalog,
+    numbering: NumberingCatalog,
     origin: SourceSpan,
     syntax: DocumentSyntaxOrigin,
 }
@@ -13,12 +14,14 @@ impl Document {
     pub(crate) const fn new(
         section: Section,
         styles: WordStyleCatalog,
+        numbering: NumberingCatalog,
         origin: SourceSpan,
         syntax: DocumentSyntaxOrigin,
     ) -> Self {
         Self {
             section,
             styles,
+            numbering,
             origin,
             syntax,
         }
@@ -26,8 +29,20 @@ impl Document {
 
     pub(crate) fn into_parts(
         self,
-    ) -> (Section, WordStyleCatalog, SourceSpan, DocumentSyntaxOrigin) {
-        (self.section, self.styles, self.origin, self.syntax)
+    ) -> (
+        Section,
+        WordStyleCatalog,
+        NumberingCatalog,
+        SourceSpan,
+        DocumentSyntaxOrigin,
+    ) {
+        (
+            self.section,
+            self.styles,
+            self.numbering,
+            self.origin,
+            self.syntax,
+        )
     }
 }
 
@@ -97,6 +112,7 @@ impl WordOutlineLevel {
 pub(crate) struct ParagraphProperties {
     style: Option<BuiltinParagraphStyle>,
     outline_level: Option<WordOutlineLevel>,
+    numbering: Option<NumberingReference>,
     keep_with_next: bool,
     keep_together: bool,
 }
@@ -106,8 +122,19 @@ impl ParagraphProperties {
         Self {
             style: Some(BuiltinParagraphStyle::Heading(level)),
             outline_level: Some(WordOutlineLevel::from_heading_level(level)),
+            numbering: None,
             keep_with_next: true,
             keep_together: true,
+        }
+    }
+
+    pub(crate) const fn numbered(numbering: NumberingReference) -> Self {
+        Self {
+            style: None,
+            outline_level: None,
+            numbering: Some(numbering),
+            keep_with_next: false,
+            keep_together: false,
         }
     }
 
@@ -117,6 +144,10 @@ impl ParagraphProperties {
 
     pub(crate) const fn outline_level(self) -> Option<WordOutlineLevel> {
         self.outline_level
+    }
+
+    pub(crate) const fn numbering(self) -> Option<NumberingReference> {
+        self.numbering
     }
 
     pub(crate) const fn keeps_with_next(self) -> bool {

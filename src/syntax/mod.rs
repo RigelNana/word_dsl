@@ -6,7 +6,9 @@ mod tests;
 
 use rowan::{GreenNode, Language, SyntaxKind as RawSyntaxKind};
 
-pub(crate) use ast::{Block, Document, Heading, Inline, InlineSequence, Paragraph, ProseParagraph};
+pub(crate) use ast::{
+    Block, Document, Heading, Inline, InlineSequence, ListBlock, Paragraph, ProseParagraph,
+};
 use lexer::Lexer;
 use parser::Parser;
 
@@ -56,6 +58,13 @@ impl Language for WordLanguage {
             32 => SyntaxKind::Colon,
             33 => SyntaxKind::Comma,
             34 => SyntaxKind::IntegerLiteral,
+            35 => SyntaxKind::List,
+            36 => SyntaxKind::ListItem,
+            37 => SyntaxKind::OrderedListMarker,
+            38 => SyntaxKind::ListKeyword,
+            39 => SyntaxKind::ItemKeyword,
+            40 => SyntaxKind::UnorderedListMarker,
+            41 => SyntaxKind::Dot,
             _ => unreachable!("green trees contain only Word DSL syntax kinds"),
         }
     }
@@ -103,6 +112,13 @@ pub(crate) enum SyntaxKind {
     Colon,
     Comma,
     IntegerLiteral,
+    List,
+    ListItem,
+    OrderedListMarker,
+    ListKeyword,
+    ItemKeyword,
+    UnorderedListMarker,
+    Dot,
 }
 
 impl SyntaxKind {
@@ -143,6 +159,13 @@ impl SyntaxKind {
             Self::Colon => "`:`",
             Self::Comma => "`,`",
             Self::IntegerLiteral => "integer literal",
+            Self::List => "list",
+            Self::ListItem => "list item",
+            Self::OrderedListMarker => "ordered list marker",
+            Self::ListKeyword => "`list`",
+            Self::ItemKeyword => "`item`",
+            Self::UnorderedListMarker => "`-`",
+            Self::Dot => "`.`",
         }
     }
 }

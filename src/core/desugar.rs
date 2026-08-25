@@ -1,12 +1,13 @@
 use crate::diagnostic::Diagnostic;
 use crate::source::{
-    DocumentSyntaxOrigin, HeadingSyntaxOrigin, ParagraphSyntaxOrigin, SourceSpan, TextProvenance,
+    DocumentSyntaxOrigin, HeadingSyntaxOrigin, ListSyntaxOrigin, ParagraphSyntaxOrigin, SourceSpan,
+    TextProvenance,
 };
 use crate::syntax;
 
 use super::{
-    Block, Document, Heading, Inline, InlineSequence, OutlineLevel, Paragraph, Section,
-    TextFragment,
+    Block, Document, Heading, Inline, InlineSequence, ListBlock, ListItem, ListKind, ListStart,
+    OutlineLevel, Paragraph, Section, TextFragment,
 };
 
 pub(crate) struct SurfaceDesugar {
@@ -34,6 +35,10 @@ impl SurfaceDesugar {
                 }
                 syntax::Block::Heading(heading) => match Self::lower_heading(heading) {
                     Ok(heading) => blocks.push(Block::Heading(heading)),
+                    Err(diagnostic) => diagnostics.push(diagnostic),
+                },
+                syntax::Block::List(list) => match Self::lower_list(list) {
+                    Ok(list) => blocks.push(Block::List(list)),
                     Err(diagnostic) => diagnostics.push(diagnostic),
                 },
                 syntax::Block::Prose(paragraph) => {
@@ -76,6 +81,64 @@ impl SurfaceDesugar {
             .content()
             .map_or_else(InlineSequence::new, Self::lower_inline_sequence);
         Ok(Heading::new(level, content, origin, syntax))
+    }
+
+    fn lower_list(list: syntax::ListBlock) -> Result<ListBlock, Diagnostic> {
+        let origin = list.origin();
+        let syntax = if list.is_markdown() {
+            ListSyntaxOrigin::Markdown
+        } else {
+            ListSyntaxOrigin::Explicit
+        };
+        let Some(kind_token) = list.kind_token() else {
+            return Err(Diagnostic::internal_invariant(
+                "parsed list has no kind token",
+                origin,
+            ));
+        };
+        let kind_span = SourceSpan::from_range(kind_token.text_range());
+        let kind = match kind_token.text() {
+            "-" | "unordered" => ListKind::Unordered,
+            raw if syntax == ListSyntaxOrigin::Markdown
+                && raw.bytes().all(|byte| byte.is_ascii_digit()) =>
+            {
+                ListKind::Ordered
+            }
+            "ordered" => ListKind::Ordered,
+            raw => return Err(Diagnostic::invalid_list_kind(raw, kind_span)),
+        };
+
+        let start_token = list.start_token();
+        let start = match (kind, start_token) {
+            (ListKind::Unordered, Some(token)) => {
+                return Err(Diagnostic::invalid_unordered_list_start(
+                    token.text(),
+                    SourceSpan::from_range(token.text_range()),
+                ));
+            }
+            (ListKind::Unordered, None) | (ListKind::Ordered, None) => ListStart::ONE,
+            (ListKind::Ordered, Some(token)) => {
+                let raw = token.text();
+                let value = raw.parse::<u32>().ok().and_then(ListStart::new);
+                let Some(value) = value else {
+                    return Err(Diagnostic::invalid_list_start(
+                        raw,
+                        SourceSpan::from_range(token.text_range()),
+                    ));
+                };
+                value
+            }
+        };
+        let items = list
+            .items()
+            .map(|item| {
+                let content = item
+                    .content()
+                    .map_or_else(InlineSequence::new, Self::lower_inline_sequence);
+                ListItem::new(content, item.origin())
+            })
+            .collect();
+        Ok(ListBlock::new(kind, start, items, origin, syntax))
     }
 
     fn lower_explicit_paragraph(paragraph: syntax::Paragraph) -> Paragraph {

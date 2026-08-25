@@ -1,8 +1,9 @@
 use crate::hir;
-use crate::source::SourceSpan;
+use crate::source::{ParagraphSyntaxOrigin, SourceSpan};
 
 use super::{
-    Document, Paragraph, ParagraphProperties, Run, RunProperties, Section, Story, WordStyleCatalog,
+    Document, NumberingCatalog, NumberingKind, Paragraph, ParagraphProperties, Run, RunProperties,
+    Section, Story, WordStyleCatalog,
 };
 
 pub(crate) struct HirLower {
@@ -15,30 +16,66 @@ impl HirLower {
     }
 
     pub(crate) fn lower(self) -> Document {
-        let (paragraphs, origin, section_origin, syntax) = self.document.into_parts();
+        let (blocks, origin, section_origin, syntax) = self.document.into_parts();
         let mut includes_headings = false;
-        let paragraphs = paragraphs
-            .into_iter()
-            .map(|paragraph| {
-                let (content, role, origin, syntax) = paragraph.into_parts();
-                let properties = match role {
-                    hir::ParagraphRole::Body => ParagraphProperties::default(),
-                    hir::ParagraphRole::Heading(level) => {
-                        includes_headings = true;
-                        ParagraphProperties::heading(level.value())
+        let mut numbering = NumberingCatalog::new();
+        let mut paragraphs = Vec::new();
+        for block in blocks {
+            match block {
+                hir::Block::Paragraph(paragraph) => {
+                    let (content, role, paragraph_origin, paragraph_syntax) =
+                        paragraph.into_parts();
+                    let properties = match role {
+                        hir::ParagraphRole::Body => ParagraphProperties::default(),
+                        hir::ParagraphRole::Heading(level) => {
+                            includes_headings = true;
+                            ParagraphProperties::heading(level.value())
+                        }
+                    };
+                    paragraphs.push(Self::lower_paragraph(
+                        content,
+                        properties,
+                        paragraph_origin,
+                        paragraph_syntax,
+                    ));
+                }
+                hir::Block::List(list) => {
+                    let (kind, start, items, _list_origin, list_syntax) = list.into_parts();
+                    let kind = match kind {
+                        hir::ListKind::Unordered => NumberingKind::Bullet,
+                        hir::ListKind::Ordered => NumberingKind::Decimal,
+                    };
+                    let reference = numbering.register_list(kind, start.value());
+                    for item in items {
+                        let (content, item_origin) = item.into_parts();
+                        paragraphs.push(Self::lower_paragraph(
+                            content,
+                            ParagraphProperties::numbered(reference),
+                            item_origin,
+                            ParagraphSyntaxOrigin::ListItem(list_syntax),
+                        ));
                     }
-                };
-                let mut runs = Vec::new();
-                Self::lower_inline_sequence(content, RunProperties::default(), None, &mut runs);
-                Paragraph::new(runs, properties, origin, syntax)
-            })
-            .collect();
+                }
+            }
+        }
         Document::new(
             Section::new(Story::new(paragraphs), section_origin),
             WordStyleCatalog::new(includes_headings),
+            numbering,
             origin,
             syntax,
         )
+    }
+
+    fn lower_paragraph(
+        content: hir::InlineSequence,
+        properties: ParagraphProperties,
+        origin: SourceSpan,
+        syntax: ParagraphSyntaxOrigin,
+    ) -> Paragraph {
+        let mut runs = Vec::new();
+        Self::lower_inline_sequence(content, RunProperties::default(), None, &mut runs);
+        Paragraph::new(runs, properties, origin, syntax)
     }
 
     fn lower_inline_sequence(

@@ -1,4 +1,6 @@
-use crate::source::{DocumentSyntaxOrigin, HeadingSyntaxOrigin, ParagraphSyntaxOrigin, SourceSpan};
+use crate::source::{
+    DocumentSyntaxOrigin, HeadingSyntaxOrigin, ListSyntaxOrigin, ParagraphSyntaxOrigin, SourceSpan,
+};
 
 use super::InlineSequence;
 
@@ -44,6 +46,7 @@ impl Section {
 pub(crate) enum Block {
     Paragraph(Paragraph),
     Heading(Heading),
+    List(ListBlock),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -60,6 +63,84 @@ impl OutlineLevel {
 
     pub(crate) const fn value(self) -> u8 {
         self.0
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum ListKind {
+    Unordered,
+    Ordered,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct ListStart(u32);
+
+impl ListStart {
+    pub(crate) const ONE: Self = Self(1);
+
+    pub(crate) const fn new(value: u32) -> Option<Self> {
+        if value >= 1 && value <= i32::MAX as u32 {
+            Some(Self(value))
+        } else {
+            None
+        }
+    }
+
+    pub(crate) const fn value(self) -> u32 {
+        self.0
+    }
+}
+
+pub(crate) struct ListBlock {
+    kind: ListKind,
+    start: ListStart,
+    items: Vec<ListItem>,
+    origin: SourceSpan,
+    syntax: ListSyntaxOrigin,
+}
+
+impl ListBlock {
+    pub(crate) const fn new(
+        kind: ListKind,
+        start: ListStart,
+        items: Vec<ListItem>,
+        origin: SourceSpan,
+        syntax: ListSyntaxOrigin,
+    ) -> Self {
+        Self {
+            kind,
+            start,
+            items,
+            origin,
+            syntax,
+        }
+    }
+
+    pub(crate) fn into_parts(
+        self,
+    ) -> (
+        ListKind,
+        ListStart,
+        Vec<ListItem>,
+        SourceSpan,
+        ListSyntaxOrigin,
+    ) {
+        (self.kind, self.start, self.items, self.origin, self.syntax)
+    }
+}
+
+pub(crate) struct ListItem {
+    content: InlineSequence,
+    origin: SourceSpan,
+}
+
+impl ListItem {
+    pub(crate) const fn new(content: InlineSequence, origin: SourceSpan) -> Self {
+        Self { content, origin }
+    }
+
+    pub(crate) fn into_parts(self) -> (InlineSequence, SourceSpan) {
+        (self.content, self.origin)
     }
 }
 

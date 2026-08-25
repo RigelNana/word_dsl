@@ -24,6 +24,10 @@ enum MarkupLine {
     Blank,
     Paragraph,
     Heading,
+    UnorderedListItem,
+    OrderedListItem,
+    List,
+    Item,
     CloseDocument,
     Other,
     End,
@@ -137,13 +141,17 @@ impl<'source, 'tokens> Parser<'source, 'tokens> {
                 MarkupLine::Prose | MarkupLine::EscapedProse => self.parse_prose_paragraph(),
                 MarkupLine::Paragraph => self.parse_paragraph(),
                 MarkupLine::Heading => self.parse_heading(),
+                MarkupLine::UnorderedListItem | MarkupLine::OrderedListItem => {
+                    self.parse_markdown_list()
+                }
+                MarkupLine::List => self.parse_explicit_list(),
                 MarkupLine::Comment | MarkupLine::Blank => self.consume_layout_line(),
                 MarkupLine::CloseDocument if explicit => {
                     self.eat_horizontal_whitespace();
                     break;
                 }
                 MarkupLine::End => break,
-                MarkupLine::CloseDocument | MarkupLine::Other => {
+                MarkupLine::CloseDocument | MarkupLine::Item | MarkupLine::Other => {
                     self.eat_horizontal_whitespace();
                     self.unexpected_current();
                     self.bump();
@@ -216,6 +224,134 @@ impl<'source, 'tokens> Parser<'source, 'tokens> {
             self.bump();
         }
         self.expect(SyntaxKind::RightParen);
+        self.finish();
+    }
+
+    fn parse_markdown_list(&mut self) {
+        let ordered = self.markup_line() == MarkupLine::OrderedListItem;
+        self.start(SyntaxKind::List);
+        while self.markup_line()
+            == if ordered {
+                MarkupLine::OrderedListItem
+            } else {
+                MarkupLine::UnorderedListItem
+            }
+        {
+            self.parse_markdown_list_item(ordered);
+        }
+        self.finish();
+    }
+
+    fn parse_markdown_list_item(&mut self, ordered: bool) {
+        self.start(SyntaxKind::ListItem);
+        self.eat_horizontal_whitespace();
+        if ordered {
+            self.start(SyntaxKind::OrderedListMarker);
+            self.expect(SyntaxKind::IntegerLiteral);
+            self.expect(SyntaxKind::Dot);
+            self.finish();
+        } else {
+            self.expect(SyntaxKind::UnorderedListMarker);
+        }
+        self.expect(SyntaxKind::Whitespace);
+        self.parse_required_inline_sequence(SyntaxKind::Newline);
+        if self.at(SyntaxKind::Newline) {
+            self.bump();
+        }
+        self.finish();
+    }
+
+    fn parse_explicit_list(&mut self) {
+        self.start(SyntaxKind::List);
+        self.eat_horizontal_whitespace();
+        self.expect(SyntaxKind::ListKeyword);
+        self.eat_horizontal_whitespace();
+        self.parse_list_arguments();
+        self.eat_horizontal_whitespace();
+        if !self.expect(SyntaxKind::LeftBrace) {
+            self.finish();
+            return;
+        }
+
+        let mut item_count = 0;
+        loop {
+            match self.markup_line() {
+                MarkupLine::Item => {
+                    self.parse_explicit_list_item();
+                    item_count += 1;
+                }
+                MarkupLine::Comment | MarkupLine::Blank => self.consume_layout_line(),
+                MarkupLine::CloseDocument => {
+                    self.eat_horizontal_whitespace();
+                    if item_count == 0 {
+                        self.expected_description("list item");
+                    }
+                    self.bump();
+                    break;
+                }
+                MarkupLine::End => {
+                    self.expected(SyntaxKind::RightBrace);
+                    break;
+                }
+                _ => {
+                    self.eat_horizontal_whitespace();
+                    self.unexpected_current();
+                    self.bump();
+                }
+            }
+        }
+        self.finish();
+    }
+
+    fn parse_explicit_list_item(&mut self) {
+        self.start(SyntaxKind::ListItem);
+        self.eat_horizontal_whitespace();
+        self.expect(SyntaxKind::ItemKeyword);
+        self.eat_horizontal_whitespace();
+        if self.expect(SyntaxKind::LeftBracket) {
+            self.parse_required_inline_sequence(SyntaxKind::RightBracket);
+            self.expect(SyntaxKind::RightBracket);
+        }
+        self.finish();
+    }
+
+    fn parse_list_arguments(&mut self) {
+        self.start(SyntaxKind::ArgumentList);
+        if !self.expect(SyntaxKind::LeftParen) {
+            self.finish();
+            return;
+        }
+        self.eat_horizontal_whitespace();
+        self.parse_named_argument("kind", SyntaxKind::Identifier);
+        self.eat_horizontal_whitespace();
+        if self.at(SyntaxKind::Comma) {
+            self.bump();
+            self.eat_horizontal_whitespace();
+            self.parse_named_argument("start", SyntaxKind::IntegerLiteral);
+            self.eat_horizontal_whitespace();
+        }
+        while !self.at_end() && !self.at(SyntaxKind::RightParen) && !self.at(SyntaxKind::Newline) {
+            self.unexpected_current();
+            self.bump();
+        }
+        self.expect(SyntaxKind::RightParen);
+        self.finish();
+    }
+
+    fn parse_named_argument(&mut self, name: &str, value: SyntaxKind) {
+        self.start(SyntaxKind::NamedArgument);
+        if self.at_identifier(name) {
+            self.bump();
+        } else {
+            self.expected_description(&format!("`{name}`"));
+            if self.at(SyntaxKind::Identifier) {
+                self.bump();
+            }
+        }
+        self.eat_horizontal_whitespace();
+        self.expect(SyntaxKind::Colon);
+        self.eat_horizontal_whitespace();
+        self.expect(value);
         self.finish();
     }
 
@@ -426,6 +562,10 @@ impl<'source, 'tokens> Parser<'source, 'tokens> {
             Some(SyntaxKind::Newline) => MarkupLine::Blank,
             Some(SyntaxKind::ParagraphKeyword) => MarkupLine::Paragraph,
             Some(SyntaxKind::HeadingMarker | SyntaxKind::HeadingKeyword) => MarkupLine::Heading,
+            Some(SyntaxKind::UnorderedListMarker) => MarkupLine::UnorderedListItem,
+            Some(SyntaxKind::IntegerLiteral) => MarkupLine::OrderedListItem,
+            Some(SyntaxKind::ListKeyword) => MarkupLine::List,
+            Some(SyntaxKind::ItemKeyword) => MarkupLine::Item,
             Some(SyntaxKind::RightBrace) => MarkupLine::CloseDocument,
             None => MarkupLine::End,
             Some(_) => MarkupLine::Other,

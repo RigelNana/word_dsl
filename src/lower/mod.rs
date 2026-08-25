@@ -1,7 +1,8 @@
 use crate::diagnostic::Diagnostic;
 use crate::lir::{
-    BuiltinParagraphStyle, PackagePlan, Paragraph, ParagraphProperties, Run, Text, WordDocument,
-    WordOutlineLevel, WordStyles,
+    AbstractNumberId, AbstractNumbering, BuiltinParagraphStyle, NumberId, NumberingInstance,
+    NumberingKind, NumberingLevel, NumberingReference, PackagePlan, Paragraph, ParagraphProperties,
+    Run, Text, WordDocument, WordNumbering, WordOutlineLevel, WordStyles,
 };
 use crate::mir;
 
@@ -15,7 +16,8 @@ impl MirLower {
     }
 
     pub(crate) fn lower(self) -> Result<PackagePlan, Vec<Diagnostic>> {
-        let (section, style_catalog, document_origin, document_syntax) = self.document.into_parts();
+        let (section, style_catalog, numbering_catalog, document_origin, document_syntax) =
+            self.document.into_parts();
         let (story, _section_origin) = section.into_parts();
         let mut paragraphs = Vec::new();
         let mut diagnostics = Vec::new();
@@ -28,9 +30,16 @@ impl MirLower {
             let outline_level = properties
                 .outline_level()
                 .map(|level| WordOutlineLevel::from_validated(level.value()));
+            let numbering = properties.numbering().map(|reference| {
+                NumberingReference::new(
+                    NumberId::from_instance_index(reference.instance().index()),
+                    NumberingLevel::from_validated(reference.level().value()),
+                )
+            });
             let properties = ParagraphProperties::from_lowered(
                 style,
                 outline_level,
+                numbering,
                 properties.keeps_with_next(),
                 properties.keeps_together(),
             );
@@ -70,12 +79,41 @@ impl MirLower {
             paragraphs.push(Paragraph::from_source(runs, properties, origin, syntax));
         }
 
+        let (definitions, instances) = numbering_catalog.into_parts();
+        let numbering = if definitions.is_empty() {
+            None
+        } else {
+            let definitions = definitions
+                .into_iter()
+                .map(|definition| {
+                    let (id, kind) = definition.into_parts();
+                    let kind = match kind {
+                        mir::NumberingKind::Bullet => NumberingKind::Bullet,
+                        mir::NumberingKind::Decimal => NumberingKind::Decimal,
+                    };
+                    AbstractNumbering::new(AbstractNumberId::from_index(id.index()), kind)
+                })
+                .collect();
+            let instances = instances
+                .into_iter()
+                .map(|instance| {
+                    let (id, definition, start_override) = instance.into_parts();
+                    NumberingInstance::new(
+                        NumberId::from_instance_index(id.index()),
+                        AbstractNumberId::from_index(definition.index()),
+                        start_override,
+                    )
+                })
+                .collect();
+            Some(WordNumbering::new(definitions, instances))
+        };
         if diagnostics.is_empty() {
             Ok(PackagePlan::from_source(
                 WordDocument::from_paragraphs(paragraphs),
                 style_catalog
                     .includes_headings()
                     .then_some(WordStyles::with_headings()),
+                numbering,
                 document_origin,
                 document_syntax,
             ))

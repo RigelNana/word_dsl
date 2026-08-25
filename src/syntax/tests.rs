@@ -68,6 +68,68 @@ fn non_heading_hash_lines_remain_one_prose_paragraph() {
 }
 
 #[test]
+fn list_forms_are_lossless_grouped_and_expose_typed_markers() {
+    let source = "document {\r\n  - first\r\n  - **second**\r\n  3. third\r\n  1. fourth\r\n  paragraph [break]\r\n  list ( kind : unordered ) {\r\n    item [explicit]\r\n  }\r\n}\r\n";
+    let parse = Parse::new(source);
+
+    assert!(parse.diagnostics().is_empty());
+    assert_eq!(parse.syntax().text().to_string(), source);
+    let document = parse.document().expect("valid source has a document");
+    let mut blocks = document.blocks();
+    let Some(Block::List(unordered)) = blocks.next() else {
+        panic!("first block was not an unordered list");
+    };
+    assert!(unordered.is_markdown());
+    assert_eq!(unordered.kind_token().expect("list kind").text(), "-");
+    assert_eq!(unordered.items().count(), 2);
+    let Some(Block::List(ordered)) = blocks.next() else {
+        panic!("second block was not an ordered list");
+    };
+    assert!(ordered.is_markdown());
+    assert_eq!(ordered.kind_token().expect("list kind").text(), "3");
+    assert_eq!(ordered.start_token().expect("list start").text(), "3");
+    assert_eq!(ordered.items().count(), 2);
+    assert!(matches!(blocks.next(), Some(Block::Paragraph(_))));
+    let Some(Block::List(explicit)) = blocks.next() else {
+        panic!("last block was not an explicit list");
+    };
+    assert!(!explicit.is_markdown());
+    assert_eq!(
+        explicit.kind_token().expect("list kind").text(),
+        "unordered"
+    );
+    assert!(explicit.start_token().is_none());
+    assert_eq!(explicit.items().count(), 1);
+    assert!(blocks.next().is_none());
+}
+
+#[test]
+fn empty_list_items_report_exact_syntax_errors_losslessly() {
+    let source = "- \nlist(kind: ordered) {\n  item []\n}\n";
+    let parse = Parse::new(source);
+
+    assert_eq!(parse.syntax().text().to_string(), source);
+    assert_eq!(parse.diagnostics().len(), 2);
+    assert!(parse.diagnostics().iter().all(|diagnostic| {
+        diagnostic.code() == DiagnosticCode::ExpectedSyntax
+            && diagnostic.message() == "expected inline content"
+    }));
+}
+
+#[test]
+fn incomplete_and_escaped_list_markers_remain_one_prose_paragraph() {
+    let source = "-not a list\n1.not a list\n\\- forced prose\n";
+    let parse = Parse::new(source);
+
+    assert!(parse.diagnostics().is_empty());
+    assert_eq!(parse.syntax().text().to_string(), source);
+    let document = parse.document().expect("valid prose has a document");
+    let mut blocks = document.blocks();
+    assert!(matches!(blocks.next(), Some(Block::Prose(_))));
+    assert!(blocks.next().is_none());
+}
+
+#[test]
 fn parser_recovers_at_end_of_unclosed_paragraph_and_document() {
     let source = "document {\n  paragraph [Hello\n}";
     let parse = Parse::new(source);

@@ -146,6 +146,12 @@ pub(crate) enum HeadingSyntaxOrigin {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum ListSyntaxOrigin {
+    Markdown,
+    Explicit,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum ParagraphSyntaxOrigin {
     Explicit,
     Prose {
@@ -153,6 +159,7 @@ pub(crate) enum ParagraphSyntaxOrigin {
         escaped_line_count: u32,
     },
     Heading(HeadingSyntaxOrigin),
+    ListItem(ListSyntaxOrigin),
 }
 
 pub(crate) struct TextProvenance {

@@ -90,6 +90,40 @@ impl<'source> Lexer<'source> {
             self.cursor += '\\'.len_utf8();
             self.push_range(SyntaxKind::Escape, content_start);
             self.lex_inline_until(line_end, SyntaxKind::ProseText);
+        } else if content.starts_with("- ")
+            || content
+                .strip_prefix('-')
+                .and_then(|rest| rest.chars().next())
+                .is_some_and(Self::is_horizontal_whitespace)
+        {
+            self.cursor += '-'.len_utf8();
+            self.push_range(SyntaxKind::UnorderedListMarker, content_start);
+            let whitespace_start = self.cursor;
+            while self.cursor < line_end
+                && self
+                    .current_character()
+                    .is_some_and(Self::is_horizontal_whitespace)
+            {
+                self.advance_character();
+            }
+            self.push_range(SyntaxKind::Whitespace, whitespace_start);
+            self.lex_inline_until(line_end, SyntaxKind::ProseText);
+        } else if let Some(marker_width) = Self::ordered_list_marker_width(content) {
+            self.cursor += marker_width;
+            self.push_range(SyntaxKind::IntegerLiteral, content_start);
+            let dot_start = self.cursor;
+            self.cursor += '.'.len_utf8();
+            self.push_range(SyntaxKind::Dot, dot_start);
+            let whitespace_start = self.cursor;
+            while self.cursor < line_end
+                && self
+                    .current_character()
+                    .is_some_and(Self::is_horizontal_whitespace)
+            {
+                self.advance_character();
+            }
+            self.push_range(SyntaxKind::Whitespace, whitespace_start);
+            self.lex_inline_until(line_end, SyntaxKind::ProseText);
         } else if let Some(marker_width) = Self::heading_marker_width(content) {
             self.cursor += marker_width;
             self.push_range(SyntaxKind::HeadingMarker, content_start);
@@ -106,6 +140,8 @@ impl<'source> Lexer<'source> {
         } else if Self::has_complete_shape(content, "document", '{')
             || Self::has_complete_shape(content, "paragraph", '[')
             || Self::has_complete_shape(content, "heading", '(')
+            || Self::has_complete_shape(content, "list", '(')
+            || Self::has_complete_shape(content, "item", '[')
             || content.starts_with('}')
         {
             self.mode = Mode::SyntaxLine;
@@ -133,6 +169,7 @@ impl<'source> Lexer<'source> {
             ')' => self.push_character(SyntaxKind::RightParen, start, character),
             ':' => self.push_character(SyntaxKind::Colon, start, character),
             ',' => self.push_character(SyntaxKind::Comma, start, character),
+            '.' => self.push_character(SyntaxKind::Dot, start, character),
             '/' if self.source[start..].starts_with("//") => {
                 self.cursor = self.line_end();
                 self.push_range(SyntaxKind::LineComment, start);
@@ -169,6 +206,8 @@ impl<'source> Lexer<'source> {
                     "document" => SyntaxKind::DocumentKeyword,
                     "paragraph" => SyntaxKind::ParagraphKeyword,
                     "heading" => SyntaxKind::HeadingKeyword,
+                    "list" => SyntaxKind::ListKeyword,
+                    "item" => SyntaxKind::ItemKeyword,
                     _ => SyntaxKind::Identifier,
                 };
                 self.push_range(kind, start);
@@ -261,6 +300,21 @@ impl<'source> Lexer<'source> {
                 .next()
                 .is_some_and(Self::is_horizontal_whitespace))
         .then_some(width)
+    }
+
+    fn ordered_list_marker_width(line: &str) -> Option<usize> {
+        let width = line
+            .bytes()
+            .take_while(|byte| byte.is_ascii_digit())
+            .count();
+        if width == 0 || !line[width..].starts_with('.') {
+            return None;
+        }
+        line[width + 1..]
+            .chars()
+            .next()
+            .is_some_and(Self::is_horizontal_whitespace)
+            .then_some(width)
     }
 
     fn has_complete_shape(line: &str, keyword: &str, delimiter: char) -> bool {

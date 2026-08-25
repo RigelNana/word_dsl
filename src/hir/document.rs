@@ -1,9 +1,9 @@
-use crate::source::{DocumentSyntaxOrigin, ParagraphSyntaxOrigin, SourceSpan};
+use crate::source::{DocumentSyntaxOrigin, ListSyntaxOrigin, ParagraphSyntaxOrigin, SourceSpan};
 
 use super::InlineSequence;
 
 pub(crate) struct Document {
-    paragraphs: Vec<Paragraph>,
+    blocks: Vec<Block>,
     origin: SourceSpan,
     section_origin: SourceSpan,
     syntax: DocumentSyntaxOrigin,
@@ -11,28 +11,98 @@ pub(crate) struct Document {
 
 impl Document {
     pub(crate) const fn new(
-        paragraphs: Vec<Paragraph>,
+        blocks: Vec<Block>,
         origin: SourceSpan,
         section_origin: SourceSpan,
         syntax: DocumentSyntaxOrigin,
     ) -> Self {
         Self {
-            paragraphs,
+            blocks,
             origin,
             section_origin,
             syntax,
         }
     }
 
+    pub(crate) fn into_parts(self) -> (Vec<Block>, SourceSpan, SourceSpan, DocumentSyntaxOrigin) {
+        (self.blocks, self.origin, self.section_origin, self.syntax)
+    }
+}
+
+pub(crate) enum Block {
+    Paragraph(Paragraph),
+    List(ListBlock),
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum ListKind {
+    Unordered,
+    Ordered,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct ListStart(u32);
+
+impl ListStart {
+    pub(crate) const fn from_validated(value: u32) -> Self {
+        Self(value)
+    }
+
+    pub(crate) const fn value(self) -> u32 {
+        self.0
+    }
+}
+
+pub(crate) struct ListBlock {
+    kind: ListKind,
+    start: ListStart,
+    items: Vec<ListItem>,
+    origin: SourceSpan,
+    syntax: ListSyntaxOrigin,
+}
+
+impl ListBlock {
+    pub(crate) const fn new(
+        kind: ListKind,
+        start: ListStart,
+        items: Vec<ListItem>,
+        origin: SourceSpan,
+        syntax: ListSyntaxOrigin,
+    ) -> Self {
+        Self {
+            kind,
+            start,
+            items,
+            origin,
+            syntax,
+        }
+    }
+
     pub(crate) fn into_parts(
         self,
-    ) -> (Vec<Paragraph>, SourceSpan, SourceSpan, DocumentSyntaxOrigin) {
-        (
-            self.paragraphs,
-            self.origin,
-            self.section_origin,
-            self.syntax,
-        )
+    ) -> (
+        ListKind,
+        ListStart,
+        Vec<ListItem>,
+        SourceSpan,
+        ListSyntaxOrigin,
+    ) {
+        (self.kind, self.start, self.items, self.origin, self.syntax)
+    }
+}
+
+pub(crate) struct ListItem {
+    content: InlineSequence,
+    origin: SourceSpan,
+}
+
+impl ListItem {
+    pub(crate) const fn new(content: InlineSequence, origin: SourceSpan) -> Self {
+        Self { content, origin }
+    }
+
+    pub(crate) fn into_parts(self) -> (InlineSequence, SourceSpan) {
+        (self.content, self.origin)
     }
 }
 

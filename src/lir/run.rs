@@ -1,6 +1,6 @@
 use crate::source::{ParagraphSyntaxOrigin, SourceSpan};
 
-use super::Text;
+use super::{NumberingReference, Text};
 
 /// A validated WordprocessingML text run.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -100,6 +100,7 @@ impl WordOutlineLevel {
 pub(crate) struct ParagraphProperties {
     style: Option<BuiltinParagraphStyle>,
     outline_level: Option<WordOutlineLevel>,
+    numbering: Option<NumberingReference>,
     keep_with_next: bool,
     keep_together: bool,
 }
@@ -109,6 +110,7 @@ impl ParagraphProperties {
         Self {
             style: None,
             outline_level: None,
+            numbering: None,
             keep_with_next: false,
             keep_together: false,
         }
@@ -117,12 +119,14 @@ impl ParagraphProperties {
     pub(crate) const fn from_lowered(
         style: Option<BuiltinParagraphStyle>,
         outline_level: Option<WordOutlineLevel>,
+        numbering: Option<NumberingReference>,
         keep_with_next: bool,
         keep_together: bool,
     ) -> Self {
         Self {
             style,
             outline_level,
+            numbering,
             keep_with_next,
             keep_together,
         }
@@ -134,6 +138,10 @@ impl ParagraphProperties {
 
     pub(crate) const fn outline_level(self) -> Option<WordOutlineLevel> {
         self.outline_level
+    }
+
+    pub(crate) const fn numbering(self) -> Option<NumberingReference> {
+        self.numbering
     }
 
     pub(crate) const fn keeps_with_next(self) -> bool {

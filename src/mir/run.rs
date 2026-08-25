@@ -1,5 +1,6 @@
 use crate::source::{SourceSpan, TextProvenance};
 
+use super::WordFieldPlan;
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) struct RunProperties {
     bold: bool,
@@ -26,10 +27,17 @@ impl RunProperties {
     }
 }
 
+pub(crate) enum RunContent {
+    Text {
+        text: String,
+        provenance: TextProvenance,
+    },
+    Field(WordFieldPlan),
+}
+
 pub(crate) struct Run {
-    text: String,
+    content: RunContent,
     properties: RunProperties,
-    provenance: TextProvenance,
     origin: Option<SourceSpan>,
 }
 
@@ -41,25 +49,50 @@ impl Run {
         origin: Option<SourceSpan>,
     ) -> Self {
         Self {
-            text,
+            content: RunContent::Text { text, provenance },
             properties,
-            provenance,
             origin,
         }
     }
 
-    pub(crate) fn into_parts(self) -> (String, RunProperties, TextProvenance, Option<SourceSpan>) {
-        (self.text, self.properties, self.provenance, self.origin)
+    pub(crate) const fn field(
+        field: WordFieldPlan,
+        properties: RunProperties,
+        origin: Option<SourceSpan>,
+    ) -> Self {
+        Self {
+            content: RunContent::Field(field),
+            properties,
+            origin,
+        }
     }
 
-    pub(crate) fn properties(&self) -> RunProperties {
+    pub(crate) fn into_parts(self) -> (RunContent, RunProperties, Option<SourceSpan>) {
+        (self.content, self.properties, self.origin)
+    }
+
+    pub(crate) const fn properties(&self) -> RunProperties {
         self.properties
     }
 
+    pub(crate) const fn is_text(&self) -> bool {
+        matches!(self.content, RunContent::Text { .. })
+    }
+
     pub(crate) fn append(&mut self, run: Self) {
-        let output_start = self.text.len();
-        self.text.push_str(&run.text);
-        self.provenance.append_shifted(output_start, run.provenance);
+        let (
+            RunContent::Text { text, provenance },
+            RunContent::Text {
+                text: next_text,
+                provenance: next_provenance,
+            },
+        ) = (&mut self.content, run.content)
+        else {
+            unreachable!("only adjacent text runs may be coalesced");
+        };
+        let output_start = text.len();
+        text.push_str(&next_text);
+        provenance.append_shifted(output_start, next_provenance);
         self.origin = match (self.origin, run.origin) {
             (Some(left), Some(right)) => Some(left.cover(right)),
             (Some(origin), None) | (None, Some(origin)) => Some(origin),

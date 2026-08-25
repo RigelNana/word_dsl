@@ -1,7 +1,6 @@
 use crate::source::{DocumentSyntaxOrigin, ListSyntaxOrigin, ParagraphSyntaxOrigin, SourceSpan};
 
-use super::InlineSequence;
-use super::{AssetCatalog, HirAssetId};
+use super::{AssetCatalog, HirAssetId, InlineSequence, TableOfContentsIntent};
 
 pub(crate) struct Document {
     blocks: Vec<Block>,
@@ -52,6 +51,7 @@ pub(crate) enum Block {
     List(ListBlock),
     Table(Table),
     Figure(Figure),
+    TableOfContents(TableOfContentsIntent),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

@@ -6,9 +6,9 @@ use crate::source::{
 use crate::syntax;
 
 use super::{
-    Block, Document, Heading, Image, Inline, InlineSequence, Length, LengthUnit, ListBlock,
-    ListItem, ListKind, ListStart, OutlineLevel, Paragraph, Section, Table, TableCell, TableRow,
-    TextFragment,
+    Block, Document, Heading, Image, Inline, InlineFieldIntent, InlineFieldKind, InlineSequence,
+    Length, LengthUnit, ListBlock, ListItem, ListKind, ListStart, OutlineLevel, Paragraph, Section,
+    Table, TableCell, TableOfContentsIntent, TableRow, TextFragment, TocLevelRange,
 };
 
 pub(crate) struct SurfaceDesugar {
@@ -32,15 +32,18 @@ impl SurfaceDesugar {
         for block in self.document.blocks() {
             match block {
                 syntax::Block::Paragraph(paragraph) => {
-                    blocks.push(Block::Paragraph(Self::lower_explicit_paragraph(paragraph)));
+                    match Self::lower_explicit_paragraph(paragraph) {
+                        Ok(paragraph) => blocks.push(Block::Paragraph(paragraph)),
+                        Err(mut inline_diagnostics) => diagnostics.append(&mut inline_diagnostics),
+                    }
                 }
                 syntax::Block::Heading(heading) => match Self::lower_heading(heading) {
                     Ok(heading) => blocks.push(Block::Heading(heading)),
-                    Err(diagnostic) => diagnostics.push(diagnostic),
+                    Err(mut heading_diagnostics) => diagnostics.append(&mut heading_diagnostics),
                 },
                 syntax::Block::List(list) => match Self::lower_list(list) {
                     Ok(list) => blocks.push(Block::List(list)),
-                    Err(diagnostic) => diagnostics.push(diagnostic),
+                    Err(mut list_diagnostics) => diagnostics.append(&mut list_diagnostics),
                 },
                 syntax::Block::Table(table) => match Self::lower_table(table) {
                     Ok(table) => blocks.push(Block::Table(table)),
@@ -50,9 +53,14 @@ impl SurfaceDesugar {
                     Ok(image) => blocks.push(Block::Image(image)),
                     Err(mut image_diagnostics) => diagnostics.append(&mut image_diagnostics),
                 },
-                syntax::Block::Prose(paragraph) => {
-                    blocks.push(Block::Paragraph(Self::lower_prose_paragraph(paragraph)));
-                }
+                syntax::Block::Toc(toc) => match Self::lower_toc(toc) {
+                    Ok(toc) => blocks.push(Block::TableOfContents(toc)),
+                    Err(mut field_diagnostics) => diagnostics.append(&mut field_diagnostics),
+                },
+                syntax::Block::Prose(paragraph) => match Self::lower_prose_paragraph(paragraph) {
+                    Ok(paragraph) => blocks.push(Block::Paragraph(paragraph)),
+                    Err(mut inline_diagnostics) => diagnostics.append(&mut inline_diagnostics),
+                },
             }
         }
         if diagnostics.is_empty() {
@@ -62,7 +70,7 @@ impl SurfaceDesugar {
         }
     }
 
-    fn lower_heading(heading: syntax::Heading) -> Result<Heading, Diagnostic> {
+    fn lower_heading(heading: syntax::Heading) -> Result<Heading, Vec<Diagnostic>> {
         let origin = heading.origin();
         let syntax = if heading.is_markdown() {
             HeadingSyntaxOrigin::Markdown
@@ -70,10 +78,10 @@ impl SurfaceDesugar {
             HeadingSyntaxOrigin::Explicit
         };
         let Some(level_token) = heading.level_token() else {
-            return Err(Diagnostic::internal_invariant(
+            return Err(vec![Diagnostic::internal_invariant(
                 "parsed heading has no level token",
                 origin,
-            ));
+            )]);
         };
         let raw_level = level_token.text();
         let level_value = match syntax {
@@ -81,18 +89,19 @@ impl SurfaceDesugar {
             HeadingSyntaxOrigin::Explicit => raw_level.parse::<u8>().ok(),
         };
         let Some(level) = level_value.and_then(OutlineLevel::new) else {
-            return Err(Diagnostic::invalid_heading_level(
+            return Err(vec![Diagnostic::invalid_heading_level(
                 raw_level,
                 SourceSpan::from_range(level_token.text_range()),
-            ));
+            )]);
         };
-        let content = heading
-            .content()
-            .map_or_else(InlineSequence::new, Self::lower_inline_sequence);
+        let content = match heading.content() {
+            Some(content) => Self::lower_inline_sequence(content)?,
+            None => InlineSequence::new(),
+        };
         Ok(Heading::new(level, content, origin, syntax))
     }
 
-    fn lower_list(list: syntax::ListBlock) -> Result<ListBlock, Diagnostic> {
+    fn lower_list(list: syntax::ListBlock) -> Result<ListBlock, Vec<Diagnostic>> {
         let origin = list.origin();
         let syntax = if list.is_markdown() {
             ListSyntaxOrigin::Markdown
@@ -100,10 +109,10 @@ impl SurfaceDesugar {
             ListSyntaxOrigin::Explicit
         };
         let Some(kind_token) = list.kind_token() else {
-            return Err(Diagnostic::internal_invariant(
+            return Err(vec![Diagnostic::internal_invariant(
                 "parsed list has no kind token",
                 origin,
-            ));
+            )]);
         };
         let kind_span = SourceSpan::from_range(kind_token.text_range());
         let kind = match kind_token.text() {
@@ -114,47 +123,231 @@ impl SurfaceDesugar {
                 ListKind::Ordered
             }
             "ordered" => ListKind::Ordered,
-            raw => return Err(Diagnostic::invalid_list_kind(raw, kind_span)),
+            raw => return Err(vec![Diagnostic::invalid_list_kind(raw, kind_span)]),
         };
 
         let start_token = list.start_token();
         let start = match (kind, start_token) {
             (ListKind::Unordered, Some(token)) => {
-                return Err(Diagnostic::invalid_unordered_list_start(
+                return Err(vec![Diagnostic::invalid_unordered_list_start(
                     token.text(),
                     SourceSpan::from_range(token.text_range()),
-                ));
+                )]);
             }
             (ListKind::Unordered, None) | (ListKind::Ordered, None) => ListStart::ONE,
             (ListKind::Ordered, Some(token)) => {
                 let raw = token.text();
                 let value = raw.parse::<u32>().ok().and_then(ListStart::new);
                 let Some(value) = value else {
-                    return Err(Diagnostic::invalid_list_start(
+                    return Err(vec![Diagnostic::invalid_list_start(
                         raw,
                         SourceSpan::from_range(token.text_range()),
-                    ));
+                    )]);
                 };
                 value
             }
         };
-        let items = list
-            .items()
-            .map(|item| {
-                let content = item
-                    .content()
-                    .map_or_else(InlineSequence::new, Self::lower_inline_sequence);
-                ListItem::new(content, item.origin())
-            })
-            .collect();
-        Ok(ListBlock::new(kind, start, items, origin, syntax))
+        let mut items = Vec::new();
+        let mut diagnostics = Vec::new();
+        for item in list.items() {
+            let content = match item.content() {
+                Some(content) => match Self::lower_inline_sequence(content) {
+                    Ok(content) => content,
+                    Err(mut inline_diagnostics) => {
+                        diagnostics.append(&mut inline_diagnostics);
+                        continue;
+                    }
+                },
+                None => InlineSequence::new(),
+            };
+            items.push(ListItem::new(content, item.origin()));
+        }
+        if diagnostics.is_empty() {
+            Ok(ListBlock::new(kind, start, items, origin, syntax))
+        } else {
+            Err(diagnostics)
+        }
     }
 
-    fn lower_explicit_paragraph(paragraph: syntax::Paragraph) -> Paragraph {
-        let content = paragraph
-            .content()
-            .map_or_else(InlineSequence::new, Self::lower_inline_sequence);
-        Paragraph::new(content, paragraph.origin(), ParagraphSyntaxOrigin::Explicit)
+    fn lower_explicit_paragraph(
+        paragraph: syntax::Paragraph,
+    ) -> Result<Paragraph, Vec<Diagnostic>> {
+        let content = match paragraph.content() {
+            Some(content) => Self::lower_inline_sequence(content)?,
+            None => InlineSequence::new(),
+        };
+        Ok(Paragraph::new(
+            content,
+            paragraph.origin(),
+            ParagraphSyntaxOrigin::Explicit,
+        ))
+    }
+    fn lower_toc(toc: syntax::Toc) -> Result<TableOfContentsIntent, Vec<Diagnostic>> {
+        const CONSTRUCTOR: &str = "word.toc";
+
+        let origin = toc.origin();
+        let mut levels = None;
+        let mut include_page_numbers = None;
+        let mut hyperlinks = None;
+        let mut levels_seen = false;
+        let mut include_page_numbers_seen = false;
+        let mut hyperlinks_seen = false;
+        let mut diagnostics = Vec::new();
+
+        for argument in toc.arguments() {
+            let argument_origin = argument.origin();
+            let Some(name_token) = argument.name() else {
+                diagnostics.push(Diagnostic::internal_invariant(
+                    "parsed field argument has no name",
+                    argument_origin,
+                ));
+                continue;
+            };
+            let name = name_token.text();
+            let Some(value) = argument.value() else {
+                diagnostics.push(Diagnostic::internal_invariant(
+                    "parsed field argument has no value",
+                    argument_origin,
+                ));
+                continue;
+            };
+            match name {
+                "levels" => {
+                    if levels_seen {
+                        diagnostics.push(Diagnostic::duplicate_field_argument(
+                            CONSTRUCTOR,
+                            name,
+                            argument_origin,
+                        ));
+                        continue;
+                    }
+                    levels_seen = true;
+                    match Self::lower_toc_levels(value) {
+                        Ok(value) => levels = Some(value),
+                        Err(diagnostic) => diagnostics.push(diagnostic),
+                    }
+                }
+                "include_page_numbers" => {
+                    if include_page_numbers_seen {
+                        diagnostics.push(Diagnostic::duplicate_field_argument(
+                            CONSTRUCTOR,
+                            name,
+                            argument_origin,
+                        ));
+                        continue;
+                    }
+                    include_page_numbers_seen = true;
+                    match Self::lower_field_boolean(CONSTRUCTOR, name, value) {
+                        Ok(value) => include_page_numbers = Some(value),
+                        Err(diagnostic) => diagnostics.push(diagnostic),
+                    }
+                }
+                "hyperlinks" => {
+                    if hyperlinks_seen {
+                        diagnostics.push(Diagnostic::duplicate_field_argument(
+                            CONSTRUCTOR,
+                            name,
+                            argument_origin,
+                        ));
+                        continue;
+                    }
+                    hyperlinks_seen = true;
+                    match Self::lower_field_boolean(CONSTRUCTOR, name, value) {
+                        Ok(value) => hyperlinks = Some(value),
+                        Err(diagnostic) => diagnostics.push(diagnostic),
+                    }
+                }
+                _ => diagnostics.push(Diagnostic::unsupported_field_argument(
+                    CONSTRUCTOR,
+                    name,
+                    argument_origin,
+                )),
+            }
+        }
+
+        if !levels_seen {
+            diagnostics.push(Diagnostic::missing_field_argument(
+                CONSTRUCTOR,
+                "levels",
+                origin,
+            ));
+        }
+        if !include_page_numbers_seen {
+            diagnostics.push(Diagnostic::missing_field_argument(
+                CONSTRUCTOR,
+                "include_page_numbers",
+                origin,
+            ));
+        }
+        if !hyperlinks_seen {
+            diagnostics.push(Diagnostic::missing_field_argument(
+                CONSTRUCTOR,
+                "hyperlinks",
+                origin,
+            ));
+        }
+
+        if diagnostics.is_empty() {
+            Ok(TableOfContentsIntent::new(
+                levels.expect("validated field has levels"),
+                include_page_numbers.expect("validated field has page-number option"),
+                hyperlinks.expect("validated field has hyperlink option"),
+                origin,
+            ))
+        } else {
+            Err(diagnostics)
+        }
+    }
+
+    fn lower_toc_levels(expression: syntax::Expression) -> Result<TocLevelRange, Diagnostic> {
+        const EXPECTED: &str = "an inclusive heading range from `1..=1` through `1..=9`";
+        let origin = expression.origin();
+        let Some(range) = expression.integer_range() else {
+            return Err(Diagnostic::invalid_field_argument(
+                "word.toc", "levels", EXPECTED, origin,
+            ));
+        };
+        let Some((start, end)) = range.bounds() else {
+            return Err(Diagnostic::internal_invariant(
+                "parsed field range has no bounds",
+                range.origin(),
+            ));
+        };
+        let levels = start
+            .text()
+            .parse::<u8>()
+            .ok()
+            .zip(end.text().parse::<u8>().ok())
+            .and_then(|(start, end)| TocLevelRange::new(start, end));
+        levels.ok_or_else(|| {
+            Diagnostic::invalid_field_argument("word.toc", "levels", EXPECTED, origin)
+        })
+    }
+
+    fn lower_field_boolean(
+        constructor: &str,
+        name: &str,
+        expression: syntax::Expression,
+    ) -> Result<bool, Diagnostic> {
+        let origin = expression.origin();
+        if expression.is_negative() {
+            return Err(Diagnostic::invalid_field_argument(
+                constructor,
+                name,
+                "`true` or `false`",
+                origin,
+            ));
+        }
+        match expression.scalar_token().as_ref().map(|token| token.text()) {
+            Some("true") => Ok(true),
+            Some("false") => Ok(false),
+            _ => Err(Diagnostic::invalid_field_argument(
+                constructor,
+                name,
+                "`true` or `false`",
+                origin,
+            )),
+        }
     }
     fn lower_table(table: syntax::Table) -> Result<Table, Vec<Diagnostic>> {
         let origin = table.origin();
@@ -838,10 +1031,13 @@ impl SurfaceDesugar {
         Ok((text, provenance))
     }
 
-    fn lower_prose_paragraph(paragraph: syntax::ProseParagraph) -> Paragraph {
+    fn lower_prose_paragraph(
+        paragraph: syntax::ProseParagraph,
+    ) -> Result<Paragraph, Vec<Diagnostic>> {
         let mut content = InlineSequence::new();
         let mut line_count = 0_u32;
         let mut escaped_line_count = 0_u32;
+        let mut diagnostics = Vec::new();
 
         for line in paragraph.lines() {
             if line_count > 0 {
@@ -851,25 +1047,37 @@ impl SurfaceDesugar {
                 escaped_line_count += 1;
             }
             if let Some(line_content) = line.content() {
-                for inline in Self::lower_inline_sequence(line_content).into_items() {
-                    content.push(inline);
+                match Self::lower_inline_sequence(line_content) {
+                    Ok(line_content) => {
+                        for inline in line_content.into_items() {
+                            content.push(inline);
+                        }
+                    }
+                    Err(mut inline_diagnostics) => diagnostics.append(&mut inline_diagnostics),
                 }
             }
             line_count += 1;
         }
 
-        Paragraph::new(
-            content,
-            paragraph.origin(),
-            ParagraphSyntaxOrigin::Prose {
-                line_count,
-                escaped_line_count,
-            },
-        )
+        if diagnostics.is_empty() {
+            Ok(Paragraph::new(
+                content,
+                paragraph.origin(),
+                ParagraphSyntaxOrigin::Prose {
+                    line_count,
+                    escaped_line_count,
+                },
+            ))
+        } else {
+            Err(diagnostics)
+        }
     }
 
-    fn lower_inline_sequence(sequence: syntax::InlineSequence) -> InlineSequence {
+    fn lower_inline_sequence(
+        sequence: syntax::InlineSequence,
+    ) -> Result<InlineSequence, Vec<Diagnostic>> {
         let mut content = InlineSequence::new();
+        let mut diagnostics = Vec::new();
         for inline in sequence.items() {
             match inline {
                 syntax::Inline::Text(text) => {
@@ -889,20 +1097,88 @@ impl SurfaceDesugar {
                         value, provenance, origin,
                     )));
                 }
-                syntax::Inline::Strong(span) => content.push(Inline::Strong {
-                    content: span
-                        .content()
-                        .map_or_else(InlineSequence::new, Self::lower_inline_sequence),
-                    origin: span.origin(),
-                }),
-                syntax::Inline::Emphasis(span) => content.push(Inline::Emphasis {
-                    content: span
-                        .content()
-                        .map_or_else(InlineSequence::new, Self::lower_inline_sequence),
-                    origin: span.origin(),
-                }),
+                syntax::Inline::Strong(span) => match span.content() {
+                    Some(span_content) => match Self::lower_inline_sequence(span_content) {
+                        Ok(span_content) => content.push(Inline::Strong {
+                            content: span_content,
+                            origin: span.origin(),
+                        }),
+                        Err(mut inline_diagnostics) => {
+                            diagnostics.append(&mut inline_diagnostics);
+                        }
+                    },
+                    None => content.push(Inline::Strong {
+                        content: InlineSequence::new(),
+                        origin: span.origin(),
+                    }),
+                },
+                syntax::Inline::Emphasis(span) => match span.content() {
+                    Some(span_content) => match Self::lower_inline_sequence(span_content) {
+                        Ok(span_content) => content.push(Inline::Emphasis {
+                            content: span_content,
+                            origin: span.origin(),
+                        }),
+                        Err(mut inline_diagnostics) => {
+                            diagnostics.append(&mut inline_diagnostics);
+                        }
+                    },
+                    None => content.push(Inline::Emphasis {
+                        content: InlineSequence::new(),
+                        origin: span.origin(),
+                    }),
+                },
+                syntax::Inline::Field(field) => match Self::lower_inline_field(field) {
+                    Ok(field) => content.push(Inline::Field(field)),
+                    Err(diagnostic) => diagnostics.push(diagnostic),
+                },
             }
         }
-        content
+        if diagnostics.is_empty() {
+            Ok(content)
+        } else {
+            Err(diagnostics)
+        }
+    }
+
+    fn lower_inline_field(
+        field: syntax::FieldInterpolation,
+    ) -> Result<InlineFieldIntent, Diagnostic> {
+        let origin = field.origin();
+        let Some(call) = field.call() else {
+            return Err(Diagnostic::internal_invariant(
+                "parsed field interpolation has no call",
+                origin,
+            ));
+        };
+        let mut identifiers = call.identifiers();
+        let Some(namespace) = identifiers.next() else {
+            return Err(Diagnostic::internal_invariant(
+                "parsed field call has no namespace",
+                origin,
+            ));
+        };
+        let Some(method) = identifiers.next() else {
+            return Err(Diagnostic::internal_invariant(
+                "parsed field call has no method",
+                origin,
+            ));
+        };
+        let call_name = format!("{}.{}", namespace.text(), method.text());
+        let kind = match call_name.as_str() {
+            "word.page_number" => InlineFieldKind::PageNumber,
+            "word.page_count" => InlineFieldKind::PageCount,
+            _ => return Err(Diagnostic::unsupported_field_call(&call_name, origin)),
+        };
+        if let Some(argument) = call.arguments().next() {
+            let name = argument
+                .name()
+                .map_or_else(|| "<unnamed>".to_owned(), |token| token.text().to_owned());
+            return Err(Diagnostic::unsupported_field_argument(
+                &call_name,
+                &name,
+                argument.origin(),
+            ));
+        }
+        Ok(InlineFieldIntent::new(kind, origin))
     }
 }

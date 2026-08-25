@@ -161,8 +161,8 @@ fn cell_text(cell: super::TableCell) -> String {
         .into_iter()
         .map(|inline| match inline {
             Inline::Text(fragment) => fragment.into_parts().0,
-            Inline::Strong { .. } | Inline::Emphasis { .. } => {
-                panic!("fixed table string cell unexpectedly contained inline styling")
+            Inline::Strong { .. } | Inline::Emphasis { .. } | Inline::Field(_) => {
+                panic!("fixed table string cell unexpectedly contained rich inline content")
             }
         })
         .collect()

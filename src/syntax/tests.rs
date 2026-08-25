@@ -1,4 +1,4 @@
-use super::{Block, Parse};
+use super::{Block, Inline, Parse};
 use crate::DiagnosticCode;
 
 #[test]
@@ -191,6 +191,65 @@ fn image_expression_is_lossless_and_exposes_typed_named_arguments() {
         .map(|argument| argument.name().expect("dimension name").text().to_string())
         .collect();
     assert_eq!(dimensions, ["width", "height"]);
+}
+#[test]
+fn field_surface_is_lossless_and_exposes_typed_calls_and_ranges() {
+    let source = concat!(
+        "paragraph [第 {{ word.page_number() }} 页，共 {{word.page_count()}} 页]\n",
+        "word.toc(\n",
+        "  levels: 1..=3,\n",
+        "  include_page_numbers: true,\n",
+        "  hyperlinks: true,\n",
+        ")\n",
+    );
+    let parse = Parse::new(source);
+
+    assert!(parse.diagnostics().is_empty(), "{:#?}", parse.diagnostics());
+    assert_eq!(parse.syntax().text().to_string(), source);
+    let document = parse.document().expect("valid source has a document");
+    let mut blocks = document.blocks();
+    let Some(Block::Paragraph(paragraph)) = blocks.next() else {
+        panic!("first block was not a paragraph");
+    };
+    let fields: Vec<_> = paragraph
+        .content()
+        .expect("paragraph content")
+        .items()
+        .filter_map(|inline| match inline {
+            Inline::Field(field) => Some(field),
+            Inline::Text(_) | Inline::Strong(_) | Inline::Emphasis(_) => None,
+        })
+        .collect();
+    assert_eq!(fields.len(), 2);
+    assert_eq!(
+        fields[0]
+            .call()
+            .expect("field call")
+            .identifiers()
+            .map(|token| token.text().to_owned())
+            .collect::<Vec<_>>(),
+        ["word", "page_number"]
+    );
+
+    let Some(Block::Toc(toc)) = blocks.next() else {
+        panic!("second block was not a TOC");
+    };
+    let arguments: Vec<_> = toc.arguments().collect();
+    assert_eq!(
+        arguments
+            .iter()
+            .map(|argument| argument.name().expect("argument name").text().to_owned())
+            .collect::<Vec<_>>(),
+        ["levels", "include_page_numbers", "hyperlinks"]
+    );
+    let bounds = arguments[0]
+        .value()
+        .expect("levels value")
+        .integer_range()
+        .expect("integer range")
+        .bounds()
+        .expect("range bounds");
+    assert_eq!((bounds.0.text(), bounds.1.text()), ("1", "3"));
 }
 
 #[test]

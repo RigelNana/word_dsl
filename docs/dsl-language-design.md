@@ -570,6 +570,15 @@ paragraph [客户：{{ word.merge_field("CustomerName") }}]
 - v1 不伪造 cached field result；dirty 默认 true，`updateFields` 由生成策略决定。
 - Word 域不能参与 DSL if/match/for，因为其结果只在 Word 中确定。
 - 任意 raw field instruction 只允许在 unsafe.ooxml 内。
+当前 v0.4 field 垂直切片已经实现以下严格子集：
+
+- inline interpolation 仅接受无参数 `word.page_number()` 与 `word.page_count()`；分别形成 typed `PageNumber`、`PageCount` HIR intent。
+- block constructor `word.toc` 的 `levels`、`include_page_numbers`、`hyperlinks` 三个参数均必填且不可重复；`levels` 只接受闭区间 `M..=N`，边界须满足 `1 <= M <= N <= 9`；两个开关只接受 `true`/`false`。
+- HIR 不保存 raw field instruction。MIR `WordFieldPlan` 保存 typed instruction、`cached_result = None`、`dirty = true`、`locked = false` 和 representation；PAGE/NUMPAGES 使用 simple field，TOC 使用 complex field。
+- LIR 按需加入 `/word/settings.xml`、main-document settings relationship、settings content type 和 `w:updateFields w:val="true"`；不含 dirty field 的既有包不增加 settings part。
+- 编译器**只持久化域及打开时更新策略**：它不分页、不计算 PAGE/NUMPAGES、不生成 TOC 条目，也不更新 cached result。实际结果须由 Word/WPS 等支持域更新的 consumer 在打开或显式更新域时产生。
+- 其他 `word.*` 调用、未知 TOC 参数、非法范围/布尔值均返回稳定诊断，且 emitter 不运行、输出保持未写入。
+
 
 ### 3.13 内容控件
 

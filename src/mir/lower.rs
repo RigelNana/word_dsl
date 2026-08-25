@@ -6,7 +6,8 @@ use crate::source::{ParagraphSyntaxOrigin, SourceSpan};
 use super::{
     AlternativeText, Block, Document, DrawingParagraph, Emu, EmuSize, ImageFormat,
     ImageResourceCatalog, NumberingCatalog, NumberingKind, Paragraph, ParagraphProperties, Run,
-    RunProperties, Section, Story, Table, TableCell, TableGrid, TableRow, Twips, WordStyleCatalog,
+    RunProperties, Section, Story, Table, TableCell, TableGrid, TableRow, TocOptions, Twips,
+    WordFieldPlan, WordStyleCatalog,
 };
 
 pub(crate) struct HirLower {
@@ -103,6 +104,29 @@ impl HirLower {
                         EmuSize::new(Self::lower_emu(width), Self::lower_emu(height)),
                         AlternativeText::new(text, provenance, text_origin),
                         figure_origin,
+                    )));
+                }
+                hir::Block::TableOfContents(toc) => {
+                    let (levels, include_page_numbers, hyperlinks, toc_origin) = toc.into_parts();
+                    let (level_start, level_end) = levels.into_parts();
+                    let field = WordFieldPlan::table_of_contents(
+                        TocOptions::from_validated(
+                            level_start,
+                            level_end,
+                            include_page_numbers,
+                            hyperlinks,
+                        ),
+                        toc_origin,
+                    );
+                    blocks.push(Block::Paragraph(Paragraph::new(
+                        vec![Run::field(
+                            field,
+                            RunProperties::default(),
+                            Some(toc_origin),
+                        )],
+                        ParagraphProperties::default(),
+                        toc_origin,
+                        ParagraphSyntaxOrigin::TableOfContents,
                     )));
                 }
             }
@@ -231,10 +255,9 @@ impl HirLower {
                     }
                     let origin = Self::cover_origins(text_origin, style_origin);
                     let run = Run::new(text, properties, provenance, origin);
-                    if let Some(previous) = runs
-                        .last_mut()
-                        .filter(|previous| previous.properties() == properties)
-                    {
+                    if let Some(previous) = runs.last_mut().filter(|previous| {
+                        previous.is_text() && previous.properties() == properties
+                    }) {
                         previous.append(run);
                     } else {
                         runs.push(run);
@@ -252,6 +275,20 @@ impl HirLower {
                     Self::cover_origins(style_origin, Some(origin)),
                     runs,
                 ),
+                hir::Inline::Field(field) => {
+                    let (kind, field_origin) = field.into_parts();
+                    let plan = match kind {
+                        hir::InlineFieldKind::PageNumber => {
+                            WordFieldPlan::page_number(field_origin)
+                        }
+                        hir::InlineFieldKind::PageCount => WordFieldPlan::page_count(field_origin),
+                    };
+                    runs.push(Run::field(
+                        plan,
+                        properties,
+                        Self::cover_origins(Some(field_origin), style_origin),
+                    ));
+                }
             }
         }
     }

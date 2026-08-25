@@ -449,6 +449,17 @@ WordFieldPlan {
 ```
 
 `FieldRepresentation` 决定使用 simple field 还是 begin/separate/end 复杂域。生成器不执行域，只持久化 instruction、cached result 和更新标记。
+当前 v0.4 field 垂直切片按上述 seam 落地：
+
+| 层 | PAGE/NUMPAGES | TOC |
+|---|---|---|
+| Surface/HIR | `{{ word.page_number() }}` / `{{ word.page_count() }}` → typed inline intent；不允许 raw instruction | `word.toc(levels: M..=N, include_page_numbers: bool, hyperlinks: bool)` → typed block intent；范围验证为 `1 <= M <= N <= 9` |
+| MIR | `WordFieldPlan`；`Simple`、dirty、unlocked、无 cached result | typed TOC options → `WordFieldPlan`；`Complex`、dirty、unlocked、无 cached result |
+| LIR | `w:fldSimple` 的 `PAGE` / `NUMPAGES` 指令 | `w:fldChar begin/separate/end` + `w:instrText`；typed builder 确定性生成 switches |
+| Package | dirty field 触发 `word/settings.xml`、content type 和 main-document relationship | 同左；`w:updateFields w:val="true"` 请求 consumer 打开时更新 |
+
+这条路径只生成持久化计划，不包含分页器或域 evaluator；因此 emitter 不生成伪页码/目录项，Word/WPS 等 consumer 才决定实际分页与域结果。不含 dirty field 的文档不新增 settings part，保持既有 package 字节路径不变。
+
 
 ### 6.8 Range lowering
 

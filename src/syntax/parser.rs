@@ -29,6 +29,7 @@ enum MarkupLine {
     List,
     Table,
     Image,
+    Toc,
     Item,
     CloseDocument,
     Other,
@@ -146,6 +147,7 @@ impl<'source, 'tokens> Parser<'source, 'tokens> {
                 MarkupLine::UnorderedListItem | MarkupLine::OrderedListItem => {
                     self.parse_markdown_list()
                 }
+                MarkupLine::Toc => self.parse_toc(),
                 MarkupLine::List => self.parse_explicit_list(),
                 MarkupLine::Table => self.parse_table(),
                 MarkupLine::Image => self.parse_image(),
@@ -306,6 +308,21 @@ impl<'source, 'tokens> Parser<'source, 'tokens> {
         }
         self.finish();
     }
+    fn parse_toc(&mut self) {
+        self.start(SyntaxKind::Toc);
+        self.eat_horizontal_whitespace();
+        self.expect(SyntaxKind::Identifier);
+        self.expect(SyntaxKind::Dot);
+        self.expect(SyntaxKind::Identifier);
+        self.eat_horizontal_whitespace();
+        if self.at(SyntaxKind::LeftParen) {
+            self.parse_argument_list();
+        } else {
+            self.expected(SyntaxKind::LeftParen);
+        }
+        self.finish();
+        self.consume_layout_line();
+    }
 
     fn parse_argument_list(&mut self) {
         self.start(SyntaxKind::ArgumentList);
@@ -349,6 +366,12 @@ impl<'source, 'tokens> Parser<'source, 'tokens> {
         match self.current_kind() {
             Some(SyntaxKind::LeftBracket) => self.parse_list_expression(),
             Some(SyntaxKind::LeftParen) => self.parse_record_expression(),
+            Some(SyntaxKind::IntegerLiteral)
+                if self.kind_after_expression_layout(self.position + 1)
+                    == Some(SyntaxKind::RangeInclusive) =>
+            {
+                self.parse_integer_range_expression();
+            }
             Some(
                 SyntaxKind::StringLiteral
                 | SyntaxKind::LengthLiteral
@@ -368,6 +391,15 @@ impl<'source, 'tokens> Parser<'source, 'tokens> {
                 }
             }
         }
+        self.finish();
+    }
+    fn parse_integer_range_expression(&mut self) {
+        self.start(SyntaxKind::IntegerRangeExpression);
+        self.expect(SyntaxKind::IntegerLiteral);
+        self.eat_expression_layout();
+        self.expect(SyntaxKind::RangeInclusive);
+        self.eat_expression_layout();
+        self.expect(SyntaxKind::IntegerLiteral);
         self.finish();
     }
 
@@ -468,17 +500,43 @@ impl<'source, 'tokens> Parser<'source, 'tokens> {
                     self.bump();
                 }
                 self.finish();
+            } else if self.at(SyntaxKind::InterpolationStart) {
+                self.parse_field_interpolation();
             } else {
                 self.start(SyntaxKind::InlineText);
                 loop {
                     self.bump();
-                    if self.position >= end || pairs[self.position - base].is_some() {
+                    if self.position >= end
+                        || pairs[self.position - base].is_some()
+                        || self.at(SyntaxKind::InterpolationStart)
+                    {
                         break;
                     }
                 }
                 self.finish();
             }
         }
+        self.finish();
+    }
+    fn parse_field_interpolation(&mut self) {
+        self.start(SyntaxKind::FieldInterpolation);
+        self.expect(SyntaxKind::InterpolationStart);
+        self.eat_expression_layout();
+        self.start(SyntaxKind::FieldCall);
+        self.expect(SyntaxKind::Identifier);
+        self.eat_expression_layout();
+        self.expect(SyntaxKind::Dot);
+        self.eat_expression_layout();
+        self.expect(SyntaxKind::Identifier);
+        self.eat_expression_layout();
+        if self.at(SyntaxKind::LeftParen) {
+            self.parse_argument_list();
+        } else {
+            self.expected(SyntaxKind::LeftParen);
+        }
+        self.finish();
+        self.eat_expression_layout();
+        self.expect(SyntaxKind::InterpolationEnd);
         self.finish();
     }
 
@@ -611,7 +669,9 @@ impl<'source, 'tokens> Parser<'source, 'tokens> {
     fn markup_line(&self) -> MarkupLine {
         let position = self.position_after_horizontal_whitespace();
         match self.tokens.get(position).copied().map(Token::kind) {
-            Some(SyntaxKind::ProseText | SyntaxKind::Asterisk) => MarkupLine::Prose,
+            Some(SyntaxKind::ProseText | SyntaxKind::Asterisk | SyntaxKind::InterpolationStart) => {
+                MarkupLine::Prose
+            }
             Some(SyntaxKind::Escape) => MarkupLine::EscapedProse,
             Some(SyntaxKind::LineComment) => MarkupLine::Comment,
             Some(SyntaxKind::Newline) | None if position > self.position => MarkupLine::Blank,
@@ -624,6 +684,7 @@ impl<'source, 'tokens> Parser<'source, 'tokens> {
             Some(SyntaxKind::ItemKeyword) => MarkupLine::Item,
             Some(SyntaxKind::TableKeyword) => MarkupLine::Table,
             Some(SyntaxKind::ImageKeyword) => MarkupLine::Image,
+            Some(SyntaxKind::Identifier) if self.is_word_toc_line(position) => MarkupLine::Toc,
             Some(SyntaxKind::RightBrace) => MarkupLine::CloseDocument,
             None => MarkupLine::End,
             Some(_) => MarkupLine::Other,
@@ -656,6 +717,31 @@ impl<'source, 'tokens> Parser<'source, 'tokens> {
         while self.current_kind().is_some_and(Self::is_root_layout) {
             self.bump();
         }
+    }
+    fn kind_after_expression_layout(&self, mut position: usize) -> Option<SyntaxKind> {
+        while self
+            .tokens
+            .get(position)
+            .copied()
+            .map(Token::kind)
+            .is_some_and(Self::is_root_layout)
+        {
+            position += 1;
+        }
+        self.tokens.get(position).copied().map(Token::kind)
+    }
+
+    fn is_word_toc_line(&self, position: usize) -> bool {
+        let tokens = &self.tokens[position..];
+        matches!(
+            tokens,
+            [namespace, dot, method, ..]
+                if namespace.kind() == SyntaxKind::Identifier
+                    && namespace.text(self.source) == "word"
+                    && dot.kind() == SyntaxKind::Dot
+                    && method.kind() == SyntaxKind::Identifier
+                    && method.text(self.source) == "toc"
+        )
     }
 
     fn first_non_layout_kind(&self) -> Option<SyntaxKind> {

@@ -8,9 +8,10 @@ use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, DateTime, ZipWriter};
 
 use crate::lir::{
-    BuiltinParagraphStyle, DocumentBlock, InlineImage, NumberingKind, PackagePlan, Paragraph, Part,
-    PartBody, PartId, PartKind, RelationshipSource, RelationshipTarget, Table, TableRow,
-    WordDocument, WordNumbering, WordStyles,
+    BuiltinParagraphStyle, DocumentBlock, FieldRepresentation, InlineImage, NumberingKind,
+    PackagePlan, Paragraph, Part, PartBody, PartId, PartKind, RelationshipSource,
+    RelationshipTarget, Run, Table, TableRow, WordDocument, WordField, WordNumbering, WordSettings,
+    WordStyles,
 };
 
 const CONTENT_TYPES_ENTRY: &str = "[Content_Types].xml";
@@ -193,6 +194,9 @@ where
             (PartKind::Numbering, PartBody::Numbering(numbering)) => {
                 Self::write_word_numbering(archive, numbering)
             }
+            (PartKind::Settings, PartBody::Settings(settings)) => {
+                Self::write_word_settings(archive, *settings)
+            }
             (PartKind::Image, PartBody::Image(image)) => {
                 archive.write_all(image.bytes())?;
                 Ok(())
@@ -280,28 +284,133 @@ where
             xml.write_event(Event::End(BytesEnd::new("w:pPr")))?;
         }
         for run in paragraph.runs() {
-            xml.write_event(Event::Start(BytesStart::new("w:r")))?;
-            if run.is_bold() || run.is_italic() {
-                xml.write_event(Event::Start(BytesStart::new("w:rPr")))?;
-                if run.is_bold() {
-                    xml.write_event(Event::Empty(BytesStart::new("w:b")))?;
-                }
-                if run.is_italic() {
-                    xml.write_event(Event::Empty(BytesStart::new("w:i")))?;
-                }
-                xml.write_event(Event::End(BytesEnd::new("w:rPr")))?;
-            }
-
-            let mut text = BytesStart::new("w:t");
-            if run.text().preserves_space() {
-                text.push_attribute(("xml:space", "preserve"));
-            }
-            xml.write_event(Event::Start(text))?;
-            xml.write_event(Event::Text(BytesText::new(run.text().as_str())))?;
-            xml.write_event(Event::End(BytesEnd::new("w:t")))?;
-            xml.write_event(Event::End(BytesEnd::new("w:r")))?;
+            Self::write_run(xml, run)?;
         }
         xml.write_event(Event::End(BytesEnd::new("w:p")))?;
+        Ok(())
+    }
+    fn write_run<T: Write>(xml: &mut Writer<T>, run: &Run) -> Result<(), EmitError> {
+        if let Some(field) = run.field() {
+            return Self::write_field(xml, field, run);
+        }
+        Self::write_text_run(xml, run)
+    }
+
+    fn write_text_run<T: Write>(xml: &mut Writer<T>, run: &Run) -> Result<(), EmitError> {
+        xml.write_event(Event::Start(BytesStart::new("w:r")))?;
+        Self::write_run_properties(xml, run)?;
+        let mut text = BytesStart::new("w:t");
+        if run.text().preserves_space() {
+            text.push_attribute(("xml:space", "preserve"));
+        }
+        xml.write_event(Event::Start(text))?;
+        xml.write_event(Event::Text(BytesText::new(run.text().as_str())))?;
+        xml.write_event(Event::End(BytesEnd::new("w:t")))?;
+        xml.write_event(Event::End(BytesEnd::new("w:r")))?;
+        Ok(())
+    }
+
+    fn write_run_properties<T: Write>(xml: &mut Writer<T>, run: &Run) -> Result<(), EmitError> {
+        if run.is_bold() || run.is_italic() {
+            xml.write_event(Event::Start(BytesStart::new("w:rPr")))?;
+            if run.is_bold() {
+                xml.write_event(Event::Empty(BytesStart::new("w:b")))?;
+            }
+            if run.is_italic() {
+                xml.write_event(Event::Empty(BytesStart::new("w:i")))?;
+            }
+            xml.write_event(Event::End(BytesEnd::new("w:rPr")))?;
+        }
+        Ok(())
+    }
+
+    fn write_field<T: Write>(
+        xml: &mut Writer<T>,
+        field: &WordField,
+        formatting: &Run,
+    ) -> Result<(), EmitError> {
+        match field.representation() {
+            FieldRepresentation::Simple => {
+                let mut element = BytesStart::new("w:fldSimple");
+                element.push_attribute(("w:instr", field.instruction()));
+                if field.is_locked() {
+                    element.push_attribute(("w:fldLock", "true"));
+                }
+                if field.is_dirty() {
+                    element.push_attribute(("w:dirty", "true"));
+                }
+                xml.write_event(Event::Start(element))?;
+                if let Some(cached_result) = field.cached_result() {
+                    for run in cached_result {
+                        Self::write_run(xml, run)?;
+                    }
+                } else if formatting.is_bold() || formatting.is_italic() {
+                    xml.write_event(Event::Start(BytesStart::new("w:r")))?;
+                    Self::write_run_properties(xml, formatting)?;
+                    xml.write_event(Event::End(BytesEnd::new("w:r")))?;
+                }
+                xml.write_event(Event::End(BytesEnd::new("w:fldSimple")))?;
+            }
+            FieldRepresentation::Complex => {
+                Self::write_field_character_run(xml, "begin", field, formatting)?;
+
+                xml.write_event(Event::Start(BytesStart::new("w:r")))?;
+                Self::write_run_properties(xml, formatting)?;
+                let mut instruction = BytesStart::new("w:instrText");
+                instruction.push_attribute(("xml:space", "preserve"));
+                xml.write_event(Event::Start(instruction))?;
+                xml.write_event(Event::Text(BytesText::new(field.instruction())))?;
+                xml.write_event(Event::End(BytesEnd::new("w:instrText")))?;
+                xml.write_event(Event::End(BytesEnd::new("w:r")))?;
+
+                Self::write_field_character_run(xml, "separate", field, formatting)?;
+                if let Some(cached_result) = field.cached_result() {
+                    for run in cached_result {
+                        Self::write_run(xml, run)?;
+                    }
+                }
+                Self::write_field_character_run(xml, "end", field, formatting)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn write_field_character_run<T: Write>(
+        xml: &mut Writer<T>,
+        kind: &str,
+        field: &WordField,
+        formatting: &Run,
+    ) -> Result<(), EmitError> {
+        xml.write_event(Event::Start(BytesStart::new("w:r")))?;
+        Self::write_run_properties(xml, formatting)?;
+        let mut character = BytesStart::new("w:fldChar");
+        character.push_attribute(("w:fldCharType", kind));
+        if kind == "begin" {
+            if field.is_locked() {
+                character.push_attribute(("w:fldLock", "true"));
+            }
+            if field.is_dirty() {
+                character.push_attribute(("w:dirty", "true"));
+            }
+        }
+        xml.write_event(Event::Empty(character))?;
+        xml.write_event(Event::End(BytesEnd::new("w:r")))?;
+        Ok(())
+    }
+
+    fn write_word_settings(
+        archive: &mut ZipWriter<W>,
+        settings: WordSettings,
+    ) -> Result<(), EmitError> {
+        let mut xml = Writer::new(archive);
+        Self::write_declaration(&mut xml)?;
+        let mut root = BytesStart::new("w:settings");
+        root.push_attribute(("xmlns:w", WORDPROCESSINGML_NAMESPACE));
+        xml.write_event(Event::Start(root))?;
+        if settings.updates_fields_on_open() {
+            Self::write_empty_value(&mut xml, "w:updateFields", "true")?;
+        }
+        xml.write_event(Event::End(BytesEnd::new("w:settings")))?;
         Ok(())
     }
 

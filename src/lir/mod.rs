@@ -3,11 +3,14 @@ use std::borrow::Cow;
 use std::error::Error;
 use std::fmt;
 
+mod field;
 mod image;
 mod numbering;
 mod run;
+mod settings;
 mod style;
 
+pub(crate) use field::{FieldRepresentation, WordField};
 pub use image::{Emu, EmuSize, InlineImage};
 pub(crate) use image::{ImageFormat, ImageHandle, WordImage};
 pub(crate) use numbering::{
@@ -16,6 +19,7 @@ pub(crate) use numbering::{
 };
 pub(crate) use run::{BuiltinParagraphStyle, ParagraphProperties, WordOutlineLevel};
 pub use run::{Paragraph, Run};
+pub(crate) use settings::WordSettings;
 pub(crate) use style::WordStyles;
 
 const MAIN_DOCUMENT_NAME: PartName = PartName::new("/word/document.xml", "word/document.xml");
@@ -29,12 +33,17 @@ const NUMBERING_NAME: PartName = PartName::new("/word/numbering.xml", "word/numb
 const NUMBERING_CONTENT_TYPE: ContentType = ContentType::new(
     "application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml",
 );
+const SETTINGS_NAME: PartName = PartName::new("/word/settings.xml", "word/settings.xml");
+const SETTINGS_CONTENT_TYPE: ContentType =
+    ContentType::new("application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml");
 const OFFICE_DOCUMENT_RELATIONSHIP_TYPE: &str =
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument";
 const STYLES_RELATIONSHIP_TYPE: &str =
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles";
 const NUMBERING_RELATIONSHIP_TYPE: &str =
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering";
+const SETTINGS_RELATIONSHIP_TYPE: &str =
+    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings";
 const IMAGE_RELATIONSHIP_TYPE: &str =
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image";
 
@@ -215,6 +224,24 @@ impl WordDocument {
             DocumentBlock::InlineImage(_) => None,
         })
     }
+    pub(crate) fn requires_field_update(&self) -> bool {
+        self.blocks.iter().any(|block| match block {
+            DocumentBlock::Paragraph(paragraph) => paragraph
+                .runs()
+                .iter()
+                .filter_map(Run::field)
+                .any(WordField::is_dirty),
+            DocumentBlock::Table(table) => table
+                .header
+                .iter()
+                .chain(table.rows.iter())
+                .flat_map(|row| row.cells.iter())
+                .flat_map(|cell| cell.paragraph.runs())
+                .filter_map(Run::field)
+                .any(WordField::is_dirty),
+            DocumentBlock::InlineImage(_) => false,
+        })
+    }
 }
 
 /// A non-negative table measurement in twentieths of a point.
@@ -370,6 +397,7 @@ impl PackagePlan {
         document: WordDocument,
         styles: Option<WordStyles>,
         numbering: Option<WordNumbering>,
+        settings: Option<WordSettings>,
         images: Vec<WordImage>,
         origin: SourceSpan,
         syntax: DocumentSyntaxOrigin,
@@ -387,6 +415,11 @@ impl PackagePlan {
             let numbering_id = PartId::from_index(parts.len() as u32);
             parts.push(Part::numbering(numbering));
             relationships.push(Relationship::numbering(document_id, numbering_id));
+        }
+        if let Some(settings) = settings {
+            let settings_id = PartId::from_index(parts.len() as u32);
+            parts.push(Part::settings(settings));
+            relationships.push(Relationship::settings(document_id, settings_id));
         }
         for (index, image) in images.into_iter().enumerate() {
             let image_id = PartId::from_index(parts.len() as u32);
@@ -478,6 +511,7 @@ pub(crate) enum PartKind {
     Styles,
     Numbering,
     Image,
+    Settings,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -616,6 +650,14 @@ impl Part {
         }
     }
 
+    fn settings(settings: WordSettings) -> Self {
+        Self {
+            kind: PartKind::Settings,
+            name: SETTINGS_NAME,
+            content_type: SETTINGS_CONTENT_TYPE,
+            body: PartBody::Settings(settings),
+        }
+    }
     fn image(index: usize, image: WordImage) -> Self {
         let extension = image.format().extension();
         Self {
@@ -649,6 +691,7 @@ pub(crate) enum PartBody {
     Styles(WordStyles),
     Numbering(WordNumbering),
     Image(WordImage),
+    Settings(WordSettings),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -663,6 +706,7 @@ pub(crate) enum RelationshipKind {
     Styles,
     Numbering,
     Image,
+    Settings,
 }
 
 impl RelationshipKind {
@@ -672,6 +716,7 @@ impl RelationshipKind {
             Self::Styles => STYLES_RELATIONSHIP_TYPE,
             Self::Numbering => NUMBERING_RELATIONSHIP_TYPE,
             Self::Image => IMAGE_RELATIONSHIP_TYPE,
+            Self::Settings => SETTINGS_RELATIONSHIP_TYPE,
         }
     }
 }
@@ -710,6 +755,13 @@ impl Relationship {
             source: RelationshipSource::Part(document),
             kind: RelationshipKind::Numbering,
             target: RelationshipTarget::Internal(numbering),
+        }
+    }
+    const fn settings(document: PartId, settings: PartId) -> Self {
+        Self {
+            source: RelationshipSource::Part(document),
+            kind: RelationshipKind::Settings,
+            target: RelationshipTarget::Internal(settings),
         }
     }
 

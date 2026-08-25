@@ -1,10 +1,10 @@
 use crate::diagnostic::Diagnostic;
 use crate::lir::{
     AbstractNumberId, AbstractNumbering, BuiltinParagraphStyle, DocumentBlock, Emu, EmuSize,
-    ImageFormat, ImageHandle, InlineImage, NumberId, NumberingInstance, NumberingKind,
-    NumberingLevel, NumberingReference, PackagePlan, Paragraph, ParagraphProperties, Run, Table,
-    TableCell, TableGrid, TableRow, Text, Twips, WordDocument, WordImage, WordNumbering,
-    WordOutlineLevel, WordStyles,
+    FieldRepresentation, ImageFormat, ImageHandle, InlineImage, NumberId, NumberingInstance,
+    NumberingKind, NumberingLevel, NumberingReference, PackagePlan, Paragraph, ParagraphProperties,
+    Run, Table, TableCell, TableGrid, TableRow, Text, Twips, WordDocument, WordField, WordImage,
+    WordNumbering, WordOutlineLevel, WordSettings, WordStyles,
 };
 use crate::mir;
 use crate::source::{SourceSpan, TextProvenance};
@@ -95,12 +95,17 @@ impl MirLower {
             })
             .collect();
         if diagnostics.is_empty() {
+            let document = WordDocument::from_blocks(blocks);
+            let settings = document
+                .requires_field_update()
+                .then_some(WordSettings::update_fields_on_open());
             Ok(PackagePlan::from_source(
-                WordDocument::from_blocks(blocks),
+                document,
                 style_catalog
                     .includes_headings()
                     .then_some(WordStyles::with_headings()),
                 numbering,
+                settings,
                 images,
                 document_origin,
                 document_syntax,
@@ -192,25 +197,80 @@ impl MirLower {
             properties.keeps_with_next(),
             properties.keeps_together(),
         );
-        let mut runs = Vec::new();
-        for mir_run in mir_runs {
-            let (text, properties, provenance, run_origin) = mir_run.into_parts();
-            if let Some(text) = Self::lower_text(text, provenance, run_origin, origin, diagnostics)
-            {
-                let mut run = Run::from_source(text, run_origin);
-                if properties.is_bold() {
-                    run = run.with_bold();
-                }
-                if properties.is_italic() {
-                    run = run.with_italic();
-                }
-                runs.push(run);
-            }
-        }
+        let mut runs: Vec<_> = mir_runs
+            .into_iter()
+            .filter_map(|run| Self::lower_run(run, origin, diagnostics))
+            .collect();
         if runs.is_empty() {
             runs.push(Run::from_source(Text::empty(), Some(origin)));
         }
         Paragraph::from_source(runs, properties, origin, syntax)
+    }
+    fn lower_run(
+        mir_run: mir::Run,
+        paragraph_origin: SourceSpan,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) -> Option<Run> {
+        let (content, properties, run_origin) = mir_run.into_parts();
+        let mut run = match content {
+            mir::RunContent::Text { text, provenance } => {
+                let text =
+                    Self::lower_text(text, provenance, run_origin, paragraph_origin, diagnostics)?;
+                Run::from_source(text, run_origin)
+            }
+            mir::RunContent::Field(field) => {
+                let (instruction, cached_result, dirty, locked, representation, field_origin) =
+                    field.into_parts();
+                let cached_result = cached_result.map(|runs| {
+                    runs.into_iter()
+                        .filter_map(|run| Self::lower_run(run, field_origin, diagnostics))
+                        .collect()
+                });
+                let representation = match representation {
+                    mir::FieldRepresentation::Simple => FieldRepresentation::Simple,
+                    mir::FieldRepresentation::Complex => FieldRepresentation::Complex,
+                };
+                let field = match instruction {
+                    mir::FieldInstruction::PageNumber => WordField::page_number(
+                        cached_result,
+                        dirty,
+                        locked,
+                        representation,
+                        field_origin,
+                    ),
+                    mir::FieldInstruction::PageCount => WordField::page_count(
+                        cached_result,
+                        dirty,
+                        locked,
+                        representation,
+                        field_origin,
+                    ),
+                    mir::FieldInstruction::TableOfContents(options) => {
+                        let (level_start, level_end, include_page_numbers, hyperlinks) =
+                            options.into_parts();
+                        WordField::table_of_contents(
+                            level_start,
+                            level_end,
+                            include_page_numbers,
+                            hyperlinks,
+                            cached_result,
+                            dirty,
+                            locked,
+                            representation,
+                            field_origin,
+                        )
+                    }
+                };
+                Run::from_field(field, run_origin)
+            }
+        };
+        if properties.is_bold() {
+            run = run.with_bold();
+        }
+        if properties.is_italic() {
+            run = run.with_italic();
+        }
+        Some(run)
     }
 
     fn lower_text(

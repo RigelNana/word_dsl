@@ -49,6 +49,16 @@ pub enum DiagnosticCode {
     AssetLoadFailed,
     /// Loaded image bytes were neither a supported PNG nor JPEG.
     UnsupportedImageFormat,
+    /// A required field argument was absent.
+    MissingFieldArgument,
+    /// A field argument appeared more than once.
+    DuplicateFieldArgument,
+    /// A field argument had the wrong value shape or value.
+    InvalidFieldArgument,
+    /// A field argument is not supported by the selected field constructor.
+    UnsupportedFieldArgument,
+    /// An inline interpolation named no supported field constructor.
+    UnsupportedFieldCall,
     /// A compiler invariant failed without writing output.
     InternalInvariant,
 }
@@ -78,6 +88,11 @@ impl DiagnosticCode {
             Self::AssetLoadFailed => "WD3001",
             Self::UnsupportedImageArgument => "WD4002",
             Self::UnsupportedImageFormat => "WD4003",
+            Self::MissingFieldArgument => "WD1130",
+            Self::DuplicateFieldArgument => "WD1131",
+            Self::InvalidFieldArgument => "WD1132",
+            Self::UnsupportedFieldArgument => "WD4004",
+            Self::UnsupportedFieldCall => "WD4005",
             Self::InvalidXmlCharacter => "WD5001",
             Self::InternalInvariant => "WD6001",
         }
@@ -325,6 +340,64 @@ impl Diagnostic {
         Self {
             code: DiagnosticCode::UnsupportedImageFormat,
             message: format!("image asset `{source}` must contain PNG or JPEG bytes"),
+            primary_span,
+        }
+    }
+    pub(crate) fn missing_field_argument(
+        constructor: &str,
+        name: &str,
+        primary_span: SourceSpan,
+    ) -> Self {
+        Self {
+            code: DiagnosticCode::MissingFieldArgument,
+            message: format!("field `{constructor}` requires `{name}`"),
+            primary_span,
+        }
+    }
+
+    pub(crate) fn duplicate_field_argument(
+        constructor: &str,
+        name: &str,
+        primary_span: SourceSpan,
+    ) -> Self {
+        Self {
+            code: DiagnosticCode::DuplicateFieldArgument,
+            message: format!("field `{constructor}` argument `{name}` may appear only once"),
+            primary_span,
+        }
+    }
+
+    pub(crate) fn invalid_field_argument(
+        constructor: &str,
+        name: &str,
+        expected: &str,
+        primary_span: SourceSpan,
+    ) -> Self {
+        Self {
+            code: DiagnosticCode::InvalidFieldArgument,
+            message: format!("field `{constructor}` argument `{name}` must be {expected}"),
+            primary_span,
+        }
+    }
+
+    pub(crate) fn unsupported_field_argument(
+        constructor: &str,
+        name: &str,
+        primary_span: SourceSpan,
+    ) -> Self {
+        Self {
+            code: DiagnosticCode::UnsupportedFieldArgument,
+            message: format!("field `{constructor}` does not support argument `{name}`"),
+            primary_span,
+        }
+    }
+
+    pub(crate) fn unsupported_field_call(found: &str, primary_span: SourceSpan) -> Self {
+        Self {
+            code: DiagnosticCode::UnsupportedFieldCall,
+            message: format!(
+                "unsupported field call `{found}`; expected `word.page_number()` or `word.page_count()`"
+            ),
             primary_span,
         }
     }

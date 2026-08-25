@@ -153,6 +153,60 @@ fn fixed_table_keeps_hir_semantics_and_builds_complete_mir_grid() {
     }
     assert_eq!(rows.len(), 1);
 }
+#[test]
+fn typed_fields_lower_without_fabricated_cached_results() {
+    let source = concat!(
+        "paragraph [{{ word.page_number() }} / {{ word.page_count() }}]\n",
+        "word.toc(levels: 1..=3, include_page_numbers: true, hyperlinks: true)\n",
+    );
+    let mir = lower_mir(source);
+    let (section, _, _, _, _, _) = mir.into_parts();
+    let (story, _) = section.into_parts();
+    let mut blocks = story.into_blocks().into_iter();
+    let Some(MirBlock::Paragraph(inline)) = blocks.next() else {
+        panic!("inline fields did not lower to a paragraph");
+    };
+    let (runs, _, _, _) = inline.into_parts();
+    let inline_fields: Vec<_> = runs
+        .into_iter()
+        .filter_map(|run| match run.into_parts().0 {
+            super::RunContent::Field(field) => Some(field.into_parts()),
+            super::RunContent::Text { .. } => None,
+        })
+        .collect();
+    assert_eq!(inline_fields.len(), 2);
+    assert_eq!(inline_fields[0].0, super::FieldInstruction::PageNumber);
+    assert_eq!(inline_fields[1].0, super::FieldInstruction::PageCount);
+    for (_, cached_result, dirty, locked, representation, _) in &inline_fields {
+        assert!(cached_result.is_none());
+        assert!(*dirty);
+        assert!(!*locked);
+        assert_eq!(*representation, super::FieldRepresentation::Simple);
+    }
+
+    let Some(MirBlock::Paragraph(toc)) = blocks.next() else {
+        panic!("TOC did not lower to a paragraph");
+    };
+    let (runs, _, _, _) = toc.into_parts();
+    let super::RunContent::Field(toc) = runs
+        .into_iter()
+        .next()
+        .expect("TOC paragraph has a run")
+        .into_parts()
+        .0
+    else {
+        panic!("TOC paragraph run was not a field");
+    };
+    let (instruction, cached_result, dirty, locked, representation, _) = toc.into_parts();
+    assert!(matches!(
+        instruction,
+        super::FieldInstruction::TableOfContents(_)
+    ));
+    assert!(cached_result.is_none());
+    assert!(dirty);
+    assert!(!locked);
+    assert_eq!(representation, super::FieldRepresentation::Complex);
+}
 
 fn lower_hir(source: &str) -> hir::Document {
     let parse = Parse::new(source);

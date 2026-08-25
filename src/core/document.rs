@@ -2,7 +2,7 @@ use crate::source::{
     DocumentSyntaxOrigin, HeadingSyntaxOrigin, ListSyntaxOrigin, ParagraphSyntaxOrigin, SourceSpan,
 };
 
-use super::{InlineSequence, TextFragment};
+use super::{InlineSequence, TableOfContentsIntent, TextFragment};
 
 pub(crate) struct Document {
     section: Section,
@@ -49,6 +49,7 @@ pub(crate) enum Block {
     List(ListBlock),
     Table(Table),
     Image(Image),
+    TableOfContents(TableOfContentsIntent),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

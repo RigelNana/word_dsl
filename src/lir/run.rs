@@ -1,12 +1,13 @@
 use crate::source::{ParagraphSyntaxOrigin, SourceSpan};
 
-use super::{NumberingReference, Text};
+use super::{NumberingReference, Text, WordField};
 
 /// A validated WordprocessingML text run.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Run {
     text: Text,
     properties: RunProperties,
+    field: Option<WordField>,
     origin: Option<SourceSpan>,
 }
 
@@ -16,6 +17,7 @@ impl Run {
         Self {
             text,
             properties: RunProperties::new(),
+            field: None,
             origin: None,
         }
     }
@@ -24,6 +26,16 @@ impl Run {
         Self {
             text,
             properties: RunProperties::new(),
+            origin,
+            field: None,
+        }
+    }
+
+    pub(crate) const fn from_field(field: WordField, origin: Option<SourceSpan>) -> Self {
+        Self {
+            text: Text::empty(),
+            properties: RunProperties::new(),
+            field: Some(field),
             origin,
         }
     }
@@ -60,6 +72,9 @@ impl Run {
     /// Returns the originating DSL range for compiler-generated runs.
     pub const fn origin(&self) -> Option<SourceSpan> {
         self.origin
+    }
+    pub(crate) const fn field(&self) -> Option<&WordField> {
+        self.field.as_ref()
     }
 }
 

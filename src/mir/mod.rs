@@ -1,4 +1,5 @@
 mod document;
+mod field;
 mod image;
 mod lower;
 mod numbering;
@@ -10,9 +11,10 @@ pub(crate) use document::{
     Block, BuiltinParagraphStyle, Document, Paragraph, ParagraphProperties, Section, Story, Table,
     TableCell, TableGrid, TableRow, Twips, WordStyleCatalog,
 };
+pub(crate) use field::{FieldInstruction, FieldRepresentation, TocOptions, WordFieldPlan};
 pub(crate) use image::{
     AlternativeText, DrawingParagraph, Emu, EmuSize, ImageFormat, ImageResourceCatalog,
 };
 pub(crate) use lower::HirLower;
 pub(crate) use numbering::{NumberingCatalog, NumberingKind, NumberingReference};
-pub(crate) use run::{Run, RunProperties};
+pub(crate) use run::{Run, RunContent, RunProperties};

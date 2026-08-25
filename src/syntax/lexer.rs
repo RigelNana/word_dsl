@@ -141,7 +141,8 @@ impl<'source> Lexer<'source> {
             }
             self.push_range(SyntaxKind::Whitespace, whitespace_start);
             self.lex_inline_until(line_end, SyntaxKind::ProseText);
-        } else if Self::has_complete_shape(content, "document", '{')
+        } else if Self::has_complete_shape(content, "word.toc", '(')
+            || Self::has_complete_shape(content, "document", '{')
             || Self::has_complete_shape(content, "paragraph", '[')
             || Self::has_complete_shape(content, "heading", '(')
             || Self::has_complete_shape(content, "list", '(')
@@ -250,6 +251,11 @@ impl<'source> Lexer<'source> {
             ']' => self.push_character(SyntaxKind::RightBracket, start, character),
             ':' => self.push_character(SyntaxKind::Colon, start, character),
             ',' => self.push_character(SyntaxKind::Comma, start, character),
+            '.' if self.source[start..].starts_with("..=") => {
+                self.cursor += 3;
+                self.push_range(SyntaxKind::RangeInclusive, start);
+            }
+            '.' => self.push_character(SyntaxKind::Dot, start, character),
             '-' => self.push_character(SyntaxKind::Minus, start, character),
             '\'' | '"' => self.lex_string_literal(character),
             '/' if self.source[start..].starts_with("//") => {
@@ -361,9 +367,12 @@ impl<'source> Lexer<'source> {
             self.mode = Mode::SyntaxLine;
         } else if self.source[start..].starts_with('*') {
             self.push_character(SyntaxKind::Asterisk, start, '*');
+        } else if self.source[start..].starts_with("{{") {
+            self.lex_interpolation(self.source.len());
         } else {
             while self.cursor < self.source.len()
                 && !self.source[self.cursor..].starts_with(['*', ']'])
+                && !self.source[self.cursor..].starts_with("{{")
             {
                 self.advance_character();
             }
@@ -376,11 +385,75 @@ impl<'source> Lexer<'source> {
             let start = self.cursor;
             if self.source[start..].starts_with('*') {
                 self.push_character(SyntaxKind::Asterisk, start, '*');
+            } else if self.source[start..].starts_with("{{") {
+                self.lex_interpolation(end);
             } else {
-                while self.cursor < end && !self.source[self.cursor..].starts_with('*') {
+                while self.cursor < end
+                    && !self.source[self.cursor..].starts_with('*')
+                    && !self.source[self.cursor..].starts_with("{{")
+                {
                     self.advance_character();
                 }
                 self.push_range(text_kind, start);
+            }
+        }
+    }
+
+    fn lex_interpolation(&mut self, end: usize) {
+        let start = self.cursor;
+        self.cursor += 2;
+        self.push_range(SyntaxKind::InterpolationStart, start);
+        while self.cursor < end {
+            let start = self.cursor;
+            if self.source[start..].starts_with("}}") {
+                self.cursor += 2;
+                self.push_range(SyntaxKind::InterpolationEnd, start);
+                return;
+            }
+            let Some(character) = self.current_character() else {
+                return;
+            };
+            match character {
+                '\n' | '\r' => {
+                    self.cursor += character.len_utf8();
+                    if character == '\r' && self.source[self.cursor..].starts_with('\n') {
+                        self.cursor += '\n'.len_utf8();
+                    }
+                    self.push_range(SyntaxKind::Newline, start);
+                }
+                '(' => self.push_character(SyntaxKind::LeftParen, start, character),
+                ')' => self.push_character(SyntaxKind::RightParen, start, character),
+                ':' => self.push_character(SyntaxKind::Colon, start, character),
+                ',' => self.push_character(SyntaxKind::Comma, start, character),
+                '-' => self.push_character(SyntaxKind::Minus, start, character),
+                '.' if self.source[start..].starts_with("..=") => {
+                    self.cursor += 3;
+                    self.push_range(SyntaxKind::RangeInclusive, start);
+                }
+                '.' => self.push_character(SyntaxKind::Dot, start, character),
+                '\'' | '"' => self.lex_string_literal(character),
+                character if Self::is_horizontal_whitespace(character) => {
+                    self.advance_character();
+                    while self
+                        .current_character()
+                        .is_some_and(Self::is_horizontal_whitespace)
+                    {
+                        self.advance_character();
+                    }
+                    self.push_range(SyntaxKind::Whitespace, start);
+                }
+                character if character.is_ascii_digit() => self.lex_expression_number(),
+                character if Self::is_identifier_start(character) => {
+                    self.advance_character();
+                    while self
+                        .current_character()
+                        .is_some_and(Self::is_identifier_continue)
+                    {
+                        self.advance_character();
+                    }
+                    self.push_range(SyntaxKind::Identifier, start);
+                }
+                _ => self.push_character(SyntaxKind::ErrorToken, start, character),
             }
         }
     }

@@ -1137,6 +1137,10 @@ FieldRepresentation = Simple | Complex
 ```
 
 MIR 可以生成 instruction，但不执行 instruction。
+当前 v0.4 narrow slice 不开放 raw instruction constructor。HIR 只携带 `PageNumber`、`PageCount` 和 typed `TableOfContents` intent；MIR 才把它们合法化为 `FieldInstruction` 与 `FieldRepresentation`。PAGE/NUMPAGES 选择 `Simple`，TOC 选择 `Complex`；三者都显式设为 dirty、unlocked，且 `cached_result` 保持 `None`，不以常量文本伪造页面或目录结果。
+
+MIR → LIR 后，dirty field 使 PackagePlan 按需生成 `word/settings.xml`、settings relationship 与 content type，并持久化 `w:updateFields=true`。这只是 consumer 更新请求：编译器不实现分页、TOC 构建或域执行。不含 dirty field 的 package 不生成 settings part。
+
 
 ### 12.4 CommentPlan
 

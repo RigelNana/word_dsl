@@ -7,8 +7,8 @@ mod tests;
 use rowan::{GreenNode, Language, SyntaxKind as RawSyntaxKind};
 
 pub(crate) use ast::{
-    Block, Document, Expression, Heading, Image, Inline, InlineSequence, ListBlock, Paragraph,
-    ProseParagraph, Table,
+    Block, Document, Expression, FieldInterpolation, Heading, Image, Inline, InlineSequence,
+    ListBlock, Paragraph, ProseParagraph, Table, Toc,
 };
 use lexer::Lexer;
 use parser::Parser;
@@ -77,6 +77,13 @@ impl Language for WordLanguage {
             50 => SyntaxKind::Image,
             51 => SyntaxKind::ImageKeyword,
             52 => SyntaxKind::RecordExpression,
+            53 => SyntaxKind::Toc,
+            54 => SyntaxKind::FieldInterpolation,
+            55 => SyntaxKind::FieldCall,
+            56 => SyntaxKind::InterpolationStart,
+            57 => SyntaxKind::InterpolationEnd,
+            58 => SyntaxKind::RangeInclusive,
+            59 => SyntaxKind::IntegerRangeExpression,
             _ => unreachable!("green trees contain only Word DSL syntax kinds"),
         }
     }
@@ -142,6 +149,13 @@ pub(crate) enum SyntaxKind {
     Image,
     ImageKeyword,
     RecordExpression,
+    Toc,
+    FieldInterpolation,
+    FieldCall,
+    InterpolationStart,
+    InterpolationEnd,
+    RangeInclusive,
+    IntegerRangeExpression,
 }
 
 impl SyntaxKind {
@@ -200,6 +214,13 @@ impl SyntaxKind {
             Self::Image => "image",
             Self::ImageKeyword => "`image`",
             Self::RecordExpression => "record expression",
+            Self::Toc => "table of contents",
+            Self::FieldInterpolation => "field interpolation",
+            Self::FieldCall => "field call",
+            Self::InterpolationStart => "`{{`",
+            Self::InterpolationEnd => "`}}`",
+            Self::RangeInclusive => "`..=`",
+            Self::IntegerRangeExpression => "inclusive integer range",
         }
     }
 }

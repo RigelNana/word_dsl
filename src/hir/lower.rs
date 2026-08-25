@@ -2,9 +2,10 @@ use crate::core;
 use crate::source::ParagraphSyntaxOrigin;
 
 use super::{
-    AssetCatalog, Block, Document, Figure, Inline, InlineSequence, Length, LengthUnit, ListBlock,
-    ListItem, ListKind, ListStart, OutlineLevel, Paragraph, ParagraphRole, Table, TableCell,
-    TableRow, TextFragment,
+    AssetCatalog, Block, Document, Figure, Inline, InlineFieldIntent, InlineFieldKind,
+    InlineSequence, Length, LengthUnit, ListBlock, ListItem, ListKind, ListStart, OutlineLevel,
+    Paragraph, ParagraphRole, Table, TableCell, TableOfContentsIntent, TableRow, TextFragment,
+    TocLevelRange,
 };
 
 pub(crate) struct CoreLower {
@@ -84,6 +85,16 @@ impl CoreLower {
                         image_origin,
                     ))
                 }
+                core::Block::TableOfContents(toc) => {
+                    let (levels, include_page_numbers, hyperlinks, origin) = toc.into_parts();
+                    let (start, end) = levels.into_parts();
+                    Block::TableOfContents(TableOfContentsIntent::new(
+                        TocLevelRange::from_validated(start, end),
+                        include_page_numbers,
+                        hyperlinks,
+                        origin,
+                    ))
+                }
             };
             lowered_blocks.push(block);
         }
@@ -132,6 +143,14 @@ impl CoreLower {
                         content: Self::lower_inline_sequence(content),
                         origin,
                     },
+                    core::Inline::Field(field) => {
+                        let (kind, origin) = field.into_parts();
+                        let kind = match kind {
+                            core::InlineFieldKind::PageNumber => InlineFieldKind::PageNumber,
+                            core::InlineFieldKind::PageCount => InlineFieldKind::PageCount,
+                        };
+                        Inline::Field(InlineFieldIntent::new(kind, origin))
+                    }
                 })
                 .collect(),
         )

@@ -161,6 +161,7 @@ pub(crate) enum ParagraphSyntaxOrigin {
     Heading(HeadingSyntaxOrigin),
     ListItem(ListSyntaxOrigin),
     TableCell,
+    TableOfContents,
 }
 
 pub(crate) struct TextProvenance {

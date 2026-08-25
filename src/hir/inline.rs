@@ -1,3 +1,4 @@
+use super::InlineFieldIntent;
 use crate::source::{SourceSpan, TextProvenance};
 
 pub(crate) struct InlineSequence {
@@ -24,6 +25,7 @@ pub(crate) enum Inline {
         content: InlineSequence,
         origin: SourceSpan,
     },
+    Field(InlineFieldIntent),
 }
 
 pub(crate) struct TextFragment {

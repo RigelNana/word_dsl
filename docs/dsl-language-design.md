@@ -1269,6 +1269,18 @@ error[WD2201]: 找不到样式 `heading_two`
 - SARIF：长期可选，用于 CI 与安全扫描。
 - terminal 列宽用 Unicode display width；tab stop 固定；源中的 bidi control 和不可见控制字符必须可见化或转义，不能污染终端布局。
 
+当前 v0.6 CLI narrow slice 提供 `word-dsl` 二进制：
+
+```text
+word-dsl [OPTIONS] <INPUT>
+
+-o, --output <FILE>     输出 DOCX；默认把 INPUT 的扩展名替换为 .docx
+    --asset-root <DIR>  图片资源根目录；默认使用 INPUT 所在目录
+    --color <MODE>      auto、always 或 never
+```
+
+CLI 读取 UTF-8 DSL 文件，以输入文件目录解析相对图片路径，并在输出目录内先生成临时文件；只有编译和同步都成功后才替换目标 DOCX。源码诊断返回退出码 1、输出 rustc 风格 snippet，且不会截断已有目标文件；参数错误由命令行解析器返回退出码 2。CLI 仅负责 I/O 装配、终端渲染和进程退出，核心 `Compiler` 仍不读取环境变量、不打印、不退出进程。
+
 ---
 
 ## 8. Rust 库选型

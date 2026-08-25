@@ -3,15 +3,23 @@ use std::error::Error;
 use std::fmt;
 
 mod run;
+mod style;
 
+pub(crate) use run::{BuiltinParagraphStyle, ParagraphProperties, WordOutlineLevel};
 pub use run::{Paragraph, Run};
+pub(crate) use style::WordStyles;
 
 const MAIN_DOCUMENT_NAME: PartName = PartName::new("/word/document.xml", "word/document.xml");
 const MAIN_DOCUMENT_CONTENT_TYPE: ContentType = ContentType::new(
     "application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml",
 );
+const STYLES_NAME: PartName = PartName::new("/word/styles.xml", "word/styles.xml");
+const STYLES_CONTENT_TYPE: ContentType =
+    ContentType::new("application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml");
 const OFFICE_DOCUMENT_RELATIONSHIP_TYPE: &str =
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument";
+const STYLES_RELATIONSHIP_TYPE: &str =
+    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles";
 
 /// A validated, immutable text node in the WordprocessingML vocabulary.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -164,7 +172,7 @@ impl WordDocument {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PackagePlan {
     parts: Vec<Part>,
-    root_relationships: Vec<Relationship>,
+    relationships: Vec<Relationship>,
     origin: Option<PackageSourceOrigin>,
 }
 
@@ -174,20 +182,28 @@ impl PackagePlan {
         let document_id = PartId::from_index(0);
         Self {
             parts: vec![Part::main_document(document)],
-            root_relationships: vec![Relationship::office_document(document_id)],
+            relationships: vec![Relationship::office_document(document_id)],
             origin: None,
         }
     }
 
     pub(crate) fn from_source(
         document: WordDocument,
+        styles: Option<WordStyles>,
         origin: SourceSpan,
         syntax: DocumentSyntaxOrigin,
     ) -> Self {
         let document_id = PartId::from_index(0);
+        let mut parts = vec![Part::main_document(document)];
+        let mut relationships = vec![Relationship::office_document(document_id)];
+        if let Some(styles) = styles {
+            let styles_id = PartId::from_index(parts.len() as u32);
+            parts.push(Part::styles(styles));
+            relationships.push(Relationship::styles(document_id, styles_id));
+        }
         Self {
-            parts: vec![Part::main_document(document)],
-            root_relationships: vec![Relationship::office_document(document_id)],
+            parts,
+            relationships,
             origin: Some(PackageSourceOrigin {
                 span: origin,
                 syntax,
@@ -218,8 +234,13 @@ impl PackagePlan {
         &self.parts
     }
 
-    pub(crate) fn root_relationships(&self) -> &[Relationship] {
-        &self.root_relationships
+    pub(crate) fn relationships_from(
+        &self,
+        source: RelationshipSource,
+    ) -> impl Iterator<Item = &Relationship> {
+        self.relationships
+            .iter()
+            .filter(move |relationship| relationship.source() == source)
     }
 
     pub(crate) fn part(&self, id: PartId) -> &Part {
@@ -237,7 +258,7 @@ struct PackageSourceOrigin {
 pub(crate) struct PartId(u32);
 
 impl PartId {
-    const fn from_index(index: u32) -> Self {
+    pub(crate) const fn from_index(index: u32) -> Self {
         Self(index)
     }
 
@@ -249,6 +270,7 @@ impl PartId {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum PartKind {
     MainDocument,
+    Styles,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -268,6 +290,62 @@ impl PartName {
 
     pub(crate) const fn zip_name(self) -> &'static str {
         self.zip_name
+    }
+
+    pub(crate) fn relationships_zip_name(self) -> String {
+        let (directory, file_name) = self
+            .zip_name
+            .rsplit_once('/')
+            .unwrap_or(("", self.zip_name));
+        if directory.is_empty() {
+            format!("_rels/{file_name}.rels")
+        } else {
+            format!("{directory}/_rels/{file_name}.rels")
+        }
+    }
+
+    pub(crate) fn relative_target_from(self, source: Self) -> String {
+        let source_directory = source
+            .zip_name
+            .rsplit_once('/')
+            .map_or("", |(directory, _)| directory);
+        let mut common_depth = 0;
+        for (source_component, target_component) in source_directory
+            .split('/')
+            .filter(|component| !component.is_empty())
+            .zip(
+                self.zip_name
+                    .split('/')
+                    .filter(|component| !component.is_empty()),
+            )
+        {
+            if source_component != target_component {
+                break;
+            }
+            common_depth += 1;
+        }
+
+        let source_depth = source_directory
+            .split('/')
+            .filter(|component| !component.is_empty())
+            .count();
+        let mut relative = String::new();
+        for _ in common_depth..source_depth {
+            relative.push_str("../");
+        }
+        for (index, component) in self
+            .zip_name
+            .split('/')
+            .filter(|component| !component.is_empty())
+            .skip(common_depth)
+            .enumerate()
+        {
+            if index > 0 {
+                relative.push('/');
+            }
+            relative.push_str(component);
+        }
+        relative
     }
 }
 
@@ -302,6 +380,15 @@ impl Part {
         }
     }
 
+    fn styles(styles: WordStyles) -> Self {
+        Self {
+            kind: PartKind::Styles,
+            name: STYLES_NAME,
+            content_type: STYLES_CONTENT_TYPE,
+            body: PartBody::Styles(styles),
+        }
+    }
+
     pub(crate) const fn kind(&self) -> PartKind {
         self.kind
     }
@@ -322,22 +409,26 @@ impl Part {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum PartBody {
     MainDocument(WordDocument),
+    Styles(WordStyles),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum RelationshipSource {
     PackageRoot,
+    Part(PartId),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum RelationshipKind {
     OfficeDocument,
+    Styles,
 }
 
 impl RelationshipKind {
     pub(crate) const fn type_uri(self) -> &'static str {
         match self {
             Self::OfficeDocument => OFFICE_DOCUMENT_RELATIONSHIP_TYPE,
+            Self::Styles => STYLES_RELATIONSHIP_TYPE,
         }
     }
 }
@@ -360,6 +451,14 @@ impl Relationship {
             source: RelationshipSource::PackageRoot,
             kind: RelationshipKind::OfficeDocument,
             target: RelationshipTarget::Internal(document),
+        }
+    }
+
+    const fn styles(document: PartId, styles: PartId) -> Self {
+        Self {
+            source: RelationshipSource::Part(document),
+            kind: RelationshipKind::Styles,
+            target: RelationshipTarget::Internal(styles),
         }
     }
 

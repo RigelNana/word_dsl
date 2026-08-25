@@ -1,5 +1,8 @@
 use crate::diagnostic::Diagnostic;
-use crate::lir::{PackagePlan, Paragraph, Run, Text, WordDocument};
+use crate::lir::{
+    BuiltinParagraphStyle, PackagePlan, Paragraph, ParagraphProperties, Run, Text, WordDocument,
+    WordOutlineLevel, WordStyles,
+};
 use crate::mir;
 
 pub(crate) struct MirLower {
@@ -12,13 +15,25 @@ impl MirLower {
     }
 
     pub(crate) fn lower(self) -> Result<PackagePlan, Vec<Diagnostic>> {
-        let (section, document_origin, document_syntax) = self.document.into_parts();
+        let (section, style_catalog, document_origin, document_syntax) = self.document.into_parts();
         let (story, _section_origin) = section.into_parts();
         let mut paragraphs = Vec::new();
         let mut diagnostics = Vec::new();
 
         for paragraph in story.into_paragraphs() {
-            let (mir_runs, origin, syntax) = paragraph.into_parts();
+            let (mir_runs, properties, origin, syntax) = paragraph.into_parts();
+            let style = properties.style().map(|style| match style {
+                mir::BuiltinParagraphStyle::Heading(level) => BuiltinParagraphStyle::Heading(level),
+            });
+            let outline_level = properties
+                .outline_level()
+                .map(|level| WordOutlineLevel::from_validated(level.value()));
+            let properties = ParagraphProperties::from_lowered(
+                style,
+                outline_level,
+                properties.keeps_with_next(),
+                properties.keeps_together(),
+            );
             let mut runs = Vec::new();
             for mir_run in mir_runs {
                 let (text, properties, provenance, run_origin) = mir_run.into_parts();
@@ -52,12 +67,15 @@ impl MirLower {
             if runs.is_empty() {
                 runs.push(Run::from_source(Text::empty(), Some(origin)));
             }
-            paragraphs.push(Paragraph::from_source(runs, origin, syntax));
+            paragraphs.push(Paragraph::from_source(runs, properties, origin, syntax));
         }
 
         if diagnostics.is_empty() {
             Ok(PackagePlan::from_source(
                 WordDocument::from_paragraphs(paragraphs),
+                style_catalog
+                    .includes_headings()
+                    .then_some(WordStyles::with_headings()),
                 document_origin,
                 document_syntax,
             ))

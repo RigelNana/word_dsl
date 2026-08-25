@@ -13,6 +13,8 @@ pub enum DiagnosticCode {
     SourceTooLarge,
     /// Document text contains a character forbidden by XML 1.0.
     InvalidXmlCharacter,
+    /// A heading level was outside Word's supported outline range.
+    InvalidHeadingLevel,
     /// A compiler invariant failed without writing output.
     InternalInvariant,
 }
@@ -25,6 +27,7 @@ impl DiagnosticCode {
             Self::UnexpectedSyntax => "WDSL0002",
             Self::SourceTooLarge => "WDSL0003",
             Self::InvalidXmlCharacter => "WDSL0004",
+            Self::InvalidHeadingLevel => "WDSL0005",
             Self::InternalInvariant => "WDSL9001",
         }
     }
@@ -76,6 +79,14 @@ impl Diagnostic {
                 "character U+{:04X} is not allowed in Word XML text",
                 character as u32
             ),
+            primary_span,
+        }
+    }
+
+    pub(crate) fn invalid_heading_level(found: &str, primary_span: SourceSpan) -> Self {
+        Self {
+            code: DiagnosticCode::InvalidHeadingLevel,
+            message: format!("heading level must be from 1 through 9, found `{found}`"),
             primary_span,
         }
     }

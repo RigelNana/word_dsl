@@ -78,10 +78,78 @@ impl RunProperties {
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum BuiltinParagraphStyle {
+    Heading(u8),
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct WordOutlineLevel(u8);
+
+impl WordOutlineLevel {
+    pub(crate) const fn from_validated(value: u8) -> Self {
+        Self(value)
+    }
+
+    pub(crate) const fn value(self) -> u8 {
+        self.0
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) struct ParagraphProperties {
+    style: Option<BuiltinParagraphStyle>,
+    outline_level: Option<WordOutlineLevel>,
+    keep_with_next: bool,
+    keep_together: bool,
+}
+
+impl ParagraphProperties {
+    const fn new() -> Self {
+        Self {
+            style: None,
+            outline_level: None,
+            keep_with_next: false,
+            keep_together: false,
+        }
+    }
+
+    pub(crate) const fn from_lowered(
+        style: Option<BuiltinParagraphStyle>,
+        outline_level: Option<WordOutlineLevel>,
+        keep_with_next: bool,
+        keep_together: bool,
+    ) -> Self {
+        Self {
+            style,
+            outline_level,
+            keep_with_next,
+            keep_together,
+        }
+    }
+
+    pub(crate) const fn style(self) -> Option<BuiltinParagraphStyle> {
+        self.style
+    }
+
+    pub(crate) const fn outline_level(self) -> Option<WordOutlineLevel> {
+        self.outline_level
+    }
+
+    pub(crate) const fn keeps_with_next(self) -> bool {
+        self.keep_with_next
+    }
+
+    pub(crate) const fn keeps_together(self) -> bool {
+        self.keep_together
+    }
+}
+
 /// A Word paragraph containing validated text runs.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Paragraph {
     runs: Vec<Run>,
+    properties: ParagraphProperties,
     origin: Option<ParagraphSourceOrigin>,
 }
 
@@ -90,22 +158,29 @@ impl Paragraph {
     pub fn new(text: Text) -> Self {
         Self {
             runs: vec![Run::new(text)],
+            properties: ParagraphProperties::new(),
             origin: None,
         }
     }
 
     /// Creates a paragraph from runs in document order.
     pub const fn from_runs(runs: Vec<Run>) -> Self {
-        Self { runs, origin: None }
+        Self {
+            runs,
+            properties: ParagraphProperties::new(),
+            origin: None,
+        }
     }
 
     pub(crate) const fn from_source(
         runs: Vec<Run>,
+        properties: ParagraphProperties,
         origin: SourceSpan,
         syntax: ParagraphSyntaxOrigin,
     ) -> Self {
         Self {
             runs,
+            properties,
             origin: Some(ParagraphSourceOrigin {
                 span: origin,
                 syntax,
@@ -123,6 +198,10 @@ impl Paragraph {
     /// Returns runs in document order.
     pub fn runs(&self) -> &[Run] {
         &self.runs
+    }
+
+    pub(crate) const fn properties(&self) -> ParagraphProperties {
+        self.properties
     }
 
     /// Returns the originating DSL range for compiler-generated paragraphs.

@@ -6,7 +6,7 @@ mod tests;
 
 use rowan::{GreenNode, Language, SyntaxKind as RawSyntaxKind};
 
-pub(crate) use ast::{Block, Document, Inline, InlineSequence, Paragraph, ProseParagraph};
+pub(crate) use ast::{Block, Document, Heading, Inline, InlineSequence, Paragraph, ProseParagraph};
 use lexer::Lexer;
 use parser::Parser;
 
@@ -46,6 +46,16 @@ impl Language for WordLanguage {
             22 => SyntaxKind::Strong,
             23 => SyntaxKind::Emphasis,
             24 => SyntaxKind::Asterisk,
+            25 => SyntaxKind::Heading,
+            26 => SyntaxKind::ArgumentList,
+            27 => SyntaxKind::NamedArgument,
+            28 => SyntaxKind::HeadingKeyword,
+            29 => SyntaxKind::HeadingMarker,
+            30 => SyntaxKind::LeftParen,
+            31 => SyntaxKind::RightParen,
+            32 => SyntaxKind::Colon,
+            33 => SyntaxKind::Comma,
+            34 => SyntaxKind::IntegerLiteral,
             _ => unreachable!("green trees contain only Word DSL syntax kinds"),
         }
     }
@@ -83,6 +93,16 @@ pub(crate) enum SyntaxKind {
     Strong,
     Emphasis,
     Asterisk,
+    Heading,
+    ArgumentList,
+    NamedArgument,
+    HeadingKeyword,
+    HeadingMarker,
+    LeftParen,
+    RightParen,
+    Colon,
+    Comma,
+    IntegerLiteral,
 }
 
 impl SyntaxKind {
@@ -113,6 +133,16 @@ impl SyntaxKind {
             Self::Strong => "strong inline content",
             Self::Emphasis => "emphasized inline content",
             Self::Asterisk => "`*`",
+            Self::Heading => "heading",
+            Self::ArgumentList => "argument list",
+            Self::NamedArgument => "named argument",
+            Self::HeadingKeyword => "`heading`",
+            Self::HeadingMarker => "heading marker",
+            Self::LeftParen => "`(`",
+            Self::RightParen => "`)`",
+            Self::Colon => "`:`",
+            Self::Comma => "`,`",
+            Self::IntegerLiteral => "integer literal",
         }
     }
 }

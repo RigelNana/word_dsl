@@ -8,7 +8,8 @@ use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, DateTime, ZipWriter};
 
 use crate::lir::{
-    PackagePlan, Part, PartBody, PartKind, RelationshipSource, RelationshipTarget, WordDocument,
+    BuiltinParagraphStyle, PackagePlan, Part, PartBody, PartId, PartKind, RelationshipSource,
+    RelationshipTarget, WordDocument, WordStyles,
 };
 
 const CONTENT_TYPES_ENTRY: &str = "[Content_Types].xml";
@@ -50,7 +51,18 @@ where
     /// may contain a partial archive after an error and must not be treated as a DOCX.
     pub fn emit(self, package: &PackagePlan) -> Result<EmitOutcome<W>, EmitError> {
         let mut archive = ZipWriter::new(self.output);
-        let mut manifest = EmitManifest::new(package.parts().len() + 2);
+        let relationship_part_count = package
+            .parts()
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| {
+                package
+                    .relationships_from(RelationshipSource::Part(PartId::from_index(*index as u32)))
+                    .next()
+                    .is_some()
+            })
+            .count();
+        let mut manifest = EmitManifest::new(package.parts().len() + relationship_part_count + 2);
 
         Self::start_entry(&mut archive, CONTENT_TYPES_ENTRY)?;
         Self::write_content_types(&mut archive, package)?;
@@ -60,10 +72,18 @@ where
         Self::write_package_relationships(&mut archive, package)?;
         manifest.push(PACKAGE_RELATIONSHIPS_ENTRY);
 
-        for part in package.parts() {
+        for (index, part) in package.parts().iter().enumerate() {
             Self::start_entry(&mut archive, part.name().zip_name())?;
             Self::write_part(&mut archive, part)?;
             manifest.push(part.name().zip_name());
+
+            let source = RelationshipSource::Part(PartId::from_index(index as u32));
+            if package.relationships_from(source).next().is_some() {
+                let entry = part.name().relationships_zip_name();
+                Self::start_entry(&mut archive, &entry)?;
+                Self::write_relationships(&mut archive, package, source)?;
+                manifest.push(&entry);
+            }
         }
 
         let output = archive.finish()?;
@@ -111,6 +131,14 @@ where
         archive: &mut ZipWriter<W>,
         package: &PackagePlan,
     ) -> Result<(), EmitError> {
+        Self::write_relationships(archive, package, RelationshipSource::PackageRoot)
+    }
+
+    fn write_relationships(
+        archive: &mut ZipWriter<W>,
+        package: &PackagePlan,
+        source: RelationshipSource,
+    ) -> Result<(), EmitError> {
         let mut xml = Writer::new(archive);
         Self::write_declaration(&mut xml)?;
 
@@ -118,17 +146,22 @@ where
         relationships.push_attribute(("xmlns", RELATIONSHIPS_NAMESPACE));
         xml.write_event(Event::Start(relationships))?;
 
-        for (index, relationship) in package.root_relationships().iter().enumerate() {
-            match relationship.source() {
-                RelationshipSource::PackageRoot => {}
-            }
+        for (index, relationship) in package.relationships_from(source).enumerate() {
             let RelationshipTarget::Internal(target) = relationship.target();
-            let target = package.part(target).name().zip_name();
+            let target = match source {
+                RelationshipSource::PackageRoot => {
+                    package.part(target).name().zip_name().to_owned()
+                }
+                RelationshipSource::Part(source) => package
+                    .part(target)
+                    .name()
+                    .relative_target_from(package.part(source).name()),
+            };
             let id = format!("rId{}", index + 1);
             let mut element = BytesStart::new("Relationship");
             element.push_attribute(("Id", id.as_str()));
             element.push_attribute(("Type", relationship.kind().type_uri()));
-            element.push_attribute(("Target", target));
+            element.push_attribute(("Target", target.as_str()));
             xml.write_event(Event::Empty(element))?;
         }
 
@@ -141,6 +174,10 @@ where
             (PartKind::MainDocument, PartBody::MainDocument(document)) => {
                 Self::write_word_document(archive, document)
             }
+            (PartKind::Styles, PartBody::Styles(styles)) => {
+                Self::write_word_styles(archive, *styles)
+            }
+            _ => unreachable!("validated part kind and body must agree"),
         }
     }
 
@@ -159,6 +196,29 @@ where
 
         for paragraph in document.paragraphs() {
             xml.write_event(Event::Start(BytesStart::new("w:p")))?;
+            let properties = paragraph.properties();
+            if properties.style().is_some()
+                || properties.outline_level().is_some()
+                || properties.keeps_with_next()
+                || properties.keeps_together()
+            {
+                xml.write_event(Event::Start(BytesStart::new("w:pPr")))?;
+                if let Some(BuiltinParagraphStyle::Heading(level)) = properties.style() {
+                    let style_id = format!("Heading{level}");
+                    Self::write_empty_value(&mut xml, "w:pStyle", style_id.as_str())?;
+                }
+                if properties.keeps_with_next() {
+                    xml.write_event(Event::Empty(BytesStart::new("w:keepNext")))?;
+                }
+                if properties.keeps_together() {
+                    xml.write_event(Event::Empty(BytesStart::new("w:keepLines")))?;
+                }
+                if let Some(level) = properties.outline_level() {
+                    let level = level.value().to_string();
+                    Self::write_empty_value(&mut xml, "w:outlineLvl", level.as_str())?;
+                }
+                xml.write_event(Event::End(BytesEnd::new("w:pPr")))?;
+            }
             for run in paragraph.runs() {
                 xml.write_event(Event::Start(BytesStart::new("w:r")))?;
                 if run.is_bold() || run.is_italic() {
@@ -187,6 +247,70 @@ where
         xml.write_event(Event::End(BytesEnd::new("w:body")))?;
         xml.write_event(Event::End(BytesEnd::new("w:document")))?;
         Ok(())
+    }
+
+    fn write_word_styles(archive: &mut ZipWriter<W>, styles: WordStyles) -> Result<(), EmitError> {
+        const HEADING_HALF_POINT_SIZES: [u8; 9] = [32, 26, 24, 22, 20, 18, 18, 18, 18];
+
+        let mut xml = Writer::new(archive);
+        Self::write_declaration(&mut xml)?;
+
+        let mut root = BytesStart::new("w:styles");
+        root.push_attribute(("xmlns:w", WORDPROCESSINGML_NAMESPACE));
+        xml.write_event(Event::Start(root))?;
+
+        let mut normal = BytesStart::new("w:style");
+        normal.push_attribute(("w:type", "paragraph"));
+        normal.push_attribute(("w:default", "1"));
+        normal.push_attribute(("w:styleId", "Normal"));
+        xml.write_event(Event::Start(normal))?;
+        Self::write_empty_value(&mut xml, "w:name", "Normal")?;
+        xml.write_event(Event::Empty(BytesStart::new("w:qFormat")))?;
+        xml.write_event(Event::End(BytesEnd::new("w:style")))?;
+
+        if styles.includes_headings() {
+            for (index, size) in HEADING_HALF_POINT_SIZES.into_iter().enumerate() {
+                let level = index + 1;
+                let style_id = format!("Heading{level}");
+                let style_name = format!("heading {level}");
+                let outline_level = index.to_string();
+                let size = size.to_string();
+
+                let mut style = BytesStart::new("w:style");
+                style.push_attribute(("w:type", "paragraph"));
+                style.push_attribute(("w:styleId", style_id.as_str()));
+                xml.write_event(Event::Start(style))?;
+                Self::write_empty_value(&mut xml, "w:name", style_name.as_str())?;
+                Self::write_empty_value(&mut xml, "w:basedOn", "Normal")?;
+                Self::write_empty_value(&mut xml, "w:next", "Normal")?;
+                xml.write_event(Event::Empty(BytesStart::new("w:qFormat")))?;
+
+                xml.write_event(Event::Start(BytesStart::new("w:pPr")))?;
+                xml.write_event(Event::Empty(BytesStart::new("w:keepNext")))?;
+                xml.write_event(Event::Empty(BytesStart::new("w:keepLines")))?;
+                Self::write_empty_value(&mut xml, "w:outlineLvl", outline_level.as_str())?;
+                xml.write_event(Event::End(BytesEnd::new("w:pPr")))?;
+
+                xml.write_event(Event::Start(BytesStart::new("w:rPr")))?;
+                xml.write_event(Event::Empty(BytesStart::new("w:b")))?;
+                Self::write_empty_value(&mut xml, "w:sz", size.as_str())?;
+                Self::write_empty_value(&mut xml, "w:szCs", size.as_str())?;
+                xml.write_event(Event::End(BytesEnd::new("w:rPr")))?;
+                xml.write_event(Event::End(BytesEnd::new("w:style")))?;
+            }
+        }
+
+        xml.write_event(Event::End(BytesEnd::new("w:styles")))?;
+        Ok(())
+    }
+
+    fn write_empty_value<T>(xml: &mut Writer<T>, name: &str, value: &str) -> io::Result<()>
+    where
+        T: Write,
+    {
+        let mut element = BytesStart::new(name);
+        element.push_attribute(("w:val", value));
+        xml.write_event(Event::Empty(element))
     }
 
     fn write_declaration<T>(xml: &mut Writer<T>) -> io::Result<()>

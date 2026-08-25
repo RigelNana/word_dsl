@@ -1,7 +1,9 @@
 use crate::hir;
 use crate::source::SourceSpan;
 
-use super::{Document, Paragraph, Run, RunProperties, Section, Story};
+use super::{
+    Document, Paragraph, ParagraphProperties, Run, RunProperties, Section, Story, WordStyleCatalog,
+};
 
 pub(crate) struct HirLower {
     document: hir::Document,
@@ -14,17 +16,26 @@ impl HirLower {
 
     pub(crate) fn lower(self) -> Document {
         let (paragraphs, origin, section_origin, syntax) = self.document.into_parts();
+        let mut includes_headings = false;
         let paragraphs = paragraphs
             .into_iter()
             .map(|paragraph| {
-                let (content, origin, syntax) = paragraph.into_parts();
+                let (content, role, origin, syntax) = paragraph.into_parts();
+                let properties = match role {
+                    hir::ParagraphRole::Body => ParagraphProperties::default(),
+                    hir::ParagraphRole::Heading(level) => {
+                        includes_headings = true;
+                        ParagraphProperties::heading(level.value())
+                    }
+                };
                 let mut runs = Vec::new();
                 Self::lower_inline_sequence(content, RunProperties::default(), None, &mut runs);
-                Paragraph::new(runs, origin, syntax)
+                Paragraph::new(runs, properties, origin, syntax)
             })
             .collect();
         Document::new(
             Section::new(Story::new(paragraphs), section_origin),
+            WordStyleCatalog::new(includes_headings),
             origin,
             syntax,
         )

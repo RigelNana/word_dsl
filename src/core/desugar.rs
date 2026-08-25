@@ -1,7 +1,13 @@
-use crate::source::{DocumentSyntaxOrigin, ParagraphSyntaxOrigin, SourceSpan, TextProvenance};
+use crate::diagnostic::Diagnostic;
+use crate::source::{
+    DocumentSyntaxOrigin, HeadingSyntaxOrigin, ParagraphSyntaxOrigin, SourceSpan, TextProvenance,
+};
 use crate::syntax;
 
-use super::{Block, Document, Inline, InlineSequence, Paragraph, Section, TextFragment};
+use super::{
+    Block, Document, Heading, Inline, InlineSequence, OutlineLevel, Paragraph, Section,
+    TextFragment,
+};
 
 pub(crate) struct SurfaceDesugar {
     document: syntax::Document,
@@ -12,26 +18,64 @@ impl SurfaceDesugar {
         Self { document }
     }
 
-    pub(crate) fn lower(self) -> Document {
+    pub(crate) fn lower(self) -> Result<Document, Vec<Diagnostic>> {
         let syntax = if self.document.is_explicit() {
             DocumentSyntaxOrigin::Explicit
         } else {
             DocumentSyntaxOrigin::Implicit
         };
         let origin = self.document.origin();
-        let blocks = self
-            .document
-            .blocks()
-            .map(|block| match block {
+        let mut blocks = Vec::new();
+        let mut diagnostics = Vec::new();
+        for block in self.document.blocks() {
+            match block {
                 syntax::Block::Paragraph(paragraph) => {
-                    Block::Paragraph(Self::lower_explicit_paragraph(paragraph))
+                    blocks.push(Block::Paragraph(Self::lower_explicit_paragraph(paragraph)));
                 }
+                syntax::Block::Heading(heading) => match Self::lower_heading(heading) {
+                    Ok(heading) => blocks.push(Block::Heading(heading)),
+                    Err(diagnostic) => diagnostics.push(diagnostic),
+                },
                 syntax::Block::Prose(paragraph) => {
-                    Block::Paragraph(Self::lower_prose_paragraph(paragraph))
+                    blocks.push(Block::Paragraph(Self::lower_prose_paragraph(paragraph)));
                 }
-            })
-            .collect();
-        Document::new(Section::new(blocks, origin), origin, syntax)
+            }
+        }
+        if diagnostics.is_empty() {
+            Ok(Document::new(Section::new(blocks, origin), origin, syntax))
+        } else {
+            Err(diagnostics)
+        }
+    }
+
+    fn lower_heading(heading: syntax::Heading) -> Result<Heading, Diagnostic> {
+        let origin = heading.origin();
+        let syntax = if heading.is_markdown() {
+            HeadingSyntaxOrigin::Markdown
+        } else {
+            HeadingSyntaxOrigin::Explicit
+        };
+        let Some(level_token) = heading.level_token() else {
+            return Err(Diagnostic::internal_invariant(
+                "parsed heading has no level token",
+                origin,
+            ));
+        };
+        let raw_level = level_token.text();
+        let level_value = match syntax {
+            HeadingSyntaxOrigin::Markdown => u8::try_from(raw_level.len()).ok(),
+            HeadingSyntaxOrigin::Explicit => raw_level.parse::<u8>().ok(),
+        };
+        let Some(level) = level_value.and_then(OutlineLevel::new) else {
+            return Err(Diagnostic::invalid_heading_level(
+                raw_level,
+                SourceSpan::from_range(level_token.text_range()),
+            ));
+        };
+        let content = heading
+            .content()
+            .map_or_else(InlineSequence::new, Self::lower_inline_sequence);
+        Ok(Heading::new(level, content, origin, syntax))
     }
 
     fn lower_explicit_paragraph(paragraph: syntax::Paragraph) -> Paragraph {

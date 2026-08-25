@@ -29,6 +29,7 @@ impl Document {
 
 pub(crate) enum Block {
     Paragraph(Paragraph),
+    Heading(Heading),
     Prose(ProseParagraph),
 }
 
@@ -36,6 +37,7 @@ impl Block {
     fn cast(syntax: SyntaxNode) -> Option<Self> {
         match syntax.kind() {
             SyntaxKind::Paragraph => Some(Self::Paragraph(Paragraph { syntax })),
+            SyntaxKind::Heading => Some(Self::Heading(Heading { syntax })),
             SyntaxKind::ProseParagraph => Some(Self::Prose(ProseParagraph { syntax })),
             _ => None,
         }
@@ -53,6 +55,39 @@ impl Paragraph {
 
     pub(crate) fn content(&self) -> Option<InlineSequence> {
         self.syntax.children().find_map(InlineSequence::cast)
+    }
+}
+
+pub(crate) struct Heading {
+    syntax: SyntaxNode,
+}
+
+impl Heading {
+    pub(crate) fn is_markdown(&self) -> bool {
+        self.syntax
+            .children_with_tokens()
+            .filter_map(|element| element.into_token())
+            .any(|token| token.kind() == SyntaxKind::HeadingMarker)
+    }
+
+    pub(crate) fn level_token(&self) -> Option<SyntaxToken> {
+        self.syntax
+            .descendants_with_tokens()
+            .filter_map(|element| element.into_token())
+            .find(|token| {
+                matches!(
+                    token.kind(),
+                    SyntaxKind::HeadingMarker | SyntaxKind::IntegerLiteral
+                )
+            })
+    }
+
+    pub(crate) fn content(&self) -> Option<InlineSequence> {
+        self.syntax.children().find_map(InlineSequence::cast)
+    }
+
+    pub(crate) fn origin(&self) -> SourceSpan {
+        SourceSpan::from_range(self.syntax.text_range())
     }
 }
 

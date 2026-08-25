@@ -140,12 +140,19 @@ pub(crate) enum DocumentSyntaxOrigin {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum HeadingSyntaxOrigin {
+    Markdown,
+    Explicit,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum ParagraphSyntaxOrigin {
     Explicit,
     Prose {
         line_count: u32,
         escaped_line_count: u32,
     },
+    Heading(HeadingSyntaxOrigin),
 }
 
 pub(crate) struct TextProvenance {

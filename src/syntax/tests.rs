@@ -1,4 +1,4 @@
-use super::Parse;
+use super::{Block, Parse};
 use crate::DiagnosticCode;
 
 #[test]
@@ -8,6 +8,63 @@ fn cst_retains_every_source_byte() {
 
     assert!(parse.diagnostics().is_empty());
     assert_eq!(parse.syntax().text().to_string(), source);
+}
+
+#[test]
+fn heading_forms_are_lossless_and_expose_typed_levels() {
+    let source = "document {\r\n  ##  标题 **粗体**\r\n  heading ( level : 9 ) [显式标题]\r\n}\r\n";
+    let parse = Parse::new(source);
+
+    assert!(parse.diagnostics().is_empty());
+    assert_eq!(parse.syntax().text().to_string(), source);
+    let document = parse.document().expect("valid source has a document");
+    let mut blocks = document.blocks();
+    let Some(Block::Heading(markdown)) = blocks.next() else {
+        panic!("first block was not a Markdown heading");
+    };
+    assert!(markdown.is_markdown());
+    assert_eq!(markdown.level_token().expect("heading level").text(), "##");
+    let Some(Block::Heading(explicit)) = blocks.next() else {
+        panic!("second block was not an explicit heading");
+    };
+    assert!(!explicit.is_markdown());
+    assert_eq!(explicit.level_token().expect("heading level").text(), "9");
+    assert!(blocks.next().is_none());
+}
+
+#[test]
+fn empty_heading_content_reports_exact_syntax_errors_losslessly() {
+    let source = "# \nheading(level: 1) []\n";
+    let parse = Parse::new(source);
+
+    assert_eq!(parse.syntax().text().to_string(), source);
+    assert_eq!(parse.diagnostics().len(), 2);
+    assert!(
+        parse
+            .diagnostics()
+            .iter()
+            .all(
+                |diagnostic| diagnostic.code() == DiagnosticCode::ExpectedSyntax
+                    && diagnostic.message() == "expected inline content"
+            )
+    );
+    assert_eq!(parse.diagnostics()[0].primary_span().start(), 2);
+    assert_eq!(
+        parse.diagnostics()[1].primary_span().start(),
+        source.find(']').expect("explicit heading has a closer") as u32
+    );
+}
+
+#[test]
+fn non_heading_hash_lines_remain_one_prose_paragraph() {
+    let source = "#not_heading\n####### still prose\n\\# forced prose\n";
+    let parse = Parse::new(source);
+
+    assert!(parse.diagnostics().is_empty());
+    let document = parse.document().expect("valid prose has a document");
+    let mut blocks = document.blocks();
+    assert!(matches!(blocks.next(), Some(Block::Prose(_))));
+    assert!(blocks.next().is_none());
 }
 
 #[test]
@@ -57,7 +114,7 @@ struct UnicodeCorpus {
 }
 
 impl UnicodeCorpus {
-    const ATOMS: [&'static str; 24] = [
+    const ATOMS: [&'static str; 30] = [
         "",
         "a",
         "文",
@@ -73,11 +130,17 @@ impl UnicodeCorpus {
         "}",
         "[",
         "]",
+        "(",
+        ")",
+        ":",
         "\\",
         "/",
         "//",
+        "# ",
         "document",
         "paragraph",
+        "heading",
+        "level",
         "doc",
         "para",
         "\u{301}",

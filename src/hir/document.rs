@@ -36,8 +36,28 @@ impl Document {
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct OutlineLevel(u8);
+
+impl OutlineLevel {
+    pub(crate) const fn from_validated(value: u8) -> Self {
+        Self(value)
+    }
+
+    pub(crate) const fn value(self) -> u8 {
+        self.0
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum ParagraphRole {
+    Body,
+    Heading(OutlineLevel),
+}
+
 pub(crate) struct Paragraph {
     content: InlineSequence,
+    role: ParagraphRole,
     origin: SourceSpan,
     syntax: ParagraphSyntaxOrigin,
 }
@@ -45,17 +65,26 @@ pub(crate) struct Paragraph {
 impl Paragraph {
     pub(crate) const fn new(
         content: InlineSequence,
+        role: ParagraphRole,
         origin: SourceSpan,
         syntax: ParagraphSyntaxOrigin,
     ) -> Self {
         Self {
             content,
+            role,
             origin,
             syntax,
         }
     }
 
-    pub(crate) fn into_parts(self) -> (InlineSequence, SourceSpan, ParagraphSyntaxOrigin) {
-        (self.content, self.origin, self.syntax)
+    pub(crate) fn into_parts(
+        self,
+    ) -> (
+        InlineSequence,
+        ParagraphRole,
+        SourceSpan,
+        ParagraphSyntaxOrigin,
+    ) {
+        (self.content, self.role, self.origin, self.syntax)
     }
 }

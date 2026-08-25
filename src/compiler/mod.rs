@@ -57,7 +57,15 @@ impl Compiler {
             )));
         };
 
-        let core = SurfaceDesugar::new(document).lower();
+        let core = match SurfaceDesugar::new(document).lower() {
+            Ok(core) => core,
+            Err(diagnostics) => {
+                return Err(BuildError::InvalidSource(BuildFailure::new(
+                    output,
+                    diagnostics,
+                )));
+            }
+        };
         let hir = CoreLower::new(core).lower();
         let mir = HirLower::new(hir).lower();
         let package = match MirLower::new(mir).lower() {

@@ -90,8 +90,22 @@ impl<'source> Lexer<'source> {
             self.cursor += '\\'.len_utf8();
             self.push_range(SyntaxKind::Escape, content_start);
             self.lex_inline_until(line_end, SyntaxKind::ProseText);
+        } else if let Some(marker_width) = Self::heading_marker_width(content) {
+            self.cursor += marker_width;
+            self.push_range(SyntaxKind::HeadingMarker, content_start);
+            let whitespace_start = self.cursor;
+            while self.cursor < line_end
+                && self
+                    .current_character()
+                    .is_some_and(Self::is_horizontal_whitespace)
+            {
+                self.advance_character();
+            }
+            self.push_range(SyntaxKind::Whitespace, whitespace_start);
+            self.lex_inline_until(line_end, SyntaxKind::ProseText);
         } else if Self::has_complete_shape(content, "document", '{')
             || Self::has_complete_shape(content, "paragraph", '[')
+            || Self::has_complete_shape(content, "heading", '(')
             || content.starts_with('}')
         {
             self.mode = Mode::SyntaxLine;
@@ -115,6 +129,10 @@ impl<'source> Lexer<'source> {
                 self.mode = Mode::ParagraphText;
             }
             ']' => self.push_character(SyntaxKind::RightBracket, start, character),
+            '(' => self.push_character(SyntaxKind::LeftParen, start, character),
+            ')' => self.push_character(SyntaxKind::RightParen, start, character),
+            ':' => self.push_character(SyntaxKind::Colon, start, character),
+            ',' => self.push_character(SyntaxKind::Comma, start, character),
             '/' if self.source[start..].starts_with("//") => {
                 self.cursor = self.line_end();
                 self.push_range(SyntaxKind::LineComment, start);
@@ -129,6 +147,16 @@ impl<'source> Lexer<'source> {
                 }
                 self.push_range(SyntaxKind::Whitespace, start);
             }
+            character if character.is_ascii_digit() => {
+                self.advance_character();
+                while self
+                    .current_character()
+                    .is_some_and(|character| character.is_ascii_digit())
+                {
+                    self.advance_character();
+                }
+                self.push_range(SyntaxKind::IntegerLiteral, start);
+            }
             character if Self::is_identifier_start(character) => {
                 self.advance_character();
                 while self
@@ -140,6 +168,7 @@ impl<'source> Lexer<'source> {
                 let kind = match &self.source[start..self.cursor] {
                     "document" => SyntaxKind::DocumentKeyword,
                     "paragraph" => SyntaxKind::ParagraphKeyword,
+                    "heading" => SyntaxKind::HeadingKeyword,
                     _ => SyntaxKind::Identifier,
                 };
                 self.push_range(kind, start);
@@ -222,6 +251,16 @@ impl<'source> Lexer<'source> {
             .char_indices()
             .find(|(_, character)| Self::is_newline(*character))
             .map_or(self.source.len(), |(offset, _)| self.cursor + offset)
+    }
+
+    fn heading_marker_width(line: &str) -> Option<usize> {
+        let width = line.bytes().take_while(|byte| *byte == b'#').count();
+        ((1..=6).contains(&width)
+            && line[width..]
+                .chars()
+                .next()
+                .is_some_and(Self::is_horizontal_whitespace))
+        .then_some(width)
     }
 
     fn has_complete_shape(line: &str, keyword: &str, delimiter: char) -> bool {

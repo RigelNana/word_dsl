@@ -23,6 +23,7 @@ enum MarkupLine {
     Comment,
     Blank,
     Paragraph,
+    Heading,
     CloseDocument,
     Other,
     End,
@@ -135,6 +136,7 @@ impl<'source, 'tokens> Parser<'source, 'tokens> {
             match self.markup_line() {
                 MarkupLine::Prose | MarkupLine::EscapedProse => self.parse_prose_paragraph(),
                 MarkupLine::Paragraph => self.parse_paragraph(),
+                MarkupLine::Heading => self.parse_heading(),
                 MarkupLine::Comment | MarkupLine::Blank => self.consume_layout_line(),
                 MarkupLine::CloseDocument if explicit => {
                     self.eat_horizontal_whitespace();
@@ -161,6 +163,59 @@ impl<'source, 'tokens> Parser<'source, 'tokens> {
         }
         self.parse_inline_sequence(SyntaxKind::RightBracket);
         self.expect(SyntaxKind::RightBracket);
+        self.finish();
+    }
+
+    fn parse_heading(&mut self) {
+        self.start(SyntaxKind::Heading);
+        self.eat_horizontal_whitespace();
+        if self.at(SyntaxKind::HeadingMarker) {
+            self.bump();
+            self.expect(SyntaxKind::Whitespace);
+            self.parse_required_inline_sequence(SyntaxKind::Newline);
+            if self.at(SyntaxKind::Newline) {
+                self.bump();
+            }
+        } else {
+            self.expect(SyntaxKind::HeadingKeyword);
+            self.eat_horizontal_whitespace();
+            self.parse_heading_arguments();
+            self.eat_horizontal_whitespace();
+            if self.expect(SyntaxKind::LeftBracket) {
+                self.parse_required_inline_sequence(SyntaxKind::RightBracket);
+                self.expect(SyntaxKind::RightBracket);
+            }
+        }
+        self.finish();
+    }
+
+    fn parse_heading_arguments(&mut self) {
+        self.start(SyntaxKind::ArgumentList);
+        if !self.expect(SyntaxKind::LeftParen) {
+            self.finish();
+            return;
+        }
+        self.eat_horizontal_whitespace();
+        self.start(SyntaxKind::NamedArgument);
+        if self.at_identifier("level") {
+            self.bump();
+        } else {
+            self.expected_description("`level`");
+            if self.at(SyntaxKind::Identifier) {
+                self.bump();
+            }
+        }
+        self.eat_horizontal_whitespace();
+        self.expect(SyntaxKind::Colon);
+        self.eat_horizontal_whitespace();
+        self.expect(SyntaxKind::IntegerLiteral);
+        self.finish();
+        self.eat_horizontal_whitespace();
+        while !self.at_end() && !self.at(SyntaxKind::RightParen) && !self.at(SyntaxKind::Newline) {
+            self.unexpected_current();
+            self.bump();
+        }
+        self.expect(SyntaxKind::RightParen);
         self.finish();
     }
 
@@ -198,6 +253,13 @@ impl<'source, 'tokens> Parser<'source, 'tokens> {
         let end = self.inline_end(terminator);
         let pairs = self.match_inline_delimiters(start, end);
         self.parse_inline_range(start, end, &pairs);
+    }
+
+    fn parse_required_inline_sequence(&mut self, terminator: SyntaxKind) {
+        if self.inline_end(terminator) == self.position {
+            self.expected(SyntaxKind::InlineSequence);
+        }
+        self.parse_inline_sequence(terminator);
     }
 
     fn parse_inline_range(&mut self, base: usize, end: usize, pairs: &[Option<InlinePair>]) {
@@ -363,6 +425,7 @@ impl<'source, 'tokens> Parser<'source, 'tokens> {
             Some(SyntaxKind::Newline) | None if position > self.position => MarkupLine::Blank,
             Some(SyntaxKind::Newline) => MarkupLine::Blank,
             Some(SyntaxKind::ParagraphKeyword) => MarkupLine::Paragraph,
+            Some(SyntaxKind::HeadingMarker | SyntaxKind::HeadingKeyword) => MarkupLine::Heading,
             Some(SyntaxKind::RightBrace) => MarkupLine::CloseDocument,
             None => MarkupLine::End,
             Some(_) => MarkupLine::Other,
@@ -414,6 +477,10 @@ impl<'source, 'tokens> Parser<'source, 'tokens> {
         )
     }
 
+    fn at_identifier(&self, expected: &str) -> bool {
+        self.at(SyntaxKind::Identifier) && self.tokens[self.position].text(self.source) == expected
+    }
+
     fn expect(&mut self, kind: SyntaxKind) -> bool {
         if self.at(kind) {
             self.bump();
@@ -422,6 +489,11 @@ impl<'source, 'tokens> Parser<'source, 'tokens> {
             self.expected(kind);
             false
         }
+    }
+
+    fn expected_description(&mut self, expected: &str) {
+        self.diagnostics
+            .push(Diagnostic::expected(expected, self.current_span()));
     }
 
     fn expected(&mut self, kind: SyntaxKind) {

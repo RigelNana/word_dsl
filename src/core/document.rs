@@ -1,4 +1,4 @@
-use crate::source::{DocumentSyntaxOrigin, ParagraphSyntaxOrigin, SourceSpan};
+use crate::source::{DocumentSyntaxOrigin, HeadingSyntaxOrigin, ParagraphSyntaxOrigin, SourceSpan};
 
 use super::InlineSequence;
 
@@ -43,6 +43,58 @@ impl Section {
 
 pub(crate) enum Block {
     Paragraph(Paragraph),
+    Heading(Heading),
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct OutlineLevel(u8);
+
+impl OutlineLevel {
+    pub(crate) const fn new(value: u8) -> Option<Self> {
+        if value >= 1 && value <= 9 {
+            Some(Self(value))
+        } else {
+            None
+        }
+    }
+
+    pub(crate) const fn value(self) -> u8 {
+        self.0
+    }
+}
+
+pub(crate) struct Heading {
+    level: OutlineLevel,
+    content: InlineSequence,
+    origin: SourceSpan,
+    syntax: HeadingSyntaxOrigin,
+}
+
+impl Heading {
+    pub(crate) const fn new(
+        level: OutlineLevel,
+        content: InlineSequence,
+        origin: SourceSpan,
+        syntax: HeadingSyntaxOrigin,
+    ) -> Self {
+        Self {
+            level,
+            content,
+            origin,
+            syntax,
+        }
+    }
+
+    pub(crate) fn into_parts(
+        self,
+    ) -> (
+        OutlineLevel,
+        InlineSequence,
+        SourceSpan,
+        HeadingSyntaxOrigin,
+    ) {
+        (self.level, self.content, self.origin, self.syntax)
+    }
 }
 
 pub(crate) struct Paragraph {

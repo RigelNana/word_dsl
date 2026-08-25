@@ -1,10 +1,13 @@
 use crate::source::{SourceSpan, TextProvenance};
 
-use super::WordFieldPlan;
+use super::{WordBaselinePosition, WordFieldPlan};
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) struct RunProperties {
     bold: bool,
     italic: bool,
+    underline: bool,
+    baseline: Option<WordBaselinePosition>,
+    strikethrough: bool,
 }
 
 impl RunProperties {
@@ -18,12 +21,44 @@ impl RunProperties {
         self
     }
 
+    pub(crate) const fn with_underline(mut self) -> Self {
+        self.underline = true;
+        self
+    }
+
+    pub(crate) const fn with_superscript(mut self) -> Self {
+        self.baseline = Some(WordBaselinePosition::Superscript);
+        self
+    }
+
+    pub(crate) const fn with_subscript(mut self) -> Self {
+        self.baseline = Some(WordBaselinePosition::Subscript);
+        self
+    }
+
+    pub(crate) const fn with_strikethrough(mut self) -> Self {
+        self.strikethrough = true;
+        self
+    }
+
     pub(crate) const fn is_bold(self) -> bool {
         self.bold
     }
 
     pub(crate) const fn is_italic(self) -> bool {
         self.italic
+    }
+
+    pub(crate) const fn is_underlined(self) -> bool {
+        self.underline
+    }
+
+    pub(crate) const fn baseline(self) -> Option<WordBaselinePosition> {
+        self.baseline
+    }
+
+    pub(crate) const fn is_strikethrough(self) -> bool {
+        self.strikethrough
     }
 }
 

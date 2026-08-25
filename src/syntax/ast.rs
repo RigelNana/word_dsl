@@ -46,6 +46,109 @@ impl MetadataProperty {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct Theme {
+    syntax: SyntaxNode,
+}
+
+impl Theme {
+    pub(super) fn cast(syntax: SyntaxNode) -> Option<Self> {
+        (syntax.kind() == SyntaxKind::Theme).then_some(Self { syntax })
+    }
+
+    pub(crate) fn properties(&self) -> impl Iterator<Item = ThemeProperty> + '_ {
+        self.syntax.children().filter_map(ThemeProperty::cast)
+    }
+
+    pub(crate) fn origin(&self) -> SourceSpan {
+        SourceSpan::from_range(self.syntax.text_range())
+    }
+}
+
+pub(crate) struct ThemeProperty {
+    syntax: SyntaxNode,
+}
+
+impl ThemeProperty {
+    fn cast(syntax: SyntaxNode) -> Option<Self> {
+        (syntax.kind() == SyntaxKind::ThemeProperty).then_some(Self { syntax })
+    }
+
+    pub(crate) fn name(&self) -> Option<SyntaxToken> {
+        self.syntax
+            .children_with_tokens()
+            .filter_map(|element| element.into_token())
+            .find(|token| token.kind() == SyntaxKind::Identifier)
+    }
+
+    pub(crate) fn value(&self) -> Option<Expression> {
+        self.syntax.children().find_map(Expression::cast)
+    }
+
+    pub(crate) fn origin(&self) -> SourceSpan {
+        SourceSpan::from_range(self.syntax.text_range())
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct Style {
+    syntax: SyntaxNode,
+}
+
+impl Style {
+    pub(super) fn cast(syntax: SyntaxNode) -> Option<Self> {
+        (syntax.kind() == SyntaxKind::Style).then_some(Self { syntax })
+    }
+
+    pub(crate) fn name(&self) -> Option<SyntaxToken> {
+        self.identifiers().next()
+    }
+
+    pub(crate) fn kind_token(&self) -> Option<SyntaxToken> {
+        self.identifiers().nth(1)
+    }
+
+    pub(crate) fn properties(&self) -> impl Iterator<Item = StyleProperty> + '_ {
+        self.syntax.children().filter_map(StyleProperty::cast)
+    }
+
+    pub(crate) fn origin(&self) -> SourceSpan {
+        SourceSpan::from_range(self.syntax.text_range())
+    }
+
+    fn identifiers(&self) -> impl Iterator<Item = SyntaxToken> + '_ {
+        self.syntax
+            .children_with_tokens()
+            .filter_map(|element| element.into_token())
+            .filter(|token| token.kind() == SyntaxKind::Identifier)
+    }
+}
+
+pub(crate) struct StyleProperty {
+    syntax: SyntaxNode,
+}
+
+impl StyleProperty {
+    fn cast(syntax: SyntaxNode) -> Option<Self> {
+        (syntax.kind() == SyntaxKind::StyleProperty).then_some(Self { syntax })
+    }
+
+    pub(crate) fn name(&self) -> Option<SyntaxToken> {
+        self.syntax
+            .children_with_tokens()
+            .filter_map(|element| element.into_token())
+            .find(|token| token.kind() == SyntaxKind::Identifier)
+    }
+
+    pub(crate) fn value(&self) -> Option<Expression> {
+        self.syntax.children().find_map(Expression::cast)
+    }
+
+    pub(crate) fn origin(&self) -> SourceSpan {
+        SourceSpan::from_range(self.syntax.text_range())
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct Document {
     syntax: SyntaxNode,
 }
@@ -148,6 +251,13 @@ impl Paragraph {
 
     pub(crate) fn content(&self) -> Option<InlineSequence> {
         self.syntax.children().find_map(InlineSequence::cast)
+    }
+    pub(crate) fn arguments(&self) -> impl Iterator<Item = NamedArgument> + '_ {
+        self.syntax
+            .children()
+            .find(|child| child.kind() == SyntaxKind::ArgumentList)
+            .into_iter()
+            .flat_map(|arguments| arguments.children().filter_map(NamedArgument::cast))
     }
 }
 
@@ -362,6 +472,7 @@ impl Expression {
                         | SyntaxKind::IntegerLiteral
                         | SyntaxKind::DecimalLiteral
                         | SyntaxKind::StringLiteral
+                        | SyntaxKind::ColorLiteral
                         | SyntaxKind::LengthLiteral
                 )
             })
@@ -381,6 +492,20 @@ impl Expression {
     pub(crate) fn record(&self) -> Option<RecordExpression> {
         self.syntax.children().find_map(RecordExpression::cast)
     }
+    pub(crate) fn qualified_name(&self) -> Option<Vec<SyntaxToken>> {
+        let expression = self
+            .syntax
+            .children()
+            .find(|child| child.kind() == SyntaxKind::QualifiedNameExpression)?;
+        Some(
+            expression
+                .children_with_tokens()
+                .filter_map(|element| element.into_token())
+                .filter(|token| token.kind() == SyntaxKind::Identifier)
+                .collect(),
+        )
+    }
+
     pub(crate) fn integer_range(&self) -> Option<IntegerRangeExpression> {
         self.syntax
             .children()
@@ -505,6 +630,10 @@ pub(crate) enum Inline {
     Strong(InlineSpan),
     Emphasis(InlineSpan),
     Field(FieldInterpolation),
+    Underline(InlineSpan),
+    Superscript(InlineSpan),
+    Subscript(InlineSpan),
+    Strikethrough(InlineSpan),
 }
 
 impl Inline {
@@ -514,6 +643,10 @@ impl Inline {
             SyntaxKind::Strong => Some(Self::Strong(InlineSpan { syntax })),
             SyntaxKind::Emphasis => Some(Self::Emphasis(InlineSpan { syntax })),
             SyntaxKind::FieldInterpolation => Some(Self::Field(FieldInterpolation { syntax })),
+            SyntaxKind::Underline => Some(Self::Underline(InlineSpan { syntax })),
+            SyntaxKind::Superscript => Some(Self::Superscript(InlineSpan { syntax })),
+            SyntaxKind::Subscript => Some(Self::Subscript(InlineSpan { syntax })),
+            SyntaxKind::Strikethrough => Some(Self::Strikethrough(InlineSpan { syntax })),
             _ => None,
         }
     }

@@ -4,22 +4,38 @@ use crate::source::{
     TextProvenance,
 };
 use crate::syntax;
+use indexmap::IndexMap;
 
 use super::{
-    Block, ColumnCount, Document, Heading, Image, Inline, InlineFieldIntent, InlineFieldKind,
+    BaselinePosition, Block, ColorIntent, ColumnCount, Document, EmphasisMark, FontFamilyIntent,
+    FontProperties, FontSize, Heading, Image, Inline, InlineFieldIntent, InlineFieldKind,
     InlineSequence, LanguageTag, Length, LengthUnit, ListBlock, ListItem, ListKind, ListStart,
-    Metadata, OutlineLevel, PageSetup, PageSizePreset, Paragraph, Section, Table, TableCell,
-    TableOfContentsIntent, TableRow, TextFragment, TocLevelRange,
+    Metadata, OutlineLevel, PageSetup, PageSizePreset, Paragraph, ParagraphAlignment,
+    ParagraphStyle, ParagraphStyleBase, ParagraphStyleId, ParagraphStyleProperties, RgbColor,
+    Section, StyleCatalog, Table, TableCell, TableOfContentsIntent, TableRow, TextFragment, Theme,
+    TocLevelRange, UnderlineStyle,
 };
 
 pub(crate) struct SurfaceDesugar {
     document: syntax::Document,
     metadata: Vec<syntax::Metadata>,
+    themes: Vec<syntax::Theme>,
+    styles: Vec<syntax::Style>,
 }
 
 impl SurfaceDesugar {
-    pub(crate) const fn new(document: syntax::Document, metadata: Vec<syntax::Metadata>) -> Self {
-        Self { document, metadata }
+    pub(crate) const fn new(
+        document: syntax::Document,
+        metadata: Vec<syntax::Metadata>,
+        themes: Vec<syntax::Theme>,
+        styles: Vec<syntax::Style>,
+    ) -> Self {
+        Self {
+            document,
+            metadata,
+            themes,
+            styles,
+        }
     }
 
     pub(crate) fn lower(self) -> Result<Document, Vec<Diagnostic>> {
@@ -31,6 +47,9 @@ impl SurfaceDesugar {
         let origin = self.document.origin();
         let mut diagnostics = Vec::new();
         let metadata = Self::lower_metadata(self.metadata, &mut diagnostics);
+        let theme = Self::lower_theme(self.themes, &mut diagnostics);
+        let (styles, style_names) =
+            Self::lower_styles(self.styles, theme.is_some(), &mut diagnostics);
         let explicit_sections: Vec<_> = self.document.sections().collect();
         let unscoped_blocks: Vec<_> = self.document.blocks().collect();
 
@@ -42,24 +61,30 @@ impl SurfaceDesugar {
 
         let sections = if explicit_sections.is_empty() {
             vec![Section::implicit(
-                Self::lower_blocks(unscoped_blocks, &mut diagnostics),
+                Self::lower_blocks(unscoped_blocks, &style_names, &mut diagnostics),
                 origin,
             )]
         } else {
             explicit_sections
                 .into_iter()
-                .map(|section| Self::lower_section(section, &mut diagnostics))
+                .map(|section| Self::lower_section(section, &style_names, &mut diagnostics))
                 .collect()
         };
 
         if diagnostics.is_empty() {
-            Ok(Document::new(metadata, sections, origin, syntax))
+            Ok(Document::new(
+                metadata, theme, styles, sections, origin, syntax,
+            ))
         } else {
             Err(diagnostics)
         }
     }
 
-    fn lower_section(section: syntax::Section, diagnostics: &mut Vec<Diagnostic>) -> Section {
+    fn lower_section(
+        section: syntax::Section,
+        style_names: &IndexMap<String, ParagraphStyleId>,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) -> Section {
         let origin = section.origin();
         let mut page = None;
         let mut columns = None;
@@ -112,9 +137,12 @@ impl SurfaceDesugar {
                 )),
             }
         }
-
-        let blocks = Self::lower_blocks(section.blocks(), diagnostics);
-        Section::explicit(blocks, page, columns, origin)
+        Section::explicit(
+            Self::lower_blocks(section.blocks(), style_names, diagnostics),
+            page,
+            columns,
+            origin,
+        )
     }
 
     fn lower_section_page(
@@ -271,13 +299,14 @@ impl SurfaceDesugar {
 
     fn lower_blocks(
         blocks: impl IntoIterator<Item = syntax::Block>,
+        style_names: &IndexMap<String, ParagraphStyleId>,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Vec<Block> {
         let mut lowered = Vec::new();
         for block in blocks {
             match block {
                 syntax::Block::Paragraph(paragraph) => {
-                    match Self::lower_explicit_paragraph(paragraph) {
+                    match Self::lower_explicit_paragraph(paragraph, style_names) {
                         Ok(paragraph) => lowered.push(Block::Paragraph(paragraph)),
                         Err(mut errors) => diagnostics.append(&mut errors),
                     }
@@ -309,6 +338,826 @@ impl SurfaceDesugar {
             }
         }
         lowered
+    }
+    fn lower_theme(
+        declarations: Vec<syntax::Theme>,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) -> Option<Theme> {
+        let mut declarations = declarations.into_iter();
+        let theme =
+            declarations.next().and_then(|declaration| {
+                match Self::lower_theme_declaration(declaration) {
+                    Ok(theme) => Some(theme),
+                    Err(mut errors) => {
+                        diagnostics.append(&mut errors);
+                        None
+                    }
+                }
+            });
+        for duplicate in declarations {
+            diagnostics.push(Diagnostic::duplicate_theme(duplicate.origin()));
+        }
+        theme
+    }
+
+    fn lower_theme_declaration(declaration: syntax::Theme) -> Result<Theme, Vec<Diagnostic>> {
+        let origin = declaration.origin();
+        let mut major_font = None;
+        let mut minor_font = None;
+        let mut primary_color = None;
+        let mut seen = IndexMap::<String, ()>::new();
+        let mut diagnostics = Vec::new();
+
+        for property in declaration.properties() {
+            let property_origin = property.origin();
+            let Some(name_token) = property.name() else {
+                diagnostics.push(Diagnostic::internal_invariant(
+                    "parsed theme property has no name",
+                    property_origin,
+                ));
+                continue;
+            };
+            let name = name_token.text();
+            if seen.insert(name.to_owned(), ()).is_some() {
+                diagnostics.push(Diagnostic::duplicate_theme_property(name, property_origin));
+                continue;
+            }
+            let Some(value) = property.value() else {
+                diagnostics.push(Diagnostic::internal_invariant(
+                    "parsed theme property has no value",
+                    property_origin,
+                ));
+                continue;
+            };
+            match name {
+                "primary" => {
+                    primary_color = Self::lower_rgb_color(value, "primary", true, &mut diagnostics);
+                }
+                "fonts" => {
+                    Self::lower_theme_fonts(
+                        value,
+                        &mut major_font,
+                        &mut minor_font,
+                        &mut diagnostics,
+                    );
+                }
+                unsupported => diagnostics.push(Diagnostic::invalid_theme_property(
+                    unsupported,
+                    "`primary` or `fonts`",
+                    property_origin,
+                )),
+            }
+        }
+
+        if primary_color.is_none() && !seen.contains_key("primary") {
+            diagnostics.push(Diagnostic::invalid_theme_property(
+                "primary",
+                "present as a `#RRGGBB` color",
+                origin,
+            ));
+        }
+        if major_font.is_none() && !seen.contains_key("fonts") {
+            diagnostics.push(Diagnostic::invalid_theme_property(
+                "fonts",
+                "present as `(major: \"...\", minor: \"...\")`",
+                origin,
+            ));
+        }
+
+        match (major_font, minor_font, primary_color) {
+            (Some(major), Some(minor), Some(primary)) if diagnostics.is_empty() => Ok(Theme::new(
+                major,
+                minor,
+                primary,
+                RgbColor::new(0).expect("black is a valid RGB color"),
+                origin,
+            )),
+            _ => Err(diagnostics),
+        }
+    }
+
+    fn lower_theme_fonts(
+        expression: syntax::Expression,
+        major_font: &mut Option<TextFragment>,
+        minor_font: &mut Option<TextFragment>,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) {
+        let origin = expression.origin();
+        let Some(record) = expression.record() else {
+            diagnostics.push(Diagnostic::invalid_theme_property(
+                "fonts",
+                "`(major: \"...\", minor: \"...\")`",
+                origin,
+            ));
+            return;
+        };
+        let mut seen = IndexMap::<String, ()>::new();
+        for field in record.arguments() {
+            let field_origin = field.origin();
+            let Some(name_token) = field.name() else {
+                diagnostics.push(Diagnostic::internal_invariant(
+                    "parsed theme font field has no name",
+                    field_origin,
+                ));
+                continue;
+            };
+            let name = name_token.text();
+            let qualified_name = format!("fonts.{name}");
+            if seen.insert(name.to_owned(), ()).is_some() {
+                diagnostics.push(Diagnostic::duplicate_theme_property(
+                    &qualified_name,
+                    field_origin,
+                ));
+                continue;
+            }
+            let Some(value) = field.value() else {
+                diagnostics.push(Diagnostic::internal_invariant(
+                    "parsed theme font field has no value",
+                    field_origin,
+                ));
+                continue;
+            };
+            match name {
+                "major" => {
+                    *major_font =
+                        Self::lower_theme_font_literal(value, &qualified_name, diagnostics);
+                }
+                "minor" => {
+                    *minor_font =
+                        Self::lower_theme_font_literal(value, &qualified_name, diagnostics);
+                }
+                unsupported => diagnostics.push(Diagnostic::invalid_theme_property(
+                    &format!("fonts.{unsupported}"),
+                    "`major` or `minor`",
+                    field_origin,
+                )),
+            }
+        }
+        if major_font.is_none() && !seen.contains_key("major") {
+            diagnostics.push(Diagnostic::invalid_theme_property(
+                "fonts.major",
+                "present as a non-empty string",
+                origin,
+            ));
+        }
+        if minor_font.is_none() && !seen.contains_key("minor") {
+            diagnostics.push(Diagnostic::invalid_theme_property(
+                "fonts.minor",
+                "present as a non-empty string",
+                origin,
+            ));
+        }
+    }
+
+    fn lower_theme_font_literal(
+        expression: syntax::Expression,
+        name: &str,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) -> Option<TextFragment> {
+        let origin = expression.origin();
+        let Some(token) = expression.scalar_token() else {
+            diagnostics.push(Diagnostic::invalid_theme_property(
+                name,
+                "a non-empty string",
+                origin,
+            ));
+            return None;
+        };
+        if expression.is_negative() || token.kind() != syntax::SyntaxKind::StringLiteral {
+            diagnostics.push(Diagnostic::invalid_theme_property(
+                name,
+                "a non-empty string",
+                origin,
+            ));
+            return None;
+        }
+        let token_origin = SourceSpan::from_range(token.text_range());
+        match Self::decode_string_literal(token.text(), token_origin) {
+            Ok((text, provenance)) if !text.is_empty() => {
+                Some(TextFragment::from_source(text, provenance, token_origin))
+            }
+            Ok(_) => {
+                diagnostics.push(Diagnostic::invalid_theme_property(
+                    name,
+                    "a non-empty string",
+                    token_origin,
+                ));
+                None
+            }
+            Err(diagnostic) => {
+                diagnostics.push(diagnostic);
+                None
+            }
+        }
+    }
+
+    fn lower_styles(
+        declarations: Vec<syntax::Style>,
+        has_theme: bool,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) -> (StyleCatalog, IndexMap<String, ParagraphStyleId>) {
+        let mut styles = Vec::new();
+        let mut names = IndexMap::new();
+        for declaration in declarations {
+            let origin = declaration.origin();
+            let Some(name_token) = declaration.name() else {
+                diagnostics.push(Diagnostic::internal_invariant(
+                    "parsed style declaration has no name",
+                    origin,
+                ));
+                continue;
+            };
+            let name = name_token.text().to_owned();
+            if names.contains_key(&name) {
+                diagnostics.push(Diagnostic::duplicate_style(&name, origin));
+                continue;
+            }
+            let Some(kind_token) = declaration.kind_token() else {
+                diagnostics.push(Diagnostic::internal_invariant(
+                    "parsed style declaration has no kind",
+                    origin,
+                ));
+                continue;
+            };
+            if kind_token.text() != "paragraph" {
+                diagnostics.push(Diagnostic::unsupported_style_kind(
+                    kind_token.text(),
+                    SourceSpan::from_range(kind_token.text_range()),
+                ));
+                continue;
+            }
+            match Self::lower_paragraph_style(declaration, name.clone(), has_theme) {
+                Ok(style) => {
+                    let id = ParagraphStyleId::from_index(styles.len());
+                    names.insert(name, id);
+                    styles.push(style);
+                }
+                Err(mut errors) => diagnostics.append(&mut errors),
+            }
+        }
+        (StyleCatalog::new(styles), names)
+    }
+
+    fn lower_paragraph_style(
+        declaration: syntax::Style,
+        name: String,
+        has_theme: bool,
+    ) -> Result<ParagraphStyle, Vec<Diagnostic>> {
+        let origin = declaration.origin();
+        let mut based_on = ParagraphStyleBase::Normal;
+        let mut font = FontProperties::default();
+        let mut color = None;
+        let mut alignment = None;
+        let mut spacing_before = None;
+        let mut spacing_after = None;
+        let mut keep_with_next = None;
+        let mut keep_together = None;
+        let mut seen = IndexMap::<String, ()>::new();
+        let mut diagnostics = Vec::new();
+
+        for property in declaration.properties() {
+            let property_origin = property.origin();
+            let Some(name_token) = property.name() else {
+                diagnostics.push(Diagnostic::internal_invariant(
+                    "parsed style property has no name",
+                    property_origin,
+                ));
+                continue;
+            };
+            let property_name = name_token.text();
+            if seen.insert(property_name.to_owned(), ()).is_some() {
+                diagnostics.push(Diagnostic::duplicate_style_property(
+                    property_name,
+                    property_origin,
+                ));
+                continue;
+            }
+            let Some(value) = property.value() else {
+                diagnostics.push(Diagnostic::internal_invariant(
+                    "parsed style property has no value",
+                    property_origin,
+                ));
+                continue;
+            };
+            match property_name {
+                "based_on" => {
+                    if Self::qualified_name(&value).as_deref() == Some("word.styles.normal") {
+                        based_on = ParagraphStyleBase::Normal;
+                    } else {
+                        diagnostics.push(Diagnostic::invalid_style_property(
+                            "based_on",
+                            "`word.styles.normal` in this capability slice",
+                            value.origin(),
+                        ));
+                    }
+                }
+                "font" => {
+                    font = Self::lower_style_font(value, has_theme, &mut diagnostics);
+                }
+                "color" => {
+                    color = Self::lower_style_color(value, has_theme, &mut diagnostics);
+                }
+                "alignment" => {
+                    alignment = Self::lower_style_alignment(value, &mut diagnostics);
+                }
+                "spacing" => {
+                    let (before, after) =
+                        Self::lower_style_spacing(value, &mut diagnostics);
+                    spacing_before = before;
+                    spacing_after = after;
+                }
+                "keep_with_next" => {
+                    keep_with_next =
+                        Self::lower_style_boolean(value, property_name, &mut diagnostics);
+                }
+                "keep_together" => {
+                    keep_together =
+                        Self::lower_style_boolean(value, property_name, &mut diagnostics);
+                }
+                unsupported => diagnostics.push(Diagnostic::invalid_style_property(
+                    unsupported,
+                    "`based_on`, `font`, `color`, `alignment`, `spacing`, `keep_with_next`, or `keep_together`",
+                    property_origin,
+                )),
+            }
+        }
+
+        if diagnostics.is_empty() {
+            Ok(ParagraphStyle::new(
+                name,
+                based_on,
+                ParagraphStyleProperties::new(
+                    font,
+                    color,
+                    alignment,
+                    spacing_before,
+                    spacing_after,
+                    keep_with_next,
+                    keep_together,
+                ),
+                origin,
+            ))
+        } else {
+            Err(diagnostics)
+        }
+    }
+
+    fn lower_style_font(
+        expression: syntax::Expression,
+        has_theme: bool,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) -> FontProperties {
+        let origin = expression.origin();
+        let Some(record) = expression.record() else {
+            diagnostics.push(Diagnostic::invalid_style_property(
+                "font",
+                "`(family: ..., size: ..., bold: ..., italic: ..., underline: ..., baseline: ..., strikethrough: ..., emphasis_mark: ...)`",
+                origin,
+            ));
+            return FontProperties::default();
+        };
+        let mut family = None;
+        let mut size = None;
+        let mut bold = None;
+        let mut italic = None;
+        let mut underline = None;
+        let mut baseline = None;
+        let mut strikethrough = None;
+        let mut emphasis_mark = None;
+        let mut seen = IndexMap::<String, ()>::new();
+
+        for field in record.arguments() {
+            let field_origin = field.origin();
+            let Some(name_token) = field.name() else {
+                diagnostics.push(Diagnostic::internal_invariant(
+                    "parsed font field has no name",
+                    field_origin,
+                ));
+                continue;
+            };
+            let name = name_token.text();
+            let qualified = format!("font.{name}");
+            if seen.insert(name.to_owned(), ()).is_some() {
+                diagnostics.push(Diagnostic::duplicate_style_property(
+                    &qualified,
+                    field_origin,
+                ));
+                continue;
+            }
+            let Some(value) = field.value() else {
+                diagnostics.push(Diagnostic::internal_invariant(
+                    "parsed font field has no value",
+                    field_origin,
+                ));
+                continue;
+            };
+            match name {
+                "family" => {
+                    family = Self::lower_style_font_family(value, has_theme, diagnostics);
+                }
+                "size" => size = Self::lower_font_size(value, diagnostics),
+                "bold" => bold = Self::lower_style_boolean(value, &qualified, diagnostics),
+                "italic" => italic = Self::lower_style_boolean(value, &qualified, diagnostics),
+                "underline" => underline = Self::lower_underline_style(value, diagnostics),
+                "baseline" => baseline = Self::lower_baseline_position(value, diagnostics),
+                "strikethrough" => {
+                    strikethrough = Self::lower_style_boolean(value, &qualified, diagnostics);
+                }
+                "emphasis_mark" => {
+                    emphasis_mark = Self::lower_emphasis_mark(value, diagnostics);
+                }
+                unsupported => diagnostics.push(Diagnostic::invalid_style_property(
+                    &format!("font.{unsupported}"),
+                    "`family`, `size`, `bold`, `italic`, `underline`, `baseline`, `strikethrough`, or `emphasis_mark`",
+                    field_origin,
+                )),
+            }
+        }
+        FontProperties::new((
+            family,
+            size,
+            bold,
+            italic,
+            underline,
+            baseline,
+            strikethrough,
+            emphasis_mark,
+        ))
+    }
+
+    fn lower_underline_style(
+        expression: syntax::Expression,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) -> Option<UnderlineStyle> {
+        Self::lower_style_identifier(
+            expression,
+            "font.underline",
+            "`none`, `single`, `words`, `double`, `thick`, `dotted`, `dotted_heavy`, `dash`, `dashed_heavy`, `dash_long`, `dash_long_heavy`, `dot_dash`, `dash_dot_heavy`, `dot_dot_dash`, `dash_dot_dot_heavy`, `wave`, `wavy_heavy`, or `wavy_double`",
+            |value| match value {
+                "none" => Some(UnderlineStyle::None),
+                "single" => Some(UnderlineStyle::Single),
+                "words" => Some(UnderlineStyle::Words),
+                "double" => Some(UnderlineStyle::Double),
+                "thick" => Some(UnderlineStyle::Thick),
+                "dotted" => Some(UnderlineStyle::Dotted),
+                "dotted_heavy" => Some(UnderlineStyle::DottedHeavy),
+                "dash" => Some(UnderlineStyle::Dash),
+                "dashed_heavy" => Some(UnderlineStyle::DashedHeavy),
+                "dash_long" => Some(UnderlineStyle::DashLong),
+                "dash_long_heavy" => Some(UnderlineStyle::DashLongHeavy),
+                "dot_dash" => Some(UnderlineStyle::DotDash),
+                "dash_dot_heavy" => Some(UnderlineStyle::DashDotHeavy),
+                "dot_dot_dash" => Some(UnderlineStyle::DotDotDash),
+                "dash_dot_dot_heavy" => Some(UnderlineStyle::DashDotDotHeavy),
+                "wave" => Some(UnderlineStyle::Wave),
+                "wavy_heavy" => Some(UnderlineStyle::WavyHeavy),
+                "wavy_double" => Some(UnderlineStyle::WavyDouble),
+                _ => None,
+            },
+            diagnostics,
+        )
+    }
+
+    fn lower_baseline_position(
+        expression: syntax::Expression,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) -> Option<BaselinePosition> {
+        Self::lower_style_identifier(
+            expression,
+            "font.baseline",
+            "`normal`, `superscript`, or `subscript`",
+            |value| match value {
+                "normal" => Some(BaselinePosition::Normal),
+                "superscript" => Some(BaselinePosition::Superscript),
+                "subscript" => Some(BaselinePosition::Subscript),
+                _ => None,
+            },
+            diagnostics,
+        )
+    }
+
+    fn lower_emphasis_mark(
+        expression: syntax::Expression,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) -> Option<EmphasisMark> {
+        Self::lower_style_identifier(
+            expression,
+            "font.emphasis_mark",
+            "`none`, `dot`, `comma`, `circle`, or `under_dot`",
+            |value| match value {
+                "none" => Some(EmphasisMark::None),
+                "dot" => Some(EmphasisMark::Dot),
+                "comma" => Some(EmphasisMark::Comma),
+                "circle" => Some(EmphasisMark::Circle),
+                "under_dot" => Some(EmphasisMark::UnderDot),
+                _ => None,
+            },
+            diagnostics,
+        )
+    }
+
+    fn lower_style_identifier<T>(
+        expression: syntax::Expression,
+        name: &str,
+        expected: &str,
+        parse: impl FnOnce(&str) -> Option<T>,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) -> Option<T> {
+        let value = (!expression.is_negative())
+            .then(|| expression.scalar_token())
+            .flatten()
+            .filter(|token| token.kind() == syntax::SyntaxKind::Identifier)
+            .and_then(|token| parse(token.text()));
+        if value.is_none() {
+            diagnostics.push(Diagnostic::invalid_style_property(
+                name,
+                expected,
+                expression.origin(),
+            ));
+        }
+        value
+    }
+
+    fn lower_style_font_family(
+        expression: syntax::Expression,
+        has_theme: bool,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) -> Option<FontFamilyIntent> {
+        if let Some(reference) = Self::qualified_name(&expression) {
+            let intent = match reference.as_str() {
+                "theme.fonts.major" => Some(FontFamilyIntent::ThemeMajor),
+                "theme.fonts.minor" => Some(FontFamilyIntent::ThemeMinor),
+                _ => None,
+            };
+            if intent.is_some() && has_theme {
+                return intent;
+            }
+            let expected = if intent.is_some() {
+                "a theme font reference with a top-level `theme` declaration"
+            } else {
+                "a string, `theme.fonts.major`, or `theme.fonts.minor`"
+            };
+            diagnostics.push(Diagnostic::invalid_style_property(
+                "font.family",
+                expected,
+                expression.origin(),
+            ));
+            return None;
+        }
+        let Some(token) = expression.scalar_token() else {
+            diagnostics.push(Diagnostic::invalid_style_property(
+                "font.family",
+                "a non-empty string, `theme.fonts.major`, or `theme.fonts.minor`",
+                expression.origin(),
+            ));
+            return None;
+        };
+        if token.kind() != syntax::SyntaxKind::StringLiteral || expression.is_negative() {
+            diagnostics.push(Diagnostic::invalid_style_property(
+                "font.family",
+                "a non-empty string, `theme.fonts.major`, or `theme.fonts.minor`",
+                expression.origin(),
+            ));
+            return None;
+        }
+        let token_origin = SourceSpan::from_range(token.text_range());
+        match Self::decode_string_literal(token.text(), token_origin) {
+            Ok((text, provenance)) if !text.is_empty() => Some(FontFamilyIntent::Literal(
+                TextFragment::from_source(text, provenance, token_origin),
+            )),
+            Ok(_) => {
+                diagnostics.push(Diagnostic::invalid_style_property(
+                    "font.family",
+                    "a non-empty string",
+                    token_origin,
+                ));
+                None
+            }
+            Err(diagnostic) => {
+                diagnostics.push(diagnostic);
+                None
+            }
+        }
+    }
+
+    fn lower_font_size(
+        expression: syntax::Expression,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) -> Option<FontSize> {
+        let origin = expression.origin();
+        let size = (!expression.is_negative())
+            .then(|| expression.scalar_token())
+            .flatten()
+            .filter(|token| token.kind() == syntax::SyntaxKind::LengthLiteral)
+            .and_then(|token| token.text().strip_suffix("pt").map(str::to_owned))
+            .and_then(|number| Self::parse_positive_decimal(&number))
+            .and_then(|(numerator, denominator)| {
+                numerator
+                    .checked_mul(2)
+                    .filter(|half_points| half_points % denominator == 0)
+                    .and_then(|half_points| u16::try_from(half_points / denominator).ok())
+            })
+            .and_then(FontSize::from_half_points);
+        if size.is_none() {
+            diagnostics.push(Diagnostic::invalid_style_property(
+                "font.size",
+                "a positive `pt` length exactly representable in half-points",
+                origin,
+            ));
+        }
+        size
+    }
+
+    fn lower_style_color(
+        expression: syntax::Expression,
+        has_theme: bool,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) -> Option<ColorIntent> {
+        if let Some(reference) = Self::qualified_name(&expression) {
+            if reference == "theme.primary" && has_theme {
+                return Some(ColorIntent::ThemePrimary);
+            }
+            diagnostics.push(Diagnostic::invalid_style_property(
+                "color",
+                if reference == "theme.primary" {
+                    "`theme.primary` with a top-level `theme` declaration"
+                } else {
+                    "a `#RRGGBB` color or `theme.primary`"
+                },
+                expression.origin(),
+            ));
+            return None;
+        }
+        Self::lower_rgb_color(expression, "color", false, diagnostics).map(ColorIntent::Rgb)
+    }
+
+    fn lower_rgb_color(
+        expression: syntax::Expression,
+        name: &str,
+        theme_property: bool,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) -> Option<RgbColor> {
+        let origin = expression.origin();
+        let color = (!expression.is_negative())
+            .then(|| expression.scalar_token())
+            .flatten()
+            .filter(|token| token.kind() == syntax::SyntaxKind::ColorLiteral)
+            .and_then(|token| {
+                let raw = token.text();
+                (raw.len() == 7)
+                    .then(|| u32::from_str_radix(&raw[1..], 16).ok())
+                    .flatten()
+            })
+            .and_then(RgbColor::new);
+        if color.is_none() {
+            let diagnostic = if theme_property {
+                Diagnostic::invalid_theme_property(name, "a `#RRGGBB` color", origin)
+            } else {
+                Diagnostic::invalid_style_property(name, "a `#RRGGBB` color", origin)
+            };
+            diagnostics.push(diagnostic);
+        }
+        color
+    }
+
+    fn lower_style_alignment(
+        expression: syntax::Expression,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) -> Option<ParagraphAlignment> {
+        let alignment = (!expression.is_negative())
+            .then(|| expression.scalar_token())
+            .flatten()
+            .filter(|token| token.kind() == syntax::SyntaxKind::Identifier)
+            .and_then(|token| match token.text() {
+                "left" => Some(ParagraphAlignment::Left),
+                "center" => Some(ParagraphAlignment::Center),
+                "right" => Some(ParagraphAlignment::Right),
+                "justified" => Some(ParagraphAlignment::Justified),
+                _ => None,
+            });
+        if alignment.is_none() {
+            diagnostics.push(Diagnostic::invalid_style_property(
+                "alignment",
+                "`left`, `center`, `right`, or `justified`",
+                expression.origin(),
+            ));
+        }
+        alignment
+    }
+
+    fn lower_style_spacing(
+        expression: syntax::Expression,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) -> (Option<Length>, Option<Length>) {
+        let origin = expression.origin();
+        let Some(record) = expression.record() else {
+            diagnostics.push(Diagnostic::invalid_style_property(
+                "spacing",
+                "`(before: <length>, after: <length>)`",
+                origin,
+            ));
+            return (None, None);
+        };
+        let mut before = None;
+        let mut after = None;
+        let mut seen = IndexMap::<String, ()>::new();
+        for field in record.arguments() {
+            let field_origin = field.origin();
+            let Some(name_token) = field.name() else {
+                diagnostics.push(Diagnostic::internal_invariant(
+                    "parsed spacing field has no name",
+                    field_origin,
+                ));
+                continue;
+            };
+            let name = name_token.text();
+            let qualified = format!("spacing.{name}");
+            if seen.insert(name.to_owned(), ()).is_some() {
+                diagnostics.push(Diagnostic::duplicate_style_property(
+                    &qualified,
+                    field_origin,
+                ));
+                continue;
+            }
+            let Some(value) = field.value() else {
+                diagnostics.push(Diagnostic::internal_invariant(
+                    "parsed spacing field has no value",
+                    field_origin,
+                ));
+                continue;
+            };
+            match name {
+                "before" => before = Self::lower_style_length(value, &qualified, diagnostics),
+                "after" => after = Self::lower_style_length(value, &qualified, diagnostics),
+                unsupported => diagnostics.push(Diagnostic::invalid_style_property(
+                    &format!("spacing.{unsupported}"),
+                    "`before` or `after`",
+                    field_origin,
+                )),
+            }
+        }
+        (before, after)
+    }
+
+    fn lower_style_length(
+        expression: syntax::Expression,
+        name: &str,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) -> Option<Length> {
+        let origin = expression.origin();
+        let length = (!expression.is_negative())
+            .then(|| expression.scalar_token())
+            .flatten()
+            .filter(|token| token.kind() == syntax::SyntaxKind::LengthLiteral)
+            .and_then(|token| {
+                let raw = token.text().to_owned();
+                let (number, unit) = Self::split_absolute_length(&raw)?;
+                let (numerator, denominator) = Self::parse_positive_decimal(number)?;
+                Self::length_to_twips(numerator, denominator, unit)?;
+                Some(Length::new(numerator, denominator, unit))
+            });
+        if length.is_none() {
+            diagnostics.push(Diagnostic::invalid_style_property(
+                name,
+                "a positive absolute `pt`, `mm`, `cm`, or `in` length representable in twips",
+                origin,
+            ));
+        }
+        length
+    }
+
+    fn lower_style_boolean(
+        expression: syntax::Expression,
+        name: &str,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) -> Option<bool> {
+        let value = (!expression.is_negative())
+            .then(|| expression.scalar_token())
+            .flatten()
+            .filter(|token| token.kind() == syntax::SyntaxKind::Identifier)
+            .and_then(|token| match token.text() {
+                "true" => Some(true),
+                "false" => Some(false),
+                _ => None,
+            });
+        if value.is_none() {
+            diagnostics.push(Diagnostic::invalid_style_property(
+                name,
+                "`true` or `false`",
+                expression.origin(),
+            ));
+        }
+        value
+    }
+
+    fn qualified_name(expression: &syntax::Expression) -> Option<String> {
+        expression.qualified_name().map(|tokens| {
+            tokens
+                .into_iter()
+                .map(|token| token.text().to_owned())
+                .collect::<Vec<_>>()
+                .join(".")
+        })
     }
 
     fn lower_metadata(
@@ -584,6 +1433,7 @@ impl SurfaceDesugar {
                 value
             }
         };
+
         let mut items = Vec::new();
         let mut diagnostics = Vec::new();
         for item in list.items() {
@@ -608,16 +1458,101 @@ impl SurfaceDesugar {
 
     fn lower_explicit_paragraph(
         paragraph: syntax::Paragraph,
+        style_names: &IndexMap<String, ParagraphStyleId>,
     ) -> Result<Paragraph, Vec<Diagnostic>> {
+        let mut diagnostics = Vec::new();
+        let style =
+            Self::lower_paragraph_style_reference(&paragraph, style_names, &mut diagnostics);
         let content = match paragraph.content() {
-            Some(content) => Self::lower_inline_sequence(content)?,
+            Some(content) => match Self::lower_inline_sequence(content) {
+                Ok(content) => content,
+                Err(mut errors) => {
+                    diagnostics.append(&mut errors);
+                    InlineSequence::new()
+                }
+            },
             None => InlineSequence::new(),
         };
-        Ok(Paragraph::new(
-            content,
-            paragraph.origin(),
-            ParagraphSyntaxOrigin::Explicit,
-        ))
+        if diagnostics.is_empty() {
+            Ok(Paragraph::new(
+                content,
+                style,
+                paragraph.origin(),
+                ParagraphSyntaxOrigin::Explicit,
+            ))
+        } else {
+            Err(diagnostics)
+        }
+    }
+
+    fn lower_paragraph_style_reference(
+        paragraph: &syntax::Paragraph,
+        style_names: &IndexMap<String, ParagraphStyleId>,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) -> Option<ParagraphStyleId> {
+        let mut style = None;
+        let mut style_seen = false;
+        for argument in paragraph.arguments() {
+            let argument_origin = argument.origin();
+            let Some(name_token) = argument.name() else {
+                diagnostics.push(Diagnostic::internal_invariant(
+                    "parsed paragraph argument has no name",
+                    argument_origin,
+                ));
+                continue;
+            };
+            let name = name_token.text();
+            let Some(value) = argument.value() else {
+                diagnostics.push(Diagnostic::internal_invariant(
+                    "parsed paragraph argument has no value",
+                    argument_origin,
+                ));
+                continue;
+            };
+            if name != "style" {
+                diagnostics.push(Diagnostic::invalid_style_property(
+                    &format!("paragraph.{name}"),
+                    "the supported paragraph argument `style`",
+                    argument_origin,
+                ));
+                continue;
+            }
+            if style_seen {
+                diagnostics.push(Diagnostic::duplicate_style_property(
+                    "paragraph.style",
+                    argument_origin,
+                ));
+                continue;
+            }
+            style_seen = true;
+            let Some(reference) = Self::qualified_name(&value) else {
+                diagnostics.push(Diagnostic::invalid_style_property(
+                    "paragraph.style",
+                    "a typed style reference such as `styles.body`",
+                    value.origin(),
+                ));
+                continue;
+            };
+            let Some(style_name) = reference
+                .strip_prefix("styles.")
+                .or_else(|| reference.strip_prefix("word.styles."))
+            else {
+                diagnostics.push(Diagnostic::invalid_style_property(
+                    "paragraph.style",
+                    "a typed style reference such as `styles.body`",
+                    value.origin(),
+                ));
+                continue;
+            };
+            if style_name == "normal" {
+                style = None;
+            } else if let Some(id) = style_names.get(style_name) {
+                style = Some(*id);
+            } else {
+                diagnostics.push(Diagnostic::unknown_style(style_name, value.origin()));
+            }
+        }
+        style
     }
     fn lower_toc(toc: syntax::Toc) -> Result<TableOfContentsIntent, Vec<Diagnostic>> {
         const CONSTRUCTOR: &str = "word.toc";
@@ -1499,6 +2434,7 @@ impl SurfaceDesugar {
         if diagnostics.is_empty() {
             Ok(Paragraph::new(
                 content,
+                None,
                 paragraph.origin(),
                 ParagraphSyntaxOrigin::Prose {
                     line_count,
@@ -1560,6 +2496,66 @@ impl SurfaceDesugar {
                         }
                     },
                     None => content.push(Inline::Emphasis {
+                        content: InlineSequence::new(),
+                        origin: span.origin(),
+                    }),
+                },
+                syntax::Inline::Underline(span) => match span.content() {
+                    Some(span_content) => match Self::lower_inline_sequence(span_content) {
+                        Ok(span_content) => content.push(Inline::Underline {
+                            content: span_content,
+                            origin: span.origin(),
+                        }),
+                        Err(mut inline_diagnostics) => {
+                            diagnostics.append(&mut inline_diagnostics);
+                        }
+                    },
+                    None => content.push(Inline::Underline {
+                        content: InlineSequence::new(),
+                        origin: span.origin(),
+                    }),
+                },
+                syntax::Inline::Superscript(span) => match span.content() {
+                    Some(span_content) => match Self::lower_inline_sequence(span_content) {
+                        Ok(span_content) => content.push(Inline::Superscript {
+                            content: span_content,
+                            origin: span.origin(),
+                        }),
+                        Err(mut inline_diagnostics) => {
+                            diagnostics.append(&mut inline_diagnostics);
+                        }
+                    },
+                    None => content.push(Inline::Superscript {
+                        content: InlineSequence::new(),
+                        origin: span.origin(),
+                    }),
+                },
+                syntax::Inline::Subscript(span) => match span.content() {
+                    Some(span_content) => match Self::lower_inline_sequence(span_content) {
+                        Ok(span_content) => content.push(Inline::Subscript {
+                            content: span_content,
+                            origin: span.origin(),
+                        }),
+                        Err(mut inline_diagnostics) => {
+                            diagnostics.append(&mut inline_diagnostics);
+                        }
+                    },
+                    None => content.push(Inline::Subscript {
+                        content: InlineSequence::new(),
+                        origin: span.origin(),
+                    }),
+                },
+                syntax::Inline::Strikethrough(span) => match span.content() {
+                    Some(span_content) => match Self::lower_inline_sequence(span_content) {
+                        Ok(span_content) => content.push(Inline::Strikethrough {
+                            content: span_content,
+                            origin: span.origin(),
+                        }),
+                        Err(mut inline_diagnostics) => {
+                            diagnostics.append(&mut inline_diagnostics);
+                        }
+                    },
+                    None => content.push(Inline::Strikethrough {
                         content: InlineSequence::new(),
                         origin: span.origin(),
                     }),

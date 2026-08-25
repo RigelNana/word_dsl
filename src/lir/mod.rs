@@ -20,13 +20,18 @@ pub(crate) use numbering::{
     AbstractNumberId, AbstractNumbering, NumberId, NumberingInstance, NumberingKind,
     NumberingLevel, NumberingReference, WordNumbering,
 };
-pub(crate) use run::{BuiltinParagraphStyle, ParagraphProperties, WordOutlineLevel};
 pub use run::{Paragraph, Run};
+pub(crate) use run::{ParagraphProperties, WordOutlineLevel};
 pub(crate) use section::{
     PageMargins, PageProperties, PageSize, SectionBreakKind, SectionColumns, SectionProperties,
 };
 pub(crate) use settings::WordSettings;
-pub(crate) use style::WordStyles;
+pub(crate) use style::{
+    BuiltinParagraphStyle, ParagraphStyleReference, RgbColor, WordBaselinePosition,
+    WordColorIntent, WordEmphasisMark, WordFontFamilyIntent, WordFontSize, WordParagraphAlignment,
+    WordParagraphStyle, WordParagraphStyleId, WordParagraphStyleProperties, WordStyleFont,
+    WordStyles, WordTheme, WordUnderlineStyle,
+};
 
 const MAIN_DOCUMENT_NAME: PartName = PartName::new("/word/document.xml", "word/document.xml");
 const MAIN_DOCUMENT_CONTENT_TYPE: ContentType = ContentType::new(
@@ -35,6 +40,9 @@ const MAIN_DOCUMENT_CONTENT_TYPE: ContentType = ContentType::new(
 const STYLES_NAME: PartName = PartName::new("/word/styles.xml", "word/styles.xml");
 const STYLES_CONTENT_TYPE: ContentType =
     ContentType::new("application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml");
+const THEME_NAME: PartName = PartName::new("/word/theme/theme1.xml", "word/theme/theme1.xml");
+const THEME_CONTENT_TYPE: ContentType =
+    ContentType::new("application/vnd.openxmlformats-officedocument.theme+xml");
 const NUMBERING_NAME: PartName = PartName::new("/word/numbering.xml", "word/numbering.xml");
 const NUMBERING_CONTENT_TYPE: ContentType = ContentType::new(
     "application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml",
@@ -49,6 +57,8 @@ const OFFICE_DOCUMENT_RELATIONSHIP_TYPE: &str =
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument";
 const STYLES_RELATIONSHIP_TYPE: &str =
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles";
+const THEME_RELATIONSHIP_TYPE: &str =
+    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme";
 const NUMBERING_RELATIONSHIP_TYPE: &str =
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering";
 const SETTINGS_RELATIONSHIP_TYPE: &str =
@@ -399,6 +409,7 @@ impl TableCell {
 pub(crate) struct SourcePackageParts {
     pub(crate) document: WordDocument,
     pub(crate) styles: Option<WordStyles>,
+    pub(crate) theme: Option<WordTheme>,
     pub(crate) numbering: Option<WordNumbering>,
     pub(crate) settings: Option<WordSettings>,
     pub(crate) core_properties: Option<CoreProperties>,
@@ -434,6 +445,7 @@ impl PackagePlan {
         let SourcePackageParts {
             document,
             styles,
+            theme,
             numbering,
             settings,
             core_properties,
@@ -443,6 +455,11 @@ impl PackagePlan {
         let mut parts = vec![Part::main_document(document)];
         let mut relationships = vec![Relationship::office_document(document_id)];
         let mut image_relationship_ids = Vec::with_capacity(images.len());
+        if let Some(theme) = theme {
+            let theme_id = PartId::from_index(parts.len() as u32);
+            parts.push(Part::theme(theme));
+            relationships.push(Relationship::theme(document_id, theme_id));
+        }
         if let Some(styles) = styles {
             let styles_id = PartId::from_index(parts.len() as u32);
             parts.push(Part::styles(styles));
@@ -551,6 +568,7 @@ impl PartId {
 pub(crate) enum PartKind {
     MainDocument,
     Styles,
+    Theme,
     Numbering,
     Image,
     Settings,
@@ -683,6 +701,14 @@ impl Part {
             body: PartBody::Styles(styles),
         }
     }
+    fn theme(theme: WordTheme) -> Self {
+        Self {
+            kind: PartKind::Theme,
+            name: THEME_NAME,
+            content_type: THEME_CONTENT_TYPE,
+            body: PartBody::Theme(theme),
+        }
+    }
 
     fn numbering(numbering: WordNumbering) -> Self {
         Self {
@@ -741,6 +767,7 @@ impl Part {
 pub(crate) enum PartBody {
     MainDocument(WordDocument),
     Styles(WordStyles),
+    Theme(WordTheme),
     Numbering(WordNumbering),
     Image(WordImage),
     Settings(WordSettings),
@@ -757,6 +784,7 @@ pub(crate) enum RelationshipSource {
 pub(crate) enum RelationshipKind {
     OfficeDocument,
     Styles,
+    Theme,
     Numbering,
     Image,
     Settings,
@@ -768,6 +796,7 @@ impl RelationshipKind {
         match self {
             Self::OfficeDocument => OFFICE_DOCUMENT_RELATIONSHIP_TYPE,
             Self::Styles => STYLES_RELATIONSHIP_TYPE,
+            Self::Theme => THEME_RELATIONSHIP_TYPE,
             Self::Numbering => NUMBERING_RELATIONSHIP_TYPE,
             Self::Image => IMAGE_RELATIONSHIP_TYPE,
             Self::Settings => SETTINGS_RELATIONSHIP_TYPE,
@@ -810,6 +839,13 @@ impl Relationship {
             source: RelationshipSource::Part(document),
             kind: RelationshipKind::Styles,
             target: RelationshipTarget::Internal(styles),
+        }
+    }
+    const fn theme(document: PartId, theme: PartId) -> Self {
+        Self {
+            source: RelationshipSource::Part(document),
+            kind: RelationshipKind::Theme,
+            target: RelationshipTarget::Internal(theme),
         }
     }
 

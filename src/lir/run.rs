@@ -1,6 +1,9 @@
 use crate::source::{ParagraphSyntaxOrigin, SourceSpan};
 
-use super::{NumberingReference, SectionProperties, Text, WordField};
+use super::{
+    NumberingReference, ParagraphStyleReference, SectionProperties, Text, WordBaselinePosition,
+    WordField,
+};
 
 /// A validated WordprocessingML text run.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -54,6 +57,34 @@ impl Run {
         self
     }
 
+    /// Enables single underline formatting for this run.
+    #[must_use]
+    pub const fn with_underline(mut self) -> Self {
+        self.properties.underline = true;
+        self
+    }
+
+    /// Raises this run above the normal baseline.
+    #[must_use]
+    pub const fn with_superscript(mut self) -> Self {
+        self.properties.baseline = Some(WordBaselinePosition::Superscript);
+        self
+    }
+
+    /// Lowers this run below the normal baseline.
+    #[must_use]
+    pub const fn with_subscript(mut self) -> Self {
+        self.properties.baseline = Some(WordBaselinePosition::Subscript);
+        self
+    }
+
+    /// Enables single strikethrough formatting for this run.
+    #[must_use]
+    pub const fn with_strikethrough(mut self) -> Self {
+        self.properties.strikethrough = true;
+        self
+    }
+
     /// Returns the validated run text.
     pub const fn text(&self) -> &Text {
         &self.text
@@ -69,6 +100,32 @@ impl Run {
         self.properties.italic
     }
 
+    /// Returns whether single underline formatting is enabled.
+    pub const fn is_underlined(&self) -> bool {
+        self.properties.underline
+    }
+
+    /// Returns whether this run is superscript.
+    pub const fn is_superscript(&self) -> bool {
+        matches!(
+            self.properties.baseline,
+            Some(WordBaselinePosition::Superscript)
+        )
+    }
+
+    /// Returns whether this run is subscript.
+    pub const fn is_subscript(&self) -> bool {
+        matches!(
+            self.properties.baseline,
+            Some(WordBaselinePosition::Subscript)
+        )
+    }
+
+    /// Returns whether single strikethrough formatting is enabled.
+    pub const fn is_strikethrough(&self) -> bool {
+        self.properties.strikethrough
+    }
+
     /// Returns the originating DSL range for compiler-generated runs.
     pub const fn origin(&self) -> Option<SourceSpan> {
         self.origin
@@ -82,6 +139,9 @@ impl Run {
 struct RunProperties {
     bold: bool,
     italic: bool,
+    underline: bool,
+    baseline: Option<WordBaselinePosition>,
+    strikethrough: bool,
 }
 
 impl RunProperties {
@@ -89,13 +149,11 @@ impl RunProperties {
         Self {
             bold: false,
             italic: false,
+            underline: false,
+            baseline: None,
+            strikethrough: false,
         }
     }
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum BuiltinParagraphStyle {
-    Heading(u8),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -113,7 +171,7 @@ impl WordOutlineLevel {
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) struct ParagraphProperties {
-    style: Option<BuiltinParagraphStyle>,
+    style: Option<ParagraphStyleReference>,
     outline_level: Option<WordOutlineLevel>,
     numbering: Option<NumberingReference>,
     keep_with_next: bool,
@@ -134,7 +192,7 @@ impl ParagraphProperties {
     }
 
     pub(crate) const fn from_lowered(
-        style: Option<BuiltinParagraphStyle>,
+        style: Option<ParagraphStyleReference>,
         outline_level: Option<WordOutlineLevel>,
         numbering: Option<NumberingReference>,
         keep_with_next: bool,
@@ -150,7 +208,7 @@ impl ParagraphProperties {
         }
     }
 
-    pub(crate) const fn style(self) -> Option<BuiltinParagraphStyle> {
+    pub(crate) const fn style(self) -> Option<ParagraphStyleReference> {
         self.style
     }
 

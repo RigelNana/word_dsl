@@ -1,9 +1,14 @@
 use crate::source::{DocumentSyntaxOrigin, ListSyntaxOrigin, ParagraphSyntaxOrigin, SourceSpan};
 
-use super::{AssetCatalog, HirAssetId, InlineSequence, Metadata, TableOfContentsIntent};
+use super::{
+    AssetCatalog, HirAssetId, InlineSequence, Metadata, ParagraphStyleId, StyleCatalog,
+    TableOfContentsIntent, Theme,
+};
 
 pub(crate) struct Document {
     metadata: Option<Metadata>,
+    theme: Option<Theme>,
+    styles: StyleCatalog,
     sections: Vec<Section>,
     assets: AssetCatalog,
     origin: SourceSpan,
@@ -13,6 +18,8 @@ pub(crate) struct Document {
 impl Document {
     pub(crate) const fn new(
         metadata: Option<Metadata>,
+        theme: Option<Theme>,
+        styles: StyleCatalog,
         sections: Vec<Section>,
         assets: AssetCatalog,
         origin: SourceSpan,
@@ -20,6 +27,8 @@ impl Document {
     ) -> Self {
         Self {
             metadata,
+            theme,
+            styles,
             sections,
             assets,
             origin,
@@ -32,6 +41,8 @@ impl Document {
     ) -> (
         Vec<Section>,
         Option<Metadata>,
+        Option<Theme>,
+        StyleCatalog,
         AssetCatalog,
         SourceSpan,
         DocumentSyntaxOrigin,
@@ -39,6 +50,8 @@ impl Document {
         (
             self.sections,
             self.metadata,
+            self.theme,
+            self.styles,
             self.assets,
             self.origin,
             self.syntax,
@@ -370,6 +383,7 @@ pub(crate) enum ParagraphRole {
 pub(crate) struct Paragraph {
     content: InlineSequence,
     role: ParagraphRole,
+    style: Option<ParagraphStyleId>,
     origin: SourceSpan,
     syntax: ParagraphSyntaxOrigin,
 }
@@ -378,12 +392,14 @@ impl Paragraph {
     pub(crate) const fn new(
         content: InlineSequence,
         role: ParagraphRole,
+        style: Option<ParagraphStyleId>,
         origin: SourceSpan,
         syntax: ParagraphSyntaxOrigin,
     ) -> Self {
         Self {
             content,
             role,
+            style,
             origin,
             syntax,
         }
@@ -394,9 +410,16 @@ impl Paragraph {
     ) -> (
         InlineSequence,
         ParagraphRole,
+        Option<ParagraphStyleId>,
         SourceSpan,
         ParagraphSyntaxOrigin,
     ) {
-        (self.content, self.role, self.origin, self.syntax)
+        (
+            self.content,
+            self.role,
+            self.style,
+            self.origin,
+            self.syntax,
+        )
     }
 }

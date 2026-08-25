@@ -2,10 +2,15 @@ use crate::source::{
     DocumentSyntaxOrigin, HeadingSyntaxOrigin, ListSyntaxOrigin, ParagraphSyntaxOrigin, SourceSpan,
 };
 
-use super::{InlineSequence, Metadata, TableOfContentsIntent, TextFragment};
+use super::{
+    InlineSequence, Metadata, ParagraphStyleId, StyleCatalog, TableOfContentsIntent, TextFragment,
+    Theme,
+};
 
 pub(crate) struct Document {
     metadata: Option<Metadata>,
+    theme: Option<Theme>,
+    styles: StyleCatalog,
     sections: Vec<Section>,
     origin: SourceSpan,
     syntax: DocumentSyntaxOrigin,
@@ -14,12 +19,16 @@ pub(crate) struct Document {
 impl Document {
     pub(crate) const fn new(
         metadata: Option<Metadata>,
+        theme: Option<Theme>,
+        styles: StyleCatalog,
         sections: Vec<Section>,
         origin: SourceSpan,
         syntax: DocumentSyntaxOrigin,
     ) -> Self {
         Self {
             metadata,
+            theme,
+            styles,
             sections,
             origin,
             syntax,
@@ -31,10 +40,19 @@ impl Document {
     ) -> (
         Vec<Section>,
         Option<Metadata>,
+        Option<Theme>,
+        StyleCatalog,
         SourceSpan,
         DocumentSyntaxOrigin,
     ) {
-        (self.sections, self.metadata, self.origin, self.syntax)
+        (
+            self.sections,
+            self.metadata,
+            self.theme,
+            self.styles,
+            self.origin,
+            self.syntax,
+        )
     }
 }
 
@@ -393,6 +411,7 @@ impl Heading {
 
 pub(crate) struct Paragraph {
     content: InlineSequence,
+    style: Option<ParagraphStyleId>,
     origin: SourceSpan,
     syntax: ParagraphSyntaxOrigin,
 }
@@ -400,17 +419,26 @@ pub(crate) struct Paragraph {
 impl Paragraph {
     pub(crate) const fn new(
         content: InlineSequence,
+        style: Option<ParagraphStyleId>,
         origin: SourceSpan,
         syntax: ParagraphSyntaxOrigin,
     ) -> Self {
         Self {
             content,
+            style,
             origin,
             syntax,
         }
     }
 
-    pub(crate) fn into_parts(self) -> (InlineSequence, SourceSpan, ParagraphSyntaxOrigin) {
-        (self.content, self.origin, self.syntax)
+    pub(crate) fn into_parts(
+        self,
+    ) -> (
+        InlineSequence,
+        Option<ParagraphStyleId>,
+        SourceSpan,
+        ParagraphSyntaxOrigin,
+    ) {
+        (self.content, self.style, self.origin, self.syntax)
     }
 }

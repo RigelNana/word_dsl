@@ -4,9 +4,13 @@ use crate::lir::{
     EmuSize, FieldRepresentation, ImageFormat, ImageHandle, InlineImage,
     LanguageTag as LirLanguageTag, NumberId, NumberingInstance, NumberingKind, NumberingLevel,
     NumberingReference, PackagePlan, PageMargins, PageProperties, PageSize, Paragraph,
-    ParagraphProperties, Run, SectionBreakKind as LirSectionBreakKind, SectionColumns,
-    SectionProperties, SourcePackageParts, Table, TableCell, TableGrid, TableRow, Text, Twips,
-    WordDocument, WordField, WordImage, WordNumbering, WordOutlineLevel, WordSettings, WordStyles,
+    ParagraphProperties, ParagraphStyleReference, RgbColor, Run,
+    SectionBreakKind as LirSectionBreakKind, SectionColumns, SectionProperties, SourcePackageParts,
+    Table, TableCell, TableGrid, TableRow, Text, Twips, WordBaselinePosition, WordColorIntent,
+    WordDocument, WordEmphasisMark, WordField, WordFontFamilyIntent, WordFontSize, WordImage,
+    WordNumbering, WordOutlineLevel, WordParagraphAlignment, WordParagraphStyle,
+    WordParagraphStyleId, WordParagraphStyleProperties, WordSettings, WordStyleFont, WordStyles,
+    WordTheme, WordUnderlineStyle,
 };
 use crate::mir;
 use crate::source::{SourceSpan, TextProvenance};
@@ -33,6 +37,14 @@ impl MirLower {
         let mut diagnostics = Vec::new();
         let core_properties = core_properties
             .and_then(|properties| Self::lower_core_properties(properties, &mut diagnostics));
+        let (includes_headings, theme, paragraph_styles) = style_catalog.into_parts();
+        let theme = theme.and_then(|theme| Self::lower_theme(theme, &mut diagnostics));
+        let paragraph_styles = paragraph_styles
+            .into_iter()
+            .filter_map(|style| Self::lower_style(style, &mut diagnostics))
+            .collect::<Vec<_>>();
+        let styles = (includes_headings || !paragraph_styles.is_empty())
+            .then(|| WordStyles::new(includes_headings, paragraph_styles));
         let section_count = sections.len();
         let mut blocks = Vec::new();
         let mut final_section = None;
@@ -141,9 +153,8 @@ impl MirLower {
             Ok(PackagePlan::from_source(
                 SourcePackageParts {
                     document,
-                    styles: style_catalog
-                        .includes_headings()
-                        .then_some(WordStyles::with_headings()),
+                    styles,
+                    theme,
                     numbering,
                     settings,
                     core_properties,
@@ -187,6 +198,117 @@ impl MirLower {
             mir::SectionBreakKind::NextPage => LirSectionBreakKind::NextPage,
         });
         SectionProperties::new(page, columns, break_kind)
+    }
+
+    fn lower_theme(theme: mir::WordTheme, diagnostics: &mut Vec<Diagnostic>) -> Option<WordTheme> {
+        let (major, minor, primary, text, origin) = theme.into_parts();
+        let major = Self::lower_property_text(major, origin, diagnostics);
+        let minor = Self::lower_property_text(minor, origin, diagnostics);
+        match (major, minor) {
+            (Some(major), Some(minor)) => Some(WordTheme::new(
+                major,
+                minor,
+                RgbColor::from_validated(primary.value()),
+                RgbColor::from_validated(text.value()),
+            )),
+            _ => None,
+        }
+    }
+
+    fn lower_style(
+        style: mir::WordParagraphStyle,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) -> Option<WordParagraphStyle> {
+        let (id, name, _, properties, origin) = style.into_parts();
+        Self::lower_style_properties(properties, origin, diagnostics).map(|properties| {
+            WordParagraphStyle::new(
+                WordParagraphStyleId::from_validated(id.value()),
+                name,
+                properties,
+            )
+        })
+    }
+
+    fn lower_style_properties(
+        properties: mir::WordParagraphStyleProperties,
+        origin: SourceSpan,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) -> Option<WordParagraphStyleProperties> {
+        let (font, color, alignment, before, after, keep_next, keep_together) =
+            properties.into_parts();
+        let (family, size, bold, italic, underline, baseline, strikethrough, emphasis_mark) =
+            font.into_parts();
+        let family = match family {
+            Some(mir::WordFontFamilyIntent::Literal(value)) => Some(WordFontFamilyIntent::Literal(
+                Self::lower_property_text(value, origin, diagnostics)?,
+            )),
+            Some(mir::WordFontFamilyIntent::ThemeMajor) => Some(WordFontFamilyIntent::ThemeMajor),
+            Some(mir::WordFontFamilyIntent::ThemeMinor) => Some(WordFontFamilyIntent::ThemeMinor),
+            None => None,
+        };
+        let underline = underline.map(|value| match value {
+            mir::WordUnderlineStyle::None => WordUnderlineStyle::None,
+            mir::WordUnderlineStyle::Single => WordUnderlineStyle::Single,
+            mir::WordUnderlineStyle::Words => WordUnderlineStyle::Words,
+            mir::WordUnderlineStyle::Double => WordUnderlineStyle::Double,
+            mir::WordUnderlineStyle::Thick => WordUnderlineStyle::Thick,
+            mir::WordUnderlineStyle::Dotted => WordUnderlineStyle::Dotted,
+            mir::WordUnderlineStyle::DottedHeavy => WordUnderlineStyle::DottedHeavy,
+            mir::WordUnderlineStyle::Dash => WordUnderlineStyle::Dash,
+            mir::WordUnderlineStyle::DashedHeavy => WordUnderlineStyle::DashedHeavy,
+            mir::WordUnderlineStyle::DashLong => WordUnderlineStyle::DashLong,
+            mir::WordUnderlineStyle::DashLongHeavy => WordUnderlineStyle::DashLongHeavy,
+            mir::WordUnderlineStyle::DotDash => WordUnderlineStyle::DotDash,
+            mir::WordUnderlineStyle::DashDotHeavy => WordUnderlineStyle::DashDotHeavy,
+            mir::WordUnderlineStyle::DotDotDash => WordUnderlineStyle::DotDotDash,
+            mir::WordUnderlineStyle::DashDotDotHeavy => WordUnderlineStyle::DashDotDotHeavy,
+            mir::WordUnderlineStyle::Wave => WordUnderlineStyle::Wave,
+            mir::WordUnderlineStyle::WavyHeavy => WordUnderlineStyle::WavyHeavy,
+            mir::WordUnderlineStyle::WavyDouble => WordUnderlineStyle::WavyDouble,
+        });
+        let baseline = baseline.map(|value| match value {
+            mir::WordBaselinePosition::Normal => WordBaselinePosition::Normal,
+            mir::WordBaselinePosition::Superscript => WordBaselinePosition::Superscript,
+            mir::WordBaselinePosition::Subscript => WordBaselinePosition::Subscript,
+        });
+        let emphasis_mark = emphasis_mark.map(|value| match value {
+            mir::WordEmphasisMark::None => WordEmphasisMark::None,
+            mir::WordEmphasisMark::Dot => WordEmphasisMark::Dot,
+            mir::WordEmphasisMark::Comma => WordEmphasisMark::Comma,
+            mir::WordEmphasisMark::Circle => WordEmphasisMark::Circle,
+            mir::WordEmphasisMark::UnderDot => WordEmphasisMark::UnderDot,
+        });
+        let font = WordStyleFont::new((
+            family,
+            size.map(|value| WordFontSize::from_validated(value.half_points())),
+            bold,
+            italic,
+            underline,
+            baseline,
+            strikethrough,
+            emphasis_mark,
+        ));
+        let color = color.map(|color| match color {
+            mir::WordColorIntent::Rgb(value) => {
+                WordColorIntent::Rgb(RgbColor::from_validated(value.value()))
+            }
+            mir::WordColorIntent::ThemePrimary => WordColorIntent::ThemePrimary,
+        });
+        let alignment = alignment.map(|alignment| match alignment {
+            mir::WordParagraphAlignment::Left => WordParagraphAlignment::Left,
+            mir::WordParagraphAlignment::Center => WordParagraphAlignment::Center,
+            mir::WordParagraphAlignment::Right => WordParagraphAlignment::Right,
+            mir::WordParagraphAlignment::Justified => WordParagraphAlignment::Justified,
+        });
+        Some(WordParagraphStyleProperties::new(
+            font,
+            color,
+            alignment,
+            before.map(|value| Twips::from_validated(value.value())),
+            after.map(|value| Twips::from_validated(value.value())),
+            keep_next,
+            keep_together,
+        ))
     }
 
     fn lower_core_properties(
@@ -279,7 +401,12 @@ impl MirLower {
     fn lower_paragraph(paragraph: mir::Paragraph, diagnostics: &mut Vec<Diagnostic>) -> Paragraph {
         let (mir_runs, properties, origin, syntax) = paragraph.into_parts();
         let style = properties.style().map(|style| match style {
-            mir::BuiltinParagraphStyle::Heading(level) => BuiltinParagraphStyle::Heading(level),
+            mir::ParagraphStyleReference::Builtin(mir::BuiltinParagraphStyle::Heading(level)) => {
+                ParagraphStyleReference::Builtin(BuiltinParagraphStyle::Heading(level))
+            }
+            mir::ParagraphStyleReference::Custom(id) => {
+                ParagraphStyleReference::Custom(WordParagraphStyleId::from_validated(id.value()))
+            }
         });
         let outline_level = properties
             .outline_level()
@@ -369,6 +496,21 @@ impl MirLower {
         }
         if properties.is_italic() {
             run = run.with_italic();
+        }
+        if properties.is_underlined() {
+            run = run.with_underline();
+        }
+        match properties.baseline() {
+            Some(mir::WordBaselinePosition::Superscript) => {
+                run = run.with_superscript();
+            }
+            Some(mir::WordBaselinePosition::Subscript) => {
+                run = run.with_subscript();
+            }
+            Some(mir::WordBaselinePosition::Normal) | None => {}
+        }
+        if properties.is_strikethrough() {
+            run = run.with_strikethrough();
         }
         Some(run)
     }

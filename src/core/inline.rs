@@ -47,6 +47,22 @@ pub(crate) enum Inline {
         content: InlineSequence,
         origin: SourceSpan,
     },
+    Underline {
+        content: InlineSequence,
+        origin: SourceSpan,
+    },
+    Superscript {
+        content: InlineSequence,
+        origin: SourceSpan,
+    },
+    Subscript {
+        content: InlineSequence,
+        origin: SourceSpan,
+    },
+    Strikethrough {
+        content: InlineSequence,
+        origin: SourceSpan,
+    },
     Field(InlineFieldIntent),
 }
 

@@ -257,7 +257,13 @@ fn field_surface_is_lossless_and_exposes_typed_calls_and_ranges() {
         .items()
         .filter_map(|inline| match inline {
             Inline::Field(field) => Some(field),
-            Inline::Text(_) | Inline::Strong(_) | Inline::Emphasis(_) => None,
+            Inline::Text(_)
+            | Inline::Strong(_)
+            | Inline::Emphasis(_)
+            | Inline::Underline(_)
+            | Inline::Superscript(_)
+            | Inline::Subscript(_)
+            | Inline::Strikethrough(_) => None,
         })
         .collect();
     assert_eq!(fields.len(), 2);

@@ -6,12 +6,12 @@ use crate::hir::{self, Block, CoreLower, ListKind, ParagraphRole};
 use crate::source::{HeadingSyntaxOrigin, ListSyntaxOrigin, ParagraphSyntaxOrigin};
 use crate::syntax::Parse;
 
-use super::{Block as MirBlock, BuiltinParagraphStyle, HirLower};
+use super::{Block as MirBlock, BuiltinParagraphStyle, HirLower, ParagraphStyleReference};
 
 #[test]
 fn heading_role_normalizes_to_mir_paragraph_properties() {
     let hir = lower_hir("## Typed heading\n");
-    let (sections, _, _, _, _) = hir.into_parts();
+    let (sections, _, _, _, _, _, _) = hir.into_parts();
     let (paragraphs, _, _, _, _) = sections
         .into_iter()
         .next()
@@ -24,7 +24,7 @@ fn heading_role_normalizes_to_mir_paragraph_properties() {
     else {
         panic!("heading did not lower to an HIR paragraph");
     };
-    let (_, role, _, syntax) = paragraph.into_parts();
+    let (_, role, _, _, syntax) = paragraph.into_parts();
     let ParagraphRole::Heading(level) = role else {
         panic!("heading lost its HIR paragraph role");
     };
@@ -36,7 +36,7 @@ fn heading_role_normalizes_to_mir_paragraph_properties() {
 
     let mir = lower_mir("## Typed heading\n");
     let (sections, _, styles, _, _, _, _) = mir.into_parts();
-    assert!(styles.includes_headings());
+    assert!(styles.into_parts().0);
     let (story, _, _) = sections
         .into_iter()
         .next()
@@ -48,7 +48,12 @@ fn heading_role_normalizes_to_mir_paragraph_properties() {
         .next()
         .expect("heading normalizes to one MIR paragraph")
         .into_parts();
-    assert_eq!(properties.style(), Some(BuiltinParagraphStyle::Heading(2)));
+    assert_eq!(
+        properties.style(),
+        Some(ParagraphStyleReference::Builtin(
+            BuiltinParagraphStyle::Heading(2)
+        ))
+    );
     assert_eq!(
         properties
             .outline_level()
@@ -63,7 +68,7 @@ fn heading_role_normalizes_to_mir_paragraph_properties() {
 #[test]
 fn hir_lists_lower_to_numbered_mir_paragraphs_and_catalogs() {
     let hir = lower_hir("- first\n- second\n3. third\n1. fourth\n");
-    let (sections, _, _, _, _) = hir.into_parts();
+    let (sections, _, _, _, _, _, _) = hir.into_parts();
     let (blocks, _, _, _, _) = sections
         .into_iter()
         .next()
@@ -126,7 +131,7 @@ fn fixed_table_keeps_hir_semantics_and_builds_complete_mir_grid() {
         "paragraph [after]\n",
     );
     let hir = lower_hir(source);
-    let (sections, _, _, _, _) = hir.into_parts();
+    let (sections, _, _, _, _, _, _) = hir.into_parts();
     let (hir_blocks, _, _, _, _) = sections
         .into_iter()
         .next()
@@ -147,7 +152,7 @@ fn fixed_table_keeps_hir_semantics_and_builds_complete_mir_grid() {
 
     let mir = lower_mir(source);
     let (sections, _, styles, numbering, _, _, _) = mir.into_parts();
-    assert!(!styles.includes_headings());
+    assert!(!styles.into_parts().0);
     assert!(numbering.into_parts().0.is_empty());
     let (story, _, _) = sections
         .into_iter()
@@ -243,9 +248,14 @@ fn lower_hir(source: &str) -> hir::Document {
     let parse = Parse::new(source);
     assert!(parse.diagnostics().is_empty());
     let surface = parse.document().expect("valid source has a document");
-    let core = SurfaceDesugar::new(surface, parse.metadata().collect())
-        .lower()
-        .expect("valid heading desugars");
+    let core = SurfaceDesugar::new(
+        surface,
+        parse.metadata().collect(),
+        parse.themes().collect(),
+        parse.styles().collect(),
+    )
+    .lower()
+    .expect("valid heading desugars");
     CoreLower::new(core).lower()
 }
 

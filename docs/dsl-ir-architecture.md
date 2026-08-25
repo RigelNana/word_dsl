@@ -258,6 +258,8 @@ Inline =
   | Tab
 ```
 
+当前可执行 inline-formatting slice 在 Surface/Core/HIR 中还保留 `Strong`、`Emphasis`、`Underline`、`Superscript`、`Subscript`、`Strikethrough` 六种 typed wrapper；每个 wrapper 只持有嵌套 `InlineSequence` 和覆盖完整定界符的 source span。MIR lowering 将它们合并为 run properties：`bold`、`italic`、single underline、baseline position 和 single strikethrough；相邻文本只在 effective properties 完全相同时合并。它们是通往完整 `StyledSpan`/`CharacterProperties` 模型的窄实现，不把 Surface 定界符带入 HIR 之后的层。
+
 ### 5.5 安全域模型
 
 已知域使用类型化意图：
@@ -1151,7 +1153,7 @@ Expert Typed 和 Unchecked 入口放在独立命名空间，不混入普通 buil
 1. metadata（当前 v0.5 narrow slice 已贯通 typed Surface/HIR/MIR、package-root Core Properties relationship、`docProps/core.xml`、content type 与确定性 emitter）；
 2. typed section（当前 v0.7 narrow slice 已贯通多 section Surface/Core/HIR/MIR/LIR；支持 A4、统一绝对页边距、等宽栏数和 `nextPage` 边界，并按 OOXML 内容模型分别落到非末节段落 `w:pPr/w:sectPr` 与末节 `w:body/w:sectPr`）；
 3. paragraph、heading 和 text；
-4. paragraph/character style；
+4. paragraph style、theme 与字符格式（当前可执行 narrow slice 已贯通 top-level typed theme/custom paragraph style、`styles.<name>` 段落引用、Core/HIR/MIR symbolic theme intent、LIR theme/styles parts、relationships/content types 与确定性 emitter；段落 style font 支持字体、字号、粗斜体、完整下划线枚举、上下标、删除线和着重号；inline sugar 支持 `**`/`*`/`__`/`^`/`~`/`~~` 并生成直接 run properties；暂不开放 character style、自定义继承、`next`、`link`）；
 5. 简单列表；
 6. 无合并表格；
 7. inline image；

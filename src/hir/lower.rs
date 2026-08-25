@@ -2,10 +2,13 @@ use crate::core;
 use crate::source::ParagraphSyntaxOrigin;
 
 use super::{
-    AssetCatalog, Block, ColumnCount, Document, Figure, Inline, InlineFieldIntent, InlineFieldKind,
+    AssetCatalog, BaselinePosition, Block, ColorIntent, ColumnCount, Document, EmphasisMark,
+    Figure, FontFamilyIntent, FontProperties, FontSize, Inline, InlineFieldIntent, InlineFieldKind,
     InlineSequence, LanguageTag, Length, LengthUnit, ListBlock, ListItem, ListKind, ListStart,
-    Metadata, OutlineLevel, PageIntent, PageMargins, PageSizePreset, Paragraph, ParagraphRole,
-    Section, Table, TableCell, TableOfContentsIntent, TableRow, TextFragment, TocLevelRange,
+    Metadata, OutlineLevel, PageIntent, PageMargins, PageSizePreset, Paragraph, ParagraphAlignment,
+    ParagraphRole, ParagraphStyle, ParagraphStyleBase, ParagraphStyleId, ParagraphStyleProperties,
+    RgbColor, Section, StyleCatalog, Table, TableCell, TableOfContentsIntent, TableRow,
+    TextFragment, Theme, TocLevelRange, UnderlineStyle,
 };
 
 pub(crate) struct CoreLower {
@@ -18,14 +21,16 @@ impl CoreLower {
     }
 
     pub(crate) fn lower(self) -> Document {
-        let (sections, metadata, origin, syntax) = self.document.into_parts();
+        let (sections, metadata, theme, styles, origin, syntax) = self.document.into_parts();
         let metadata = metadata.map(Self::lower_metadata);
+        let theme = theme.map(Self::lower_theme);
+        let styles = Self::lower_styles(styles);
         let mut assets = AssetCatalog::new();
         let sections = sections
             .into_iter()
             .map(|section| Self::lower_section(section, &mut assets))
             .collect();
-        Document::new(metadata, sections, assets, origin, syntax)
+        Document::new(metadata, theme, styles, sections, assets, origin, syntax)
     }
 
     fn lower_section(section: core::Section, assets: &mut AssetCatalog) -> Section {
@@ -59,10 +64,11 @@ impl CoreLower {
         for block in blocks {
             let block = match block {
                 core::Block::Paragraph(paragraph) => {
-                    let (content, origin, syntax) = paragraph.into_parts();
+                    let (content, style, origin, syntax) = paragraph.into_parts();
                     Block::Paragraph(Paragraph::new(
                         Self::lower_inline_sequence(content),
                         ParagraphRole::Body,
+                        style.map(Self::lower_style_id),
                         origin,
                         syntax,
                     ))
@@ -72,6 +78,7 @@ impl CoreLower {
                     Block::Paragraph(Paragraph::new(
                         Self::lower_inline_sequence(content),
                         ParagraphRole::Heading(OutlineLevel::from_validated(level.value())),
+                        None,
                         origin,
                         ParagraphSyntaxOrigin::Heading(syntax),
                     ))
@@ -135,6 +142,121 @@ impl CoreLower {
         lowered
     }
 
+    fn lower_theme(theme: core::Theme) -> Theme {
+        let (major, minor, primary, text, origin) = theme.into_parts();
+        Theme::new(
+            Self::lower_text_fragment(major),
+            Self::lower_text_fragment(minor),
+            RgbColor::from_validated(primary.value()),
+            RgbColor::from_validated(text.value()),
+            origin,
+        )
+    }
+
+    fn lower_styles(styles: core::StyleCatalog) -> StyleCatalog {
+        StyleCatalog::new(
+            styles
+                .into_paragraph_styles()
+                .into_iter()
+                .map(|style| {
+                    let (name, based_on, properties, origin) = style.into_parts();
+                    let based_on = match based_on {
+                        core::ParagraphStyleBase::Normal => ParagraphStyleBase::Normal,
+                    };
+                    ParagraphStyle::new(
+                        name,
+                        based_on,
+                        Self::lower_style_properties(properties),
+                        origin,
+                    )
+                })
+                .collect(),
+        )
+    }
+
+    fn lower_style_properties(
+        properties: core::ParagraphStyleProperties,
+    ) -> ParagraphStyleProperties {
+        let (font, color, alignment, before, after, keep_next, keep_together) =
+            properties.into_parts();
+        let (family, size, bold, italic, underline, baseline, strikethrough, emphasis_mark) =
+            font.into_parts();
+        let family = family.map(|family| match family {
+            core::FontFamilyIntent::Literal(value) => {
+                FontFamilyIntent::Literal(Self::lower_text_fragment(value))
+            }
+            core::FontFamilyIntent::ThemeMajor => FontFamilyIntent::ThemeMajor,
+            core::FontFamilyIntent::ThemeMinor => FontFamilyIntent::ThemeMinor,
+        });
+        let underline = underline.map(|value| match value {
+            core::UnderlineStyle::None => UnderlineStyle::None,
+            core::UnderlineStyle::Single => UnderlineStyle::Single,
+            core::UnderlineStyle::Words => UnderlineStyle::Words,
+            core::UnderlineStyle::Double => UnderlineStyle::Double,
+            core::UnderlineStyle::Thick => UnderlineStyle::Thick,
+            core::UnderlineStyle::Dotted => UnderlineStyle::Dotted,
+            core::UnderlineStyle::DottedHeavy => UnderlineStyle::DottedHeavy,
+            core::UnderlineStyle::Dash => UnderlineStyle::Dash,
+            core::UnderlineStyle::DashedHeavy => UnderlineStyle::DashedHeavy,
+            core::UnderlineStyle::DashLong => UnderlineStyle::DashLong,
+            core::UnderlineStyle::DashLongHeavy => UnderlineStyle::DashLongHeavy,
+            core::UnderlineStyle::DotDash => UnderlineStyle::DotDash,
+            core::UnderlineStyle::DashDotHeavy => UnderlineStyle::DashDotHeavy,
+            core::UnderlineStyle::DotDotDash => UnderlineStyle::DotDotDash,
+            core::UnderlineStyle::DashDotDotHeavy => UnderlineStyle::DashDotDotHeavy,
+            core::UnderlineStyle::Wave => UnderlineStyle::Wave,
+            core::UnderlineStyle::WavyHeavy => UnderlineStyle::WavyHeavy,
+            core::UnderlineStyle::WavyDouble => UnderlineStyle::WavyDouble,
+        });
+        let baseline = baseline.map(|value| match value {
+            core::BaselinePosition::Normal => BaselinePosition::Normal,
+            core::BaselinePosition::Superscript => BaselinePosition::Superscript,
+            core::BaselinePosition::Subscript => BaselinePosition::Subscript,
+        });
+        let emphasis_mark = emphasis_mark.map(|value| match value {
+            core::EmphasisMark::None => EmphasisMark::None,
+            core::EmphasisMark::Dot => EmphasisMark::Dot,
+            core::EmphasisMark::Comma => EmphasisMark::Comma,
+            core::EmphasisMark::Circle => EmphasisMark::Circle,
+            core::EmphasisMark::UnderDot => EmphasisMark::UnderDot,
+        });
+        let font = FontProperties::new((
+            family,
+            size.map(|value| FontSize::from_validated(value.half_points())),
+            bold,
+            italic,
+            underline,
+            baseline,
+            strikethrough,
+            emphasis_mark,
+        ));
+        let color = color.map(|color| match color {
+            core::ColorIntent::Rgb(value) => {
+                ColorIntent::Rgb(RgbColor::from_validated(value.value()))
+            }
+            core::ColorIntent::ThemePrimary => ColorIntent::ThemePrimary,
+        });
+        let alignment = alignment.map(|alignment| match alignment {
+            core::ParagraphAlignment::Left => ParagraphAlignment::Left,
+            core::ParagraphAlignment::Center => ParagraphAlignment::Center,
+            core::ParagraphAlignment::Right => ParagraphAlignment::Right,
+            core::ParagraphAlignment::Justified => ParagraphAlignment::Justified,
+        });
+        ParagraphStyleProperties::new(
+            font,
+            color,
+            alignment,
+            before.map(Self::lower_length),
+            after.map(Self::lower_length),
+            keep_next,
+            keep_together,
+        )
+    }
+
+    fn lower_style_id(id: core::ParagraphStyleId) -> ParagraphStyleId {
+        ParagraphStyleId::from_validated(id.index() as u32)
+    }
+
     fn lower_metadata(metadata: core::Metadata) -> Metadata {
         let (title, authors, language, origin) = metadata.into_parts();
         let title = title.map(Self::lower_text_fragment);
@@ -190,6 +312,22 @@ impl CoreLower {
                         origin,
                     },
                     core::Inline::Emphasis { content, origin } => Inline::Emphasis {
+                        content: Self::lower_inline_sequence(content),
+                        origin,
+                    },
+                    core::Inline::Underline { content, origin } => Inline::Underline {
+                        content: Self::lower_inline_sequence(content),
+                        origin,
+                    },
+                    core::Inline::Superscript { content, origin } => Inline::Superscript {
+                        content: Self::lower_inline_sequence(content),
+                        origin,
+                    },
+                    core::Inline::Subscript { content, origin } => Inline::Subscript {
+                        content: Self::lower_inline_sequence(content),
+                        origin,
+                    },
+                    core::Inline::Strikethrough { content, origin } => Inline::Strikethrough {
                         content: Self::lower_inline_sequence(content),
                         origin,
                     },

@@ -67,6 +67,22 @@ pub enum DiagnosticCode {
     InvalidMetadataProperty,
     /// A metadata property belongs to a later unsupported capability slice.
     UnsupportedMetadataProperty,
+    /// More than one top-level theme declaration was provided.
+    DuplicateTheme,
+    /// A theme property appeared more than once.
+    DuplicateThemeProperty,
+    /// A theme property had the wrong value shape or value.
+    InvalidThemeProperty,
+    /// Two paragraph styles declared the same name.
+    DuplicateStyle,
+    /// A style property appeared more than once.
+    DuplicateStyleProperty,
+    /// A style property had the wrong value shape or value.
+    InvalidStyleProperty,
+    /// A paragraph referenced no declared style.
+    UnknownStyle,
+    /// A style kind belongs to a later capability slice.
+    UnsupportedStyleKind,
     /// A section argument appeared more than once.
     DuplicateSectionArgument,
     /// A section argument had the wrong value shape or value.
@@ -113,6 +129,14 @@ impl DiagnosticCode {
             Self::DuplicateMetadataProperty => "WD1141",
             Self::InvalidMetadataProperty => "WD1142",
             Self::UnsupportedMetadataProperty => "WD4006",
+            Self::DuplicateTheme => "WD1160",
+            Self::DuplicateThemeProperty => "WD1161",
+            Self::InvalidThemeProperty => "WD1162",
+            Self::DuplicateStyle => "WD1170",
+            Self::DuplicateStyleProperty => "WD1171",
+            Self::InvalidStyleProperty => "WD1172",
+            Self::UnknownStyle => "WD1173",
+            Self::UnsupportedStyleKind => "WD4008",
             Self::DuplicateSectionArgument => "WD1150",
             Self::InvalidSectionArgument => "WD1151",
             Self::MixedSectionContent => "WD1152",
@@ -461,6 +485,78 @@ impl Diagnostic {
             primary_span,
         }
     }
+    pub(crate) fn duplicate_theme(primary_span: SourceSpan) -> Self {
+        Self {
+            code: DiagnosticCode::DuplicateTheme,
+            message: "theme may be declared only once".to_owned(),
+            primary_span,
+        }
+    }
+
+    pub(crate) fn duplicate_theme_property(name: &str, primary_span: SourceSpan) -> Self {
+        Self {
+            code: DiagnosticCode::DuplicateThemeProperty,
+            message: format!("theme property `{name}` may appear only once"),
+            primary_span,
+        }
+    }
+
+    pub(crate) fn invalid_theme_property(
+        name: &str,
+        expected: &str,
+        primary_span: SourceSpan,
+    ) -> Self {
+        Self {
+            code: DiagnosticCode::InvalidThemeProperty,
+            message: format!("theme property `{name}` must be {expected}"),
+            primary_span,
+        }
+    }
+
+    pub(crate) fn duplicate_style(name: &str, primary_span: SourceSpan) -> Self {
+        Self {
+            code: DiagnosticCode::DuplicateStyle,
+            message: format!("paragraph style `{name}` may be declared only once"),
+            primary_span,
+        }
+    }
+
+    pub(crate) fn duplicate_style_property(name: &str, primary_span: SourceSpan) -> Self {
+        Self {
+            code: DiagnosticCode::DuplicateStyleProperty,
+            message: format!("style property `{name}` may appear only once"),
+            primary_span,
+        }
+    }
+
+    pub(crate) fn invalid_style_property(
+        name: &str,
+        expected: &str,
+        primary_span: SourceSpan,
+    ) -> Self {
+        Self {
+            code: DiagnosticCode::InvalidStyleProperty,
+            message: format!("style property `{name}` must be {expected}"),
+            primary_span,
+        }
+    }
+
+    pub(crate) fn unknown_style(name: &str, primary_span: SourceSpan) -> Self {
+        Self {
+            code: DiagnosticCode::UnknownStyle,
+            message: format!("unknown paragraph style `{name}`"),
+            primary_span,
+        }
+    }
+
+    pub(crate) fn unsupported_style_kind(name: &str, primary_span: SourceSpan) -> Self {
+        Self {
+            code: DiagnosticCode::UnsupportedStyleKind,
+            message: format!("style kind `{name}` is not supported; expected `paragraph`"),
+            primary_span,
+        }
+    }
+
     pub(crate) fn duplicate_section_argument(name: &str, primary_span: SourceSpan) -> Self {
         Self {
             code: DiagnosticCode::DuplicateSectionArgument,

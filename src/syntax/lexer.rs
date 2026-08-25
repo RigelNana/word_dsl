@@ -29,7 +29,7 @@ enum Mode {
     LineStart,
     SyntaxLine,
     Expression,
-    Metadata,
+    Declaration,
     ParagraphText,
 }
 
@@ -38,7 +38,7 @@ pub(super) struct Lexer<'source> {
     cursor: usize,
     mode: Mode,
     expression_parenthesis_depth: u32,
-    metadata_brace_depth: u32,
+    declaration_brace_depth: u32,
     tokens: Vec<Token>,
 }
 
@@ -49,7 +49,7 @@ impl<'source> Lexer<'source> {
             cursor: 0,
             mode: Mode::LineStart,
             expression_parenthesis_depth: 0,
-            metadata_brace_depth: 0,
+            declaration_brace_depth: 0,
             tokens: Vec::new(),
         }
     }
@@ -60,7 +60,7 @@ impl<'source> Lexer<'source> {
                 Mode::LineStart => self.lex_line_start(),
                 Mode::SyntaxLine => self.lex_syntax_line(),
                 Mode::Expression => self.lex_expression(),
-                Mode::Metadata => self.lex_metadata(),
+                Mode::Declaration => self.lex_declaration(),
                 Mode::ParagraphText => self.lex_paragraph_text(),
             }
         }
@@ -145,14 +145,18 @@ impl<'source> Lexer<'source> {
             }
             self.push_range(SyntaxKind::Whitespace, whitespace_start);
             self.lex_inline_until(line_end, SyntaxKind::ProseText);
-        } else if Self::has_complete_shape(content, "metadata", '{') {
-            self.mode = Mode::Metadata;
-            self.lex_metadata();
+        } else if Self::has_complete_shape(content, "metadata", '{')
+            || Self::has_complete_shape(content, "theme", '{')
+            || Self::has_style_declaration_shape(content)
+        {
+            self.mode = Mode::Declaration;
+            self.lex_declaration();
         } else if Self::has_complete_shape(content, "word.toc", '(')
             || Self::has_complete_shape(content, "document", '{')
             || Self::has_complete_shape(content, "section", '(')
             || Self::has_complete_shape(content, "section", '{')
             || Self::has_complete_shape(content, "paragraph", '[')
+            || Self::has_complete_shape(content, "paragraph", '(')
             || Self::has_complete_shape(content, "heading", '(')
             || Self::has_complete_shape(content, "list", '(')
             || Self::has_complete_shape(content, "item", '[')
@@ -268,6 +272,7 @@ impl<'source> Lexer<'source> {
             '.' => self.push_character(SyntaxKind::Dot, start, character),
             '-' => self.push_character(SyntaxKind::Minus, start, character),
             '\'' | '"' => self.lex_string_literal(character),
+            '#' => self.lex_color_literal(),
             '/' if self.source[start..].starts_with("//") => {
                 self.cursor = self.line_end();
                 self.push_range(SyntaxKind::LineComment, start);
@@ -297,28 +302,32 @@ impl<'source> Lexer<'source> {
         }
     }
 
-    fn lex_metadata(&mut self) {
+    fn lex_declaration(&mut self) {
         let Some(character) = self.current_character() else {
             return;
         };
         let start = self.cursor;
         match character {
-            '\n' | '\r' => self.lex_newline_preserving(Mode::Metadata),
+            '\n' | '\r' => self.lex_newline_preserving(Mode::Declaration),
             '{' => {
                 self.push_character(SyntaxKind::LeftBrace, start, character);
-                self.metadata_brace_depth += 1;
+                self.declaration_brace_depth += 1;
             }
             '}' => {
                 self.push_character(SyntaxKind::RightBrace, start, character);
-                self.metadata_brace_depth = self.metadata_brace_depth.saturating_sub(1);
-                if self.metadata_brace_depth == 0 {
+                self.declaration_brace_depth = self.declaration_brace_depth.saturating_sub(1);
+                if self.declaration_brace_depth == 0 {
                     self.mode = Mode::SyntaxLine;
                 }
             }
             '[' => self.push_character(SyntaxKind::LeftBracket, start, character),
             ']' => self.push_character(SyntaxKind::RightBracket, start, character),
             ':' => self.push_character(SyntaxKind::Colon, start, character),
+            '(' => self.push_character(SyntaxKind::LeftParen, start, character),
+            ')' => self.push_character(SyntaxKind::RightParen, start, character),
+            '#' => self.lex_color_literal(),
             ',' => self.push_character(SyntaxKind::Comma, start, character),
+            '.' => self.push_character(SyntaxKind::Dot, start, character),
             '-' => self.push_character(SyntaxKind::Minus, start, character),
             '\'' | '"' => self.lex_string_literal(character),
             '/' if self.source[start..].starts_with("//") => {
@@ -344,10 +353,13 @@ impl<'source> Lexer<'source> {
                 {
                     self.advance_character();
                 }
-                let kind = if self.metadata_brace_depth == 0
-                    && &self.source[start..self.cursor] == "metadata"
-                {
-                    SyntaxKind::MetadataKeyword
+                let kind = if self.declaration_brace_depth == 0 {
+                    match &self.source[start..self.cursor] {
+                        "metadata" => SyntaxKind::MetadataKeyword,
+                        "theme" => SyntaxKind::ThemeKeyword,
+                        "style" => SyntaxKind::StyleKeyword,
+                        _ => SyntaxKind::Identifier,
+                    }
                 } else {
                     SyntaxKind::Identifier
                 };
@@ -355,6 +367,18 @@ impl<'source> Lexer<'source> {
             }
             _ => self.push_character(SyntaxKind::ErrorToken, start, character),
         }
+    }
+
+    fn lex_color_literal(&mut self) {
+        let start = self.cursor;
+        self.advance_character();
+        while self
+            .current_character()
+            .is_some_and(|character| character.is_ascii_hexdigit())
+        {
+            self.advance_character();
+        }
+        self.push_range(SyntaxKind::ColorLiteral, start);
     }
 
     fn lex_expression_number(&mut self) {
@@ -437,11 +461,17 @@ impl<'source> Lexer<'source> {
             self.mode = Mode::SyntaxLine;
         } else if self.source[start..].starts_with('*') {
             self.push_character(SyntaxKind::Asterisk, start, '*');
+        } else if self.source[start..].starts_with('_') {
+            self.push_character(SyntaxKind::Underscore, start, '_');
+        } else if self.source[start..].starts_with('^') {
+            self.push_character(SyntaxKind::Caret, start, '^');
+        } else if self.source[start..].starts_with('~') {
+            self.push_character(SyntaxKind::Tilde, start, '~');
         } else if self.source[start..].starts_with("{{") {
             self.lex_interpolation(self.source.len());
         } else {
             while self.cursor < self.source.len()
-                && !self.source[self.cursor..].starts_with(['*', ']'])
+                && !self.source[self.cursor..].starts_with(['*', ']', '_', '^', '~'])
                 && !self.source[self.cursor..].starts_with("{{")
             {
                 self.advance_character();
@@ -455,11 +485,17 @@ impl<'source> Lexer<'source> {
             let start = self.cursor;
             if self.source[start..].starts_with('*') {
                 self.push_character(SyntaxKind::Asterisk, start, '*');
+            } else if self.source[start..].starts_with('_') {
+                self.push_character(SyntaxKind::Underscore, start, '_');
+            } else if self.source[start..].starts_with('^') {
+                self.push_character(SyntaxKind::Caret, start, '^');
+            } else if self.source[start..].starts_with('~') {
+                self.push_character(SyntaxKind::Tilde, start, '~');
             } else if self.source[start..].starts_with("{{") {
                 self.lex_interpolation(end);
             } else {
                 while self.cursor < end
-                    && !self.source[self.cursor..].starts_with('*')
+                    && !self.source[self.cursor..].starts_with(['*', '_', '^', '~'])
                     && !self.source[self.cursor..].starts_with("{{")
                 {
                     self.advance_character();
@@ -615,6 +651,16 @@ impl<'source> Lexer<'source> {
         }
         rest.trim_start_matches(Self::is_horizontal_whitespace)
             .starts_with(delimiter)
+    }
+    fn has_style_declaration_shape(line: &str) -> bool {
+        let Some(rest) = line.strip_prefix("style") else {
+            return false;
+        };
+        !rest
+            .chars()
+            .next()
+            .is_some_and(Self::is_identifier_continue)
+            && rest.contains('{')
     }
 
     const fn is_newline(character: char) -> bool {

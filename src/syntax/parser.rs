@@ -41,6 +41,10 @@ enum MarkupLine {
 enum InlineStyle {
     Strong,
     Emphasis,
+    Underline,
+    Superscript,
+    Subscript,
+    Strikethrough,
 }
 
 impl InlineStyle {
@@ -48,6 +52,10 @@ impl InlineStyle {
         match self {
             Self::Strong => SyntaxKind::Strong,
             Self::Emphasis => SyntaxKind::Emphasis,
+            Self::Underline => SyntaxKind::Underline,
+            Self::Superscript => SyntaxKind::Superscript,
+            Self::Subscript => SyntaxKind::Subscript,
+            Self::Strikethrough => SyntaxKind::Strikethrough,
         }
     }
 }
@@ -87,15 +95,20 @@ impl<'source, 'tokens> Parser<'source, 'tokens> {
 
     pub(super) fn parse(mut self) -> Parsed {
         self.start(SyntaxKind::Root);
-        if self.first_non_layout_kind() == Some(SyntaxKind::MetadataKeyword) {
-            self.eat_root_layout();
-            while self.at(SyntaxKind::MetadataKeyword) {
-                self.parse_metadata();
-                self.eat_root_layout();
+        self.eat_root_layout();
+        while matches!(
+            self.current_kind(),
+            Some(SyntaxKind::MetadataKeyword | SyntaxKind::ThemeKeyword | SyntaxKind::StyleKeyword)
+        ) {
+            match self.current_kind() {
+                Some(SyntaxKind::MetadataKeyword) => self.parse_metadata(),
+                Some(SyntaxKind::ThemeKeyword) => self.parse_theme(),
+                Some(SyntaxKind::StyleKeyword) => self.parse_style(),
+                _ => unreachable!("declaration loop only accepts declaration keywords"),
             }
-        }
-        if self.first_non_layout_kind() == Some(SyntaxKind::DocumentKeyword) {
             self.eat_root_layout();
+        }
+        if self.at(SyntaxKind::DocumentKeyword) {
             self.parse_explicit_document();
             self.eat_root_layout();
             while !self.at_end() {
@@ -160,6 +173,54 @@ impl<'source, 'tokens> Parser<'source, 'tokens> {
         }
         self.expect(SyntaxKind::RightBrace);
         self.finish();
+    }
+    fn parse_theme(&mut self) {
+        self.start(SyntaxKind::Theme);
+        self.expect(SyntaxKind::ThemeKeyword);
+        self.eat_horizontal_whitespace();
+        self.parse_property_block(SyntaxKind::ThemeProperty);
+        self.finish();
+    }
+
+    fn parse_style(&mut self) {
+        self.start(SyntaxKind::Style);
+        self.expect(SyntaxKind::StyleKeyword);
+        self.eat_horizontal_whitespace();
+        self.expect(SyntaxKind::Identifier);
+        self.eat_horizontal_whitespace();
+        self.expect(SyntaxKind::Colon);
+        self.eat_horizontal_whitespace();
+        self.expect(SyntaxKind::Identifier);
+        self.eat_horizontal_whitespace();
+        self.parse_property_block(SyntaxKind::StyleProperty);
+        self.finish();
+    }
+
+    fn parse_property_block(&mut self, property_kind: SyntaxKind) {
+        if !self.expect(SyntaxKind::LeftBrace) {
+            return;
+        }
+        self.eat_expression_layout();
+        while !self.at_end() && !self.at(SyntaxKind::RightBrace) {
+            if self.at(SyntaxKind::Identifier) {
+                self.start(property_kind);
+                self.bump();
+                self.eat_expression_layout();
+                self.expect(SyntaxKind::Colon);
+                self.eat_expression_layout();
+                self.parse_expression();
+                self.finish();
+            } else {
+                self.unexpected_current();
+                self.bump();
+            }
+            self.eat_expression_layout();
+            if self.at(SyntaxKind::Comma) {
+                self.bump();
+                self.eat_expression_layout();
+            }
+        }
+        self.expect(SyntaxKind::RightBrace);
     }
 
     fn parse_explicit_document(&mut self) {
@@ -233,6 +294,10 @@ impl<'source, 'tokens> Parser<'source, 'tokens> {
         self.eat_horizontal_whitespace();
         self.bump();
         self.eat_horizontal_whitespace();
+        if self.at(SyntaxKind::LeftParen) {
+            self.parse_argument_list();
+            self.eat_horizontal_whitespace();
+        }
         if !self.expect(SyntaxKind::LeftBracket) {
             self.finish();
             return;
@@ -434,8 +499,15 @@ impl<'source, 'tokens> Parser<'source, 'tokens> {
             {
                 self.parse_integer_range_expression();
             }
+            Some(SyntaxKind::Identifier)
+                if self.kind_after_expression_layout(self.position + 1)
+                    == Some(SyntaxKind::Dot) =>
+            {
+                self.parse_qualified_name_expression();
+            }
             Some(
                 SyntaxKind::StringLiteral
+                | SyntaxKind::ColorLiteral
                 | SyntaxKind::LengthLiteral
                 | SyntaxKind::IntegerLiteral
                 | SyntaxKind::DecimalLiteral
@@ -455,6 +527,18 @@ impl<'source, 'tokens> Parser<'source, 'tokens> {
         }
         self.finish();
     }
+    fn parse_qualified_name_expression(&mut self) {
+        self.start(SyntaxKind::QualifiedNameExpression);
+        self.expect(SyntaxKind::Identifier);
+        while self.kind_after_expression_layout(self.position) == Some(SyntaxKind::Dot) {
+            self.eat_expression_layout();
+            self.bump();
+            self.eat_expression_layout();
+            self.expect(SyntaxKind::Identifier);
+        }
+        self.finish();
+    }
+
     fn parse_integer_range_expression(&mut self) {
         self.start(SyntaxKind::IntegerRangeExpression);
         self.expect(SyntaxKind::IntegerLiteral);
@@ -615,62 +699,81 @@ impl<'source, 'tokens> Parser<'source, 'tokens> {
         let mut position = start;
 
         while position < end {
-            if self.tokens[position].kind() != SyntaxKind::Asterisk {
+            let delimiter_kind = self.tokens[position].kind();
+            if !Self::is_inline_delimiter(delimiter_kind) {
                 position += 1;
                 continue;
             }
 
             let run_start = position;
-            while position < end && self.tokens[position].kind() == SyntaxKind::Asterisk {
+            while position < end && self.tokens[position].kind() == delimiter_kind {
                 position += 1;
             }
             let width = position - run_start;
-            if width > 3 {
+            let Some((segments, segment_count)) =
+                Self::inline_delimiter_segments(delimiter_kind, width)
+            else {
                 continue;
-            }
+            };
+            let segments = &segments[..segment_count];
 
             let previous = self.character_before(run_start);
             let next = self.character_after(position - 1);
+            let relaxed_flanking = delimiter_kind != SyntaxKind::Asterisk;
             let can_open = next.is_some_and(|character| !character.is_whitespace())
-                && previous.is_none_or(Self::is_inline_boundary);
+                && (relaxed_flanking || previous.is_none_or(Self::is_inline_boundary));
             let can_close = previous.is_some_and(|character| !character.is_whitespace())
-                && next.is_none_or(Self::is_inline_boundary);
+                && (relaxed_flanking || next.is_none_or(Self::is_inline_boundary));
 
             let closed = can_close
-                && Self::close_delimiters(&mut stack, &mut pairs, start, run_start, width);
+                && Self::close_delimiters(&mut stack, &mut pairs, start, run_start, segments);
             if can_open && !closed {
-                Self::open_delimiters(&mut stack, run_start, width);
+                Self::open_delimiters(&mut stack, run_start, segments);
             }
         }
 
         pairs
     }
 
-    fn open_delimiters(stack: &mut Vec<OpenDelimiter>, start: usize, width: usize) {
-        match width {
-            1 => stack.push(OpenDelimiter {
-                start,
-                width,
-                style: InlineStyle::Emphasis,
-            }),
-            2 => stack.push(OpenDelimiter {
-                start,
-                width,
-                style: InlineStyle::Strong,
-            }),
-            3 => {
-                stack.push(OpenDelimiter {
-                    start,
-                    width: 2,
-                    style: InlineStyle::Strong,
-                });
-                stack.push(OpenDelimiter {
-                    start: start + 2,
-                    width: 1,
-                    style: InlineStyle::Emphasis,
-                });
+    fn is_inline_delimiter(kind: SyntaxKind) -> bool {
+        matches!(
+            kind,
+            SyntaxKind::Asterisk | SyntaxKind::Underscore | SyntaxKind::Caret | SyntaxKind::Tilde
+        )
+    }
+
+    fn inline_delimiter_segments(
+        kind: SyntaxKind,
+        width: usize,
+    ) -> Option<([(InlineStyle, usize); 2], usize)> {
+        let empty = (InlineStyle::Emphasis, 0);
+        match (kind, width) {
+            (SyntaxKind::Asterisk, 1) => Some(([(InlineStyle::Emphasis, 1), empty], 1)),
+            (SyntaxKind::Asterisk, 2) => Some(([(InlineStyle::Strong, 2), empty], 1)),
+            (SyntaxKind::Asterisk, 3) => {
+                Some(([(InlineStyle::Strong, 2), (InlineStyle::Emphasis, 1)], 2))
             }
-            _ => {}
+            (SyntaxKind::Underscore, 2) => Some(([(InlineStyle::Underline, 2), empty], 1)),
+            (SyntaxKind::Caret, 1) => Some(([(InlineStyle::Superscript, 1), empty], 1)),
+            (SyntaxKind::Tilde, 1) => Some(([(InlineStyle::Subscript, 1), empty], 1)),
+            (SyntaxKind::Tilde, 2) => Some(([(InlineStyle::Strikethrough, 2), empty], 1)),
+            _ => None,
+        }
+    }
+
+    fn open_delimiters(
+        stack: &mut Vec<OpenDelimiter>,
+        run_start: usize,
+        segments: &[(InlineStyle, usize)],
+    ) {
+        let mut start = run_start;
+        for &(style, width) in segments {
+            stack.push(OpenDelimiter {
+                start,
+                width,
+                style,
+            });
+            start += width;
         }
     }
 
@@ -679,37 +782,31 @@ impl<'source, 'tokens> Parser<'source, 'tokens> {
         pairs: &mut [Option<InlinePair>],
         base: usize,
         run_start: usize,
-        width: usize,
+        segments: &[(InlineStyle, usize)],
     ) -> bool {
-        let mut matched = [None; 3];
-        let mut matched_count = 0;
-        let mut remaining = width;
-        let mut stack_index = stack.len();
-        let mut close_start = run_start;
-
-        while remaining > 0 {
-            if stack_index == 0 {
-                return false;
-            }
-            let opener = stack[stack_index - 1];
-            if opener.width > remaining {
-                return false;
-            }
-            matched[matched_count] = Some((opener, close_start));
-            matched_count += 1;
-            remaining -= opener.width;
-            close_start += opener.width;
-            stack_index -= 1;
+        if stack.len() < segments.len() {
+            return false;
         }
 
-        for (opener, close_start) in matched.into_iter().take(matched_count).flatten() {
+        let mut matched = [None; 2];
+        let mut close_start = run_start;
+        for (index, &(style, width)) in segments.iter().rev().enumerate() {
+            let opener = stack[stack.len() - 1 - index];
+            if opener.style != style || opener.width != width {
+                return false;
+            }
+            matched[index] = Some((opener, close_start));
+            close_start += width;
+        }
+
+        for (opener, close_start) in matched.into_iter().take(segments.len()).flatten() {
             pairs[opener.start - base] = Some(InlinePair {
                 close_start,
                 width: opener.width,
                 style: opener.style,
             });
         }
-        stack.truncate(stack_index);
+        stack.truncate(stack.len() - segments.len());
         true
     }
 
@@ -805,15 +902,6 @@ impl<'source, 'tokens> Parser<'source, 'tokens> {
                     && method.kind() == SyntaxKind::Identifier
                     && method.text(self.source) == "toc"
         )
-    }
-
-    fn first_non_layout_kind(&self) -> Option<SyntaxKind> {
-        self.tokens
-            .iter()
-            .skip(self.position)
-            .copied()
-            .map(Token::kind)
-            .find(|kind| !Self::is_root_layout(*kind))
     }
 
     fn position_after_horizontal_whitespace(&self) -> usize {

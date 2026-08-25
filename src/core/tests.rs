@@ -12,10 +12,15 @@ fn prose_desugars_with_segmented_source_provenance() {
         panic!("valid prose source had no document node");
     };
 
-    let document = SurfaceDesugar::new(document, parse.metadata().collect())
-        .lower()
-        .expect("valid source desugars");
-    let (sections, _, document_origin, document_syntax) = document.into_parts();
+    let document = SurfaceDesugar::new(
+        document,
+        parse.metadata().collect(),
+        parse.themes().collect(),
+        parse.styles().collect(),
+    )
+    .lower()
+    .expect("valid source desugars");
+    let (sections, _, _, _, document_origin, document_syntax) = document.into_parts();
     let section = sections.into_iter().next().expect("one implicit section");
     assert_eq!(document_syntax, DocumentSyntaxOrigin::Implicit);
     assert_eq!(
@@ -29,7 +34,7 @@ fn prose_desugars_with_segmented_source_provenance() {
     let Some(Block::Paragraph(paragraph)) = blocks.into_iter().next() else {
         panic!("prose document had no paragraph");
     };
-    let (content, paragraph_origin, syntax) = paragraph.into_parts();
+    let (content, _, paragraph_origin, syntax) = paragraph.into_parts();
     let Some(Inline::Text(fragment)) = content.into_items().into_iter().next() else {
         panic!("prose paragraph did not desugar to text");
     };
@@ -69,17 +74,22 @@ fn explicit_surface_origin_survives_desugaring() {
         panic!("valid explicit source had no document node");
     };
 
-    let document = SurfaceDesugar::new(document, parse.metadata().collect())
-        .lower()
-        .expect("valid source desugars");
-    let (sections, _, _, document_syntax) = document.into_parts();
+    let document = SurfaceDesugar::new(
+        document,
+        parse.metadata().collect(),
+        parse.themes().collect(),
+        parse.styles().collect(),
+    )
+    .lower()
+    .expect("valid source desugars");
+    let (sections, _, _, _, _, document_syntax) = document.into_parts();
     let section = sections.into_iter().next().expect("one explicit section");
     assert_eq!(document_syntax, DocumentSyntaxOrigin::Explicit);
     let (blocks, _, _, _, _) = section.into_parts();
     let Some(Block::Paragraph(paragraph)) = blocks.into_iter().next() else {
         panic!("explicit document had no paragraph");
     };
-    let (_, _, paragraph_syntax) = paragraph.into_parts();
+    let (_, _, _, paragraph_syntax) = paragraph.into_parts();
     assert_eq!(paragraph_syntax, ParagraphSyntaxOrigin::Explicit);
 }
 
@@ -98,10 +108,12 @@ fn explicit_sections_desugar_to_typed_page_and_column_intent() {
     let document = SurfaceDesugar::new(
         parse.document().expect("valid source has a document"),
         parse.metadata().collect(),
+        parse.themes().collect(),
+        parse.styles().collect(),
     )
     .lower()
     .expect("valid sections desugar");
-    let (sections, _, _, _) = document.into_parts();
+    let (sections, _, _, _, _, _) = document.into_parts();
     assert_eq!(sections.len(), 2);
 
     let mut sections = sections.into_iter();
@@ -153,6 +165,8 @@ fn invalid_section_shapes_report_stable_diagnostics() {
         let diagnostics = match SurfaceDesugar::new(
             parse.document().expect("parsed source has a document"),
             parse.metadata().collect(),
+            parse.themes().collect(),
+            parse.styles().collect(),
         )
         .lower()
         {
@@ -174,10 +188,15 @@ fn heading_forms_desugar_to_typed_core_headings() {
     let parse = Parse::new(source);
     assert!(parse.diagnostics().is_empty());
     let document = parse.document().expect("valid source has a document");
-    let document = SurfaceDesugar::new(document, parse.metadata().collect())
-        .lower()
-        .expect("valid headings desugar");
-    let (sections, _, _, _) = document.into_parts();
+    let document = SurfaceDesugar::new(
+        document,
+        parse.metadata().collect(),
+        parse.themes().collect(),
+        parse.styles().collect(),
+    )
+    .lower()
+    .expect("valid headings desugar");
+    let (sections, _, _, _, _, _) = document.into_parts();
     let (blocks, _, _, _, _) = sections
         .into_iter()
         .next()
@@ -221,10 +240,12 @@ fn fixed_table_desugars_to_word_independent_core_values() {
     let document = SurfaceDesugar::new(
         parse.document().expect("table document"),
         parse.metadata().collect(),
+        parse.themes().collect(),
+        parse.styles().collect(),
     )
     .lower()
     .expect("valid fixed table desugars");
-    let (sections, _, _, _) = document.into_parts();
+    let (sections, _, _, _, _, _) = document.into_parts();
     let (blocks, _, _, _, _) = sections
         .into_iter()
         .next()
@@ -259,7 +280,13 @@ fn cell_text(cell: super::TableCell) -> String {
         .into_iter()
         .map(|inline| match inline {
             Inline::Text(fragment) => fragment.into_parts().0,
-            Inline::Strong { .. } | Inline::Emphasis { .. } | Inline::Field(_) => {
+            Inline::Strong { .. }
+            | Inline::Emphasis { .. }
+            | Inline::Underline { .. }
+            | Inline::Superscript { .. }
+            | Inline::Subscript { .. }
+            | Inline::Strikethrough { .. }
+            | Inline::Field(_) => {
                 panic!("fixed table string cell unexpectedly contained rich inline content")
             }
         })
@@ -272,7 +299,14 @@ fn invalid_explicit_heading_levels_report_their_literal_spans() {
     let parse = Parse::new(source);
     assert!(parse.diagnostics().is_empty());
     let document = parse.document().expect("parsed source has a document");
-    let diagnostics = match SurfaceDesugar::new(document, parse.metadata().collect()).lower() {
+    let diagnostics = match SurfaceDesugar::new(
+        document,
+        parse.metadata().collect(),
+        parse.themes().collect(),
+        parse.styles().collect(),
+    )
+    .lower()
+    {
         Err(diagnostics) => diagnostics,
         Ok(_) => panic!("invalid heading levels desugared successfully"),
     };

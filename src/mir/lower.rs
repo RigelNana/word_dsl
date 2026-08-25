@@ -8,7 +8,10 @@ use super::{
     ImageFormat, ImageResourceCatalog, LanguageTag, NumberingCatalog, NumberingKind, Paragraph,
     ParagraphProperties, PropertyText, Run, RunProperties, Section, SectionBreakKind,
     SectionPropertiesPlan, Story, Table, TableCell, TableGrid, TableRow, TocOptions, Twips,
-    WordColumnPlan, WordFieldPlan, WordPageMargins, WordPagePlan, WordPageSize, WordStyleCatalog,
+    WordBaselinePosition, WordColor, WordColorIntent, WordColumnPlan, WordEmphasisMark,
+    WordFieldPlan, WordFontFamilyIntent, WordFontSize, WordPageMargins, WordPagePlan, WordPageSize,
+    WordParagraphAlignment, WordParagraphStyle, WordParagraphStyleBase, WordParagraphStyleId,
+    WordParagraphStyleProperties, WordStyleCatalog, WordStyleFont, WordTheme, WordUnderlineStyle,
 };
 
 pub(crate) struct HirLower {
@@ -24,8 +27,11 @@ impl HirLower {
     where
         S: AssetStore + ?Sized,
     {
-        let (hir_sections, metadata, hir_assets, origin, syntax) = self.document.into_parts();
+        let (hir_sections, metadata, theme, styles, hir_assets, origin, syntax) =
+            self.document.into_parts();
         let core_properties = metadata.map(Self::lower_core_properties);
+        let theme = theme.map(Self::lower_theme);
+        let paragraph_styles = Self::lower_styles(styles);
         let mut images = ImageResourceCatalog::new();
         let mut resource_by_asset = Vec::new();
         let mut diagnostics = Vec::new();
@@ -61,10 +67,14 @@ impl HirLower {
             for block in hir_blocks {
                 match block {
                     hir::Block::Paragraph(paragraph) => {
-                        let (content, role, paragraph_origin, paragraph_syntax) =
+                        let (content, role, style, paragraph_origin, paragraph_syntax) =
                             paragraph.into_parts();
                         let properties = match role {
-                            hir::ParagraphRole::Body => ParagraphProperties::default(),
+                            hir::ParagraphRole::Body => {
+                                style.map_or_else(ParagraphProperties::default, |style| {
+                                    ParagraphProperties::custom_style(Self::lower_style_id(style))
+                                })
+                            }
                             hir::ParagraphRole::Heading(level) => {
                                 includes_headings = true;
                                 ParagraphProperties::heading(level.value())
@@ -145,7 +155,7 @@ impl HirLower {
             Ok(Document::new(
                 core_properties,
                 sections,
-                WordStyleCatalog::new(includes_headings),
+                WordStyleCatalog::new(includes_headings, theme, paragraph_styles),
                 numbering,
                 images,
                 origin,
@@ -182,6 +192,121 @@ impl HirLower {
         };
         let columns = columns.map(|value| WordColumnPlan::from_validated(value.value()));
         SectionPropertiesPlan::new(page, columns, SectionBreakKind::NextPage)
+    }
+
+    fn lower_theme(theme: hir::Theme) -> WordTheme {
+        let (major, minor, primary, text, origin) = theme.into_parts();
+        WordTheme::new(
+            Self::lower_property_text(major),
+            Self::lower_property_text(minor),
+            WordColor::from_validated(primary.value()),
+            WordColor::from_validated(text.value()),
+            origin,
+        )
+    }
+
+    fn lower_styles(styles: hir::StyleCatalog) -> Vec<WordParagraphStyle> {
+        styles
+            .into_paragraph_styles()
+            .into_iter()
+            .enumerate()
+            .map(|(index, style)| {
+                let (name, based_on, properties, origin) = style.into_parts();
+                let based_on = match based_on {
+                    hir::ParagraphStyleBase::Normal => WordParagraphStyleBase::Normal,
+                };
+                WordParagraphStyle::new(
+                    WordParagraphStyleId::from_validated(index as u32),
+                    name,
+                    based_on,
+                    Self::lower_style_properties(properties),
+                    origin,
+                )
+            })
+            .collect()
+    }
+
+    fn lower_style_properties(
+        properties: hir::ParagraphStyleProperties,
+    ) -> WordParagraphStyleProperties {
+        let (font, color, alignment, before, after, keep_next, keep_together) =
+            properties.into_parts();
+        let (family, size, bold, italic, underline, baseline, strikethrough, emphasis_mark) =
+            font.into_parts();
+        let family = family.map(|family| match family {
+            hir::FontFamilyIntent::Literal(value) => {
+                WordFontFamilyIntent::Literal(Self::lower_property_text(value))
+            }
+            hir::FontFamilyIntent::ThemeMajor => WordFontFamilyIntent::ThemeMajor,
+            hir::FontFamilyIntent::ThemeMinor => WordFontFamilyIntent::ThemeMinor,
+        });
+        let underline = underline.map(|value| match value {
+            hir::UnderlineStyle::None => WordUnderlineStyle::None,
+            hir::UnderlineStyle::Single => WordUnderlineStyle::Single,
+            hir::UnderlineStyle::Words => WordUnderlineStyle::Words,
+            hir::UnderlineStyle::Double => WordUnderlineStyle::Double,
+            hir::UnderlineStyle::Thick => WordUnderlineStyle::Thick,
+            hir::UnderlineStyle::Dotted => WordUnderlineStyle::Dotted,
+            hir::UnderlineStyle::DottedHeavy => WordUnderlineStyle::DottedHeavy,
+            hir::UnderlineStyle::Dash => WordUnderlineStyle::Dash,
+            hir::UnderlineStyle::DashedHeavy => WordUnderlineStyle::DashedHeavy,
+            hir::UnderlineStyle::DashLong => WordUnderlineStyle::DashLong,
+            hir::UnderlineStyle::DashLongHeavy => WordUnderlineStyle::DashLongHeavy,
+            hir::UnderlineStyle::DotDash => WordUnderlineStyle::DotDash,
+            hir::UnderlineStyle::DashDotHeavy => WordUnderlineStyle::DashDotHeavy,
+            hir::UnderlineStyle::DotDotDash => WordUnderlineStyle::DotDotDash,
+            hir::UnderlineStyle::DashDotDotHeavy => WordUnderlineStyle::DashDotDotHeavy,
+            hir::UnderlineStyle::Wave => WordUnderlineStyle::Wave,
+            hir::UnderlineStyle::WavyHeavy => WordUnderlineStyle::WavyHeavy,
+            hir::UnderlineStyle::WavyDouble => WordUnderlineStyle::WavyDouble,
+        });
+        let baseline = baseline.map(|value| match value {
+            hir::BaselinePosition::Normal => WordBaselinePosition::Normal,
+            hir::BaselinePosition::Superscript => WordBaselinePosition::Superscript,
+            hir::BaselinePosition::Subscript => WordBaselinePosition::Subscript,
+        });
+        let emphasis_mark = emphasis_mark.map(|value| match value {
+            hir::EmphasisMark::None => WordEmphasisMark::None,
+            hir::EmphasisMark::Dot => WordEmphasisMark::Dot,
+            hir::EmphasisMark::Comma => WordEmphasisMark::Comma,
+            hir::EmphasisMark::Circle => WordEmphasisMark::Circle,
+            hir::EmphasisMark::UnderDot => WordEmphasisMark::UnderDot,
+        });
+        let font = WordStyleFont::new((
+            family,
+            size.map(|value| WordFontSize::from_validated(value.half_points())),
+            bold,
+            italic,
+            underline,
+            baseline,
+            strikethrough,
+            emphasis_mark,
+        ));
+        let color = color.map(|color| match color {
+            hir::ColorIntent::Rgb(value) => {
+                WordColorIntent::Rgb(WordColor::from_validated(value.value()))
+            }
+            hir::ColorIntent::ThemePrimary => WordColorIntent::ThemePrimary,
+        });
+        let alignment = alignment.map(|alignment| match alignment {
+            hir::ParagraphAlignment::Left => WordParagraphAlignment::Left,
+            hir::ParagraphAlignment::Center => WordParagraphAlignment::Center,
+            hir::ParagraphAlignment::Right => WordParagraphAlignment::Right,
+            hir::ParagraphAlignment::Justified => WordParagraphAlignment::Justified,
+        });
+        WordParagraphStyleProperties::new(
+            font,
+            color,
+            alignment,
+            before.map(Self::lower_twips),
+            after.map(Self::lower_twips),
+            keep_next,
+            keep_together,
+        )
+    }
+
+    fn lower_style_id(id: hir::ParagraphStyleId) -> WordParagraphStyleId {
+        WordParagraphStyleId::from_validated(id.value())
     }
 
     fn lower_core_properties(metadata: hir::Metadata) -> CorePropertiesPlan {
@@ -333,6 +458,30 @@ impl HirLower {
                 hir::Inline::Emphasis { content, origin } => Self::lower_inline_sequence(
                     content,
                     properties.with_italic(),
+                    Self::cover_origins(style_origin, Some(origin)),
+                    runs,
+                ),
+                hir::Inline::Underline { content, origin } => Self::lower_inline_sequence(
+                    content,
+                    properties.with_underline(),
+                    Self::cover_origins(style_origin, Some(origin)),
+                    runs,
+                ),
+                hir::Inline::Superscript { content, origin } => Self::lower_inline_sequence(
+                    content,
+                    properties.with_superscript(),
+                    Self::cover_origins(style_origin, Some(origin)),
+                    runs,
+                ),
+                hir::Inline::Subscript { content, origin } => Self::lower_inline_sequence(
+                    content,
+                    properties.with_subscript(),
+                    Self::cover_origins(style_origin, Some(origin)),
+                    runs,
+                ),
+                hir::Inline::Strikethrough { content, origin } => Self::lower_inline_sequence(
+                    content,
+                    properties.with_strikethrough(),
                     Self::cover_origins(style_origin, Some(origin)),
                     runs,
                 ),

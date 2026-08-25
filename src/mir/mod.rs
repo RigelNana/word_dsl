@@ -5,13 +5,14 @@ mod lower;
 mod metadata;
 mod numbering;
 mod run;
+mod style;
 #[cfg(test)]
 mod tests;
 
 pub(crate) use document::{
-    Block, BuiltinParagraphStyle, Document, Paragraph, ParagraphProperties, Section,
-    SectionBreakKind, SectionPropertiesPlan, Story, Table, TableCell, TableGrid, TableRow, Twips,
-    WordColumnPlan, WordPageMargins, WordPagePlan, WordPageSize, WordStyleCatalog,
+    Block, Document, Paragraph, ParagraphProperties, Section, SectionBreakKind,
+    SectionPropertiesPlan, Story, Table, TableCell, TableGrid, TableRow, Twips, WordColumnPlan,
+    WordPageMargins, WordPagePlan, WordPageSize,
 };
 pub(crate) use field::{FieldInstruction, FieldRepresentation, TocOptions, WordFieldPlan};
 pub(crate) use image::{
@@ -21,3 +22,9 @@ pub(crate) use lower::HirLower;
 pub(crate) use metadata::{CorePropertiesPlan, LanguageTag, PropertyText};
 pub(crate) use numbering::{NumberingCatalog, NumberingKind, NumberingReference};
 pub(crate) use run::{Run, RunContent, RunProperties};
+pub(crate) use style::{
+    BuiltinParagraphStyle, ParagraphStyleReference, WordBaselinePosition, WordColor,
+    WordColorIntent, WordEmphasisMark, WordFontFamilyIntent, WordFontSize, WordParagraphAlignment,
+    WordParagraphStyle, WordParagraphStyleBase, WordParagraphStyleId, WordParagraphStyleProperties,
+    WordStyleCatalog, WordStyleFont, WordTheme, WordUnderlineStyle,
+};

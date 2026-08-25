@@ -1,6 +1,9 @@
 use crate::source::{DocumentSyntaxOrigin, ParagraphSyntaxOrigin, SourceSpan};
 
-use super::{CorePropertiesPlan, NumberingCatalog, NumberingReference, Run};
+use super::{
+    CorePropertiesPlan, NumberingCatalog, NumberingReference, ParagraphStyleReference, Run,
+    WordStyleCatalog,
+};
 
 pub(crate) struct Document {
     core_properties: Option<CorePropertiesPlan>,
@@ -231,26 +234,6 @@ pub(crate) enum Block {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) struct WordStyleCatalog {
-    includes_headings: bool,
-}
-
-impl WordStyleCatalog {
-    pub(crate) const fn new(includes_headings: bool) -> Self {
-        Self { includes_headings }
-    }
-
-    pub(crate) const fn includes_headings(self) -> bool {
-        self.includes_headings
-    }
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum BuiltinParagraphStyle {
-    Heading(u8),
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct WordOutlineLevel(u8);
 
 impl WordOutlineLevel {
@@ -265,7 +248,7 @@ impl WordOutlineLevel {
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) struct ParagraphProperties {
-    style: Option<BuiltinParagraphStyle>,
+    style: Option<ParagraphStyleReference>,
     outline_level: Option<WordOutlineLevel>,
     numbering: Option<NumberingReference>,
     keep_with_next: bool,
@@ -275,7 +258,9 @@ pub(crate) struct ParagraphProperties {
 impl ParagraphProperties {
     pub(crate) const fn heading(level: u8) -> Self {
         Self {
-            style: Some(BuiltinParagraphStyle::Heading(level)),
+            style: Some(ParagraphStyleReference::Builtin(
+                super::BuiltinParagraphStyle::Heading(level),
+            )),
             outline_level: Some(WordOutlineLevel::from_heading_level(level)),
             numbering: None,
             keep_with_next: true,
@@ -292,8 +277,17 @@ impl ParagraphProperties {
             keep_together: false,
         }
     }
+    pub(crate) const fn custom_style(style: super::WordParagraphStyleId) -> Self {
+        Self {
+            style: Some(ParagraphStyleReference::Custom(style)),
+            outline_level: None,
+            numbering: None,
+            keep_with_next: false,
+            keep_together: false,
+        }
+    }
 
-    pub(crate) const fn style(self) -> Option<BuiltinParagraphStyle> {
+    pub(crate) const fn style(self) -> Option<ParagraphStyleReference> {
         self.style
     }
 

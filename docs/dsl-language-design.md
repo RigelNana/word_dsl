@@ -241,6 +241,25 @@ for sale in 2026 is ordinary prose because it has no opening brace.
 - 同一隐式段落内的单换行折叠为一个空格；硬换行必须写 `{{ line_break() }}`。
 - formatter 不自动重排 prose，因此不会擅自在中文文本中增加换行。
 
+#### 当前行内格式语法糖
+
+当前可执行子集在 prose、显式 `paragraph [...]`、heading 和 list item 的 inline sequence 中统一识别以下成对定界符：
+
+| Surface | 含义 |
+|---|---|
+| `**text**` | 粗体 |
+| `*text*` | 斜体 |
+| `__text__` | 单下划线 |
+| `^text^` | 上标 |
+| `~text~` | 下标 |
+| `~~text~~` | 单删除线 |
+
+- `__` 专用于下划线；单个 `_` 保持正文，避免与标识符和普通下划线文本冲突。
+- `~` 与 `~~` 采用最长定界符匹配，分别表示下标和删除线；`^` 表示上标。
+- 定界符可正确嵌套并组合 run properties，例如 `**bold __underlined__**`；定界符必须按栈顺序闭合，不允许交叉。
+- 开始定界符后和结束定界符前不能是空白。未成对、空内容或不受支持宽度的定界符按原文保留，不静默吞字。
+- 这些节点在 Surface desugar 阶段成为 typed inline formatting intent；Core/HIR/MIR/LIR 不保存定界符文本，emitter 分别生成 `w:b`、`w:i`、`w:u w:val="single"`、`w:vertAlign` 和 `w:strike`。
+
 ### 3.4 字面量
 
 | 类型 | 例子 | 规则 |
@@ -331,6 +350,18 @@ style code_char: character {
 - 主题槽保持符号引用到 HIR/MIR；不得在 DSL 求值时提前替换为 RGB 或字体名。
 - 属性使用 schema，不接受 string bag；属性对目标节点无效时报类型诊断。
 - metadata 值可以引用 params，但不可引用文档动态域。
+
+当前 v0.8 theme/paragraph-style 垂直切片采用严格窄面：
+
+- 顶层可有零或一个 `theme`。当前 schema 要求且只接受 `primary: #RRGGBB` 与 `fonts: (major: "...", minor: "...")`；字体名必须非空。文本色固定为黑色，其余 DrawingML theme 色槽由 emitter 写入稳定默认值。
+- `style <name>: paragraph { ... }` 创建持久化段落样式；名称必须唯一。`character`、`table`、`numbering` style kind 仍返回 `UnsupportedStyleKind`，不静默降级。
+- 段落样式当前支持 `based_on`、`font`、`color`、`alignment`、`spacing`、`keep_with_next`、`keep_together`。`based_on` 省略时或显式写出时都只能是 `word.styles.normal`；自定义继承、`next`、`link` 与 effective-properties cache 尚未开放。
+- `font` 支持 literal family、`theme.fonts.major`、`theme.fonts.minor`、正数 `pt` size、`bold`、`italic`、`underline`、`baseline`、`strikethrough` 与 `emphasis_mark`。`underline` 接受 `none|single|words|double|thick|dotted|dotted_heavy|dash|dashed_heavy|dash_long|dash_long_heavy|dot_dash|dash_dot_heavy|dot_dot_dash|dash_dot_dot_heavy|wave|wavy_heavy|wavy_double`；`baseline` 接受 `normal|superscript|subscript`；`emphasis_mark` 接受 `none|dot|comma|circle|under_dot`。`color` 支持 literal `#RRGGBB` 或有顶层 theme 时的 `theme.primary`；`alignment` 为 `left|center|right|justified`；spacing 的 `before`/`after` 为正绝对长度。
+- `paragraph(style: styles.<name>)` 解析为 typed `ParagraphStyleId`；未知样式在 package 生成前返回 `UnknownStyle`。heading 仍使用稳定的内建 Heading style，不被同名自定义 style 覆盖。
+- theme font/color 引用跨 Core/HIR/MIR 保持符号意图，直到 LIR/OOXML 才映射为 DrawingML theme slots。自定义样式按声明顺序获得稳定、不依赖本地化的 `DslParagraph<N>` Word style ID。
+- 仅在需要时生成 `word/theme/theme1.xml` 与 `word/styles.xml`，同时补齐 content type 和 main-document relationship；无 theme、无 heading、无自定义 style 的既有最小包保持不变。
+- 重复声明、重复属性、未知属性、非法值、缺失 theme 的 theme reference 和未知 style reference 都产生稳定诊断，并保持“错误输入不写任何 DOCX 字节”。
+
 
 当前 v0.5 metadata 垂直切片采用严格窄面：
 
@@ -899,7 +930,9 @@ markup_item       = prose_line | heading_line | unordered_list
                   | ordered_list | let_decl | if_markup | match_markup
                   | for_markup | call_statement | escaped_prose_line ;
 inline_item       = inline_text | interpolation | inline_constructor
-                  | strong_sugar | emphasis_sugar | code_sugar ;
+                  | strong_sugar | emphasis_sugar | underline_sugar
+                  | superscript_sugar | subscript_sugar
+                  | strikethrough_sugar | code_sugar ;
 
 if_markup         = "if", expr, block_sequence,
                     [ "else", (if_markup | block_sequence) ] ;
@@ -928,6 +961,10 @@ ordered_item      = decimal_digits, ".", whitespace, inline_sequence,
 strong_sugar      = "**", inline_sequence, "**" ;
 emphasis_sugar    = "*", inline_sequence, "*" ;
 code_sugar        = "`", code_text, "`" ;
+underline_sugar   = "__", inline_sequence, "__" ;
+superscript_sugar = "^", inline_sequence, "^" ;
+subscript_sugar   = "~", inline_sequence, "~" ;
+strikethrough_sugar = "~~", inline_sequence, "~~" ;
 
 prose_text        = PROSE_TEXT_token_from_markup_lexer ;
 inline_text       = INLINE_TEXT_token_from_markup_lexer ;
@@ -1011,6 +1048,10 @@ style_kind        = "paragraph" | "character" | "table" | "numbering" ;
 | 连续 `1. item` | `list(kind: ordered, start: 1) { item [item] }` |
 | `**text**` | `span(weight: bold) [text]` |
 | `*text*` | `span(emphasis: true) [text]` |
+| `__text__` | `span(underline: single) [text]` |
+| `^text^` | `span(baseline: superscript) [text]` |
+| `~text~` | `span(baseline: subscript) [text]` |
+| `~~text~~` | `span(strikethrough: true) [text]` |
 | code span | `span(style: word.styles.code_char) [text]` |
 | 连续 prose 行 | 单个 `paragraph`，源换行折叠为空格 |
 | `a ?? b` | `match a { none => b, value => value }`，绑定名 hygienic |

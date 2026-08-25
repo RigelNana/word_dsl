@@ -8,7 +8,7 @@ use rowan::{GreenNode, Language, SyntaxKind as RawSyntaxKind};
 
 pub(crate) use ast::{
     Block, Document, Expression, FieldInterpolation, Heading, Image, Inline, InlineSequence,
-    ListBlock, Metadata, Paragraph, ProseParagraph, Section, Table, Toc,
+    ListBlock, Metadata, Paragraph, ProseParagraph, Section, Style, Table, Theme, Toc,
 };
 use lexer::Lexer;
 use parser::Parser;
@@ -89,6 +89,21 @@ impl Language for WordLanguage {
             62 => SyntaxKind::MetadataProperty,
             63 => SyntaxKind::Section,
             64 => SyntaxKind::SectionKeyword,
+            65 => SyntaxKind::Theme,
+            66 => SyntaxKind::ThemeKeyword,
+            67 => SyntaxKind::ThemeProperty,
+            68 => SyntaxKind::Style,
+            69 => SyntaxKind::StyleKeyword,
+            70 => SyntaxKind::StyleProperty,
+            71 => SyntaxKind::QualifiedNameExpression,
+            72 => SyntaxKind::ColorLiteral,
+            73 => SyntaxKind::Underscore,
+            74 => SyntaxKind::Caret,
+            75 => SyntaxKind::Tilde,
+            76 => SyntaxKind::Underline,
+            77 => SyntaxKind::Superscript,
+            78 => SyntaxKind::Subscript,
+            79 => SyntaxKind::Strikethrough,
             _ => unreachable!("green trees contain only Word DSL syntax kinds"),
         }
     }
@@ -166,6 +181,21 @@ pub(crate) enum SyntaxKind {
     MetadataProperty,
     Section,
     SectionKeyword,
+    Theme,
+    ThemeKeyword,
+    ThemeProperty,
+    Style,
+    StyleKeyword,
+    StyleProperty,
+    QualifiedNameExpression,
+    ColorLiteral,
+    Underscore,
+    Caret,
+    Tilde,
+    Underline,
+    Superscript,
+    Subscript,
+    Strikethrough,
 }
 
 impl SyntaxKind {
@@ -236,6 +266,21 @@ impl SyntaxKind {
             Self::MetadataProperty => "metadata property",
             Self::Section => "section",
             Self::SectionKeyword => "`section`",
+            Self::Theme => "theme declaration",
+            Self::ThemeKeyword => "`theme`",
+            Self::ThemeProperty => "theme property",
+            Self::Style => "style declaration",
+            Self::StyleKeyword => "`style`",
+            Self::StyleProperty => "style property",
+            Self::QualifiedNameExpression => "qualified name",
+            Self::ColorLiteral => "color literal",
+            Self::Underscore => "`_`",
+            Self::Caret => "`^`",
+            Self::Tilde => "`~`",
+            Self::Underline => "underlined inline content",
+            Self::Superscript => "superscript inline content",
+            Self::Subscript => "subscript inline content",
+            Self::Strikethrough => "struck inline content",
         }
     }
 }
@@ -261,6 +306,13 @@ impl Parse {
 
     pub(crate) fn metadata(&self) -> impl Iterator<Item = Metadata> {
         self.syntax().children().filter_map(Metadata::cast)
+    }
+    pub(crate) fn themes(&self) -> impl Iterator<Item = Theme> {
+        self.syntax().children().filter_map(Theme::cast)
+    }
+
+    pub(crate) fn styles(&self) -> impl Iterator<Item = Style> {
+        self.syntax().children().filter_map(Style::cast)
     }
 
     pub(crate) fn document(&self) -> Option<Document> {

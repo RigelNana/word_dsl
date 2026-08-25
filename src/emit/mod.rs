@@ -9,9 +9,11 @@ use zip::{CompressionMethod, DateTime, ZipWriter};
 
 use crate::lir::{
     BuiltinParagraphStyle, CoreProperties, DocumentBlock, FieldRepresentation, InlineImage,
-    NumberingKind, PackagePlan, Paragraph, Part, PartBody, PartId, PartKind, RelationshipSource,
-    RelationshipTarget, Run, SectionBreakKind, SectionProperties, Table, TableRow, Text,
-    WordDocument, WordField, WordNumbering, WordSettings, WordStyles,
+    NumberingKind, PackagePlan, Paragraph, ParagraphStyleReference, Part, PartBody, PartId,
+    PartKind, RelationshipSource, RelationshipTarget, Run, SectionBreakKind, SectionProperties,
+    Table, TableRow, Text, WordBaselinePosition, WordColorIntent, WordDocument, WordEmphasisMark,
+    WordField, WordFontFamilyIntent, WordNumbering, WordParagraphAlignment, WordParagraphStyle,
+    WordSettings, WordStyles, WordTheme, WordUnderlineStyle,
 };
 
 const CONTENT_TYPES_ENTRY: &str = "[Content_Types].xml";
@@ -192,8 +194,9 @@ where
                 Self::write_word_document(archive, package, document)
             }
             (PartKind::Styles, PartBody::Styles(styles)) => {
-                Self::write_word_styles(archive, *styles)
+                Self::write_word_styles(archive, styles)
             }
+            (PartKind::Theme, PartBody::Theme(theme)) => Self::write_word_theme(archive, theme),
             (PartKind::Numbering, PartBody::Numbering(numbering)) => {
                 Self::write_word_numbering(archive, numbering)
             }
@@ -311,8 +314,15 @@ where
             || properties.section().is_some()
         {
             xml.write_event(Event::Start(BytesStart::new("w:pPr")))?;
-            if let Some(BuiltinParagraphStyle::Heading(level)) = properties.style() {
-                let style_id = format!("Heading{level}");
+            if let Some(style) = properties.style() {
+                let style_id = match style {
+                    ParagraphStyleReference::Builtin(BuiltinParagraphStyle::Heading(level)) => {
+                        format!("Heading{level}")
+                    }
+                    ParagraphStyleReference::Custom(id) => {
+                        Self::custom_paragraph_style_id(id.value())
+                    }
+                };
                 Self::write_empty_value(xml, "w:pStyle", style_id.as_str())?;
             }
             if properties.keeps_with_next() {
@@ -410,13 +420,30 @@ where
     }
 
     fn write_run_properties<T: Write>(xml: &mut Writer<T>, run: &Run) -> Result<(), EmitError> {
-        if run.is_bold() || run.is_italic() {
+        if run.is_bold()
+            || run.is_italic()
+            || run.is_underlined()
+            || run.is_superscript()
+            || run.is_subscript()
+            || run.is_strikethrough()
+        {
             xml.write_event(Event::Start(BytesStart::new("w:rPr")))?;
             if run.is_bold() {
                 xml.write_event(Event::Empty(BytesStart::new("w:b")))?;
             }
             if run.is_italic() {
                 xml.write_event(Event::Empty(BytesStart::new("w:i")))?;
+            }
+            if run.is_strikethrough() {
+                xml.write_event(Event::Empty(BytesStart::new("w:strike")))?;
+            }
+            if run.is_underlined() {
+                Self::write_empty_value(xml, "w:u", "single")?;
+            }
+            if run.is_superscript() {
+                Self::write_empty_value(xml, "w:vertAlign", "superscript")?;
+            } else if run.is_subscript() {
+                Self::write_empty_value(xml, "w:vertAlign", "subscript")?;
             }
             xml.write_event(Event::End(BytesEnd::new("w:rPr")))?;
         }
@@ -664,7 +691,7 @@ where
         Ok(())
     }
 
-    fn write_word_styles(archive: &mut ZipWriter<W>, styles: WordStyles) -> Result<(), EmitError> {
+    fn write_word_styles(archive: &mut ZipWriter<W>, styles: &WordStyles) -> Result<(), EmitError> {
         const HEADING_HALF_POINT_SIZES: [u8; 9] = [32, 26, 24, 22, 20, 18, 18, 18, 18];
 
         let mut xml = Writer::new(archive);
@@ -714,9 +741,352 @@ where
                 xml.write_event(Event::End(BytesEnd::new("w:style")))?;
             }
         }
+        for style in styles.paragraph_styles() {
+            Self::write_custom_paragraph_style(&mut xml, style)?;
+        }
 
         xml.write_event(Event::End(BytesEnd::new("w:styles")))?;
         Ok(())
+    }
+
+    fn write_custom_paragraph_style<T: Write>(
+        xml: &mut Writer<T>,
+        style: &WordParagraphStyle,
+    ) -> io::Result<()> {
+        let style_id = Self::custom_paragraph_style_id(style.id().value());
+        let mut element = BytesStart::new("w:style");
+        element.push_attribute(("w:type", "paragraph"));
+        element.push_attribute(("w:customStyle", "1"));
+        element.push_attribute(("w:styleId", style_id.as_str()));
+        xml.write_event(Event::Start(element))?;
+        Self::write_empty_value(xml, "w:name", style.name())?;
+        Self::write_empty_value(xml, "w:basedOn", "Normal")?;
+        Self::write_empty_value(xml, "w:next", "Normal")?;
+        xml.write_event(Event::Empty(BytesStart::new("w:qFormat")))?;
+
+        let properties = style.properties();
+        if properties.alignment().is_some()
+            || properties.spacing_before().is_some()
+            || properties.spacing_after().is_some()
+            || properties.keeps_with_next().is_some()
+            || properties.keeps_together().is_some()
+        {
+            xml.write_event(Event::Start(BytesStart::new("w:pPr")))?;
+            if let Some(keep) = properties.keeps_with_next() {
+                Self::write_on_off(xml, "w:keepNext", keep)?;
+            }
+            if let Some(keep) = properties.keeps_together() {
+                Self::write_on_off(xml, "w:keepLines", keep)?;
+            }
+            if properties.spacing_before().is_some() || properties.spacing_after().is_some() {
+                let mut spacing = BytesStart::new("w:spacing");
+                let before = properties
+                    .spacing_before()
+                    .map(|value| value.value().to_string());
+                let after = properties
+                    .spacing_after()
+                    .map(|value| value.value().to_string());
+                if let Some(value) = before.as_deref() {
+                    spacing.push_attribute(("w:before", value));
+                }
+                if let Some(value) = after.as_deref() {
+                    spacing.push_attribute(("w:after", value));
+                }
+                xml.write_event(Event::Empty(spacing))?;
+            }
+            if let Some(alignment) = properties.alignment() {
+                let value = match alignment {
+                    WordParagraphAlignment::Left => "left",
+                    WordParagraphAlignment::Center => "center",
+                    WordParagraphAlignment::Right => "right",
+                    WordParagraphAlignment::Justified => "both",
+                };
+                Self::write_empty_value(xml, "w:jc", value)?;
+            }
+            xml.write_event(Event::End(BytesEnd::new("w:pPr")))?;
+        }
+
+        let font = properties.font();
+        if font.family().is_some()
+            || font.size().is_some()
+            || font.bold().is_some()
+            || font.italic().is_some()
+            || font.underline().is_some()
+            || font.baseline().is_some()
+            || font.strikethrough().is_some()
+            || font.emphasis_mark().is_some()
+            || properties.color().is_some()
+        {
+            xml.write_event(Event::Start(BytesStart::new("w:rPr")))?;
+            if let Some(family) = font.family() {
+                let mut fonts = BytesStart::new("w:rFonts");
+                match family {
+                    WordFontFamilyIntent::Literal(name) => {
+                        fonts.push_attribute(("w:ascii", name.as_str()));
+                        fonts.push_attribute(("w:hAnsi", name.as_str()));
+                        fonts.push_attribute(("w:eastAsia", name.as_str()));
+                        fonts.push_attribute(("w:cs", name.as_str()));
+                    }
+                    WordFontFamilyIntent::ThemeMajor => {
+                        fonts.push_attribute(("w:asciiTheme", "majorHAnsi"));
+                        fonts.push_attribute(("w:hAnsiTheme", "majorHAnsi"));
+                        fonts.push_attribute(("w:eastAsiaTheme", "majorEastAsia"));
+                        fonts.push_attribute(("w:cstheme", "majorBidi"));
+                    }
+                    WordFontFamilyIntent::ThemeMinor => {
+                        fonts.push_attribute(("w:asciiTheme", "minorHAnsi"));
+                        fonts.push_attribute(("w:hAnsiTheme", "minorHAnsi"));
+                        fonts.push_attribute(("w:eastAsiaTheme", "minorEastAsia"));
+                        fonts.push_attribute(("w:cstheme", "minorBidi"));
+                    }
+                }
+                xml.write_event(Event::Empty(fonts))?;
+            }
+            if let Some(bold) = font.bold() {
+                Self::write_on_off(xml, "w:b", bold)?;
+            }
+            if let Some(italic) = font.italic() {
+                Self::write_on_off(xml, "w:i", italic)?;
+            }
+            if let Some(strikethrough) = font.strikethrough() {
+                Self::write_on_off(xml, "w:strike", strikethrough)?;
+            }
+            if let Some(color) = properties.color() {
+                let mut element = BytesStart::new("w:color");
+                match color {
+                    WordColorIntent::Rgb(value) => {
+                        let value = format!("{:06X}", value.value());
+                        element.push_attribute(("w:val", value.as_str()));
+                        xml.write_event(Event::Empty(element))?;
+                    }
+                    WordColorIntent::ThemePrimary => {
+                        element.push_attribute(("w:val", "auto"));
+                        element.push_attribute(("w:themeColor", "accent1"));
+                        xml.write_event(Event::Empty(element))?;
+                    }
+                }
+            }
+            if let Some(size) = font.size() {
+                let value = size.half_points().to_string();
+                Self::write_empty_value(xml, "w:sz", value.as_str())?;
+                Self::write_empty_value(xml, "w:szCs", value.as_str())?;
+            }
+            if let Some(underline) = font.underline() {
+                let value = match underline {
+                    WordUnderlineStyle::None => "none",
+                    WordUnderlineStyle::Single => "single",
+                    WordUnderlineStyle::Words => "words",
+                    WordUnderlineStyle::Double => "double",
+                    WordUnderlineStyle::Thick => "thick",
+                    WordUnderlineStyle::Dotted => "dotted",
+                    WordUnderlineStyle::DottedHeavy => "dottedHeavy",
+                    WordUnderlineStyle::Dash => "dash",
+                    WordUnderlineStyle::DashedHeavy => "dashedHeavy",
+                    WordUnderlineStyle::DashLong => "dashLong",
+                    WordUnderlineStyle::DashLongHeavy => "dashLongHeavy",
+                    WordUnderlineStyle::DotDash => "dotDash",
+                    WordUnderlineStyle::DashDotHeavy => "dashDotHeavy",
+                    WordUnderlineStyle::DotDotDash => "dotDotDash",
+                    WordUnderlineStyle::DashDotDotHeavy => "dashDotDotHeavy",
+                    WordUnderlineStyle::Wave => "wave",
+                    WordUnderlineStyle::WavyHeavy => "wavyHeavy",
+                    WordUnderlineStyle::WavyDouble => "wavyDouble",
+                };
+                Self::write_empty_value(xml, "w:u", value)?;
+            }
+            if let Some(baseline) = font.baseline() {
+                let value = match baseline {
+                    WordBaselinePosition::Normal => "baseline",
+                    WordBaselinePosition::Superscript => "superscript",
+                    WordBaselinePosition::Subscript => "subscript",
+                };
+                Self::write_empty_value(xml, "w:vertAlign", value)?;
+            }
+            if let Some(emphasis_mark) = font.emphasis_mark() {
+                let value = match emphasis_mark {
+                    WordEmphasisMark::None => "none",
+                    WordEmphasisMark::Dot => "dot",
+                    WordEmphasisMark::Comma => "comma",
+                    WordEmphasisMark::Circle => "circle",
+                    WordEmphasisMark::UnderDot => "underDot",
+                };
+                Self::write_empty_value(xml, "w:em", value)?;
+            }
+            xml.write_event(Event::End(BytesEnd::new("w:rPr")))?;
+        }
+        xml.write_event(Event::End(BytesEnd::new("w:style")))?;
+        Ok(())
+    }
+
+    fn custom_paragraph_style_id(value: u32) -> String {
+        format!("DslParagraph{}", value + 1)
+    }
+
+    fn write_on_off<T: Write>(xml: &mut Writer<T>, name: &str, enabled: bool) -> io::Result<()> {
+        if enabled {
+            xml.write_event(Event::Empty(BytesStart::new(name)))
+        } else {
+            Self::write_empty_value(xml, name, "0")
+        }
+    }
+
+    fn write_word_theme(archive: &mut ZipWriter<W>, theme: &WordTheme) -> Result<(), EmitError> {
+        let mut xml = Writer::new(archive);
+        Self::write_declaration(&mut xml)?;
+        let mut root = BytesStart::new("a:theme");
+        root.push_attribute(("xmlns:a", DRAWINGML_NAMESPACE));
+        root.push_attribute(("name", "Word DSL Theme"));
+        xml.write_event(Event::Start(root))?;
+        xml.write_event(Event::Start(BytesStart::new("a:themeElements")))?;
+
+        let mut colors = BytesStart::new("a:clrScheme");
+        colors.push_attribute(("name", "Word DSL"));
+        xml.write_event(Event::Start(colors))?;
+        Self::write_theme_color(&mut xml, "a:dk1", theme.text_color())?;
+        Self::write_theme_color(
+            &mut xml,
+            "a:lt1",
+            crate::lir::RgbColor::from_validated(0xffffff),
+        )?;
+        Self::write_theme_color(
+            &mut xml,
+            "a:dk2",
+            crate::lir::RgbColor::from_validated(0x44546a),
+        )?;
+        Self::write_theme_color(
+            &mut xml,
+            "a:lt2",
+            crate::lir::RgbColor::from_validated(0xe7e6e6),
+        )?;
+        Self::write_theme_color(&mut xml, "a:accent1", theme.primary_color())?;
+        Self::write_theme_color(
+            &mut xml,
+            "a:accent2",
+            crate::lir::RgbColor::from_validated(0xed7d31),
+        )?;
+        Self::write_theme_color(
+            &mut xml,
+            "a:accent3",
+            crate::lir::RgbColor::from_validated(0xa5a5a5),
+        )?;
+        Self::write_theme_color(
+            &mut xml,
+            "a:accent4",
+            crate::lir::RgbColor::from_validated(0xffc000),
+        )?;
+        Self::write_theme_color(
+            &mut xml,
+            "a:accent5",
+            crate::lir::RgbColor::from_validated(0x5b9bd5),
+        )?;
+        Self::write_theme_color(
+            &mut xml,
+            "a:accent6",
+            crate::lir::RgbColor::from_validated(0x70ad47),
+        )?;
+        Self::write_theme_color(
+            &mut xml,
+            "a:hlink",
+            crate::lir::RgbColor::from_validated(0x0563c1),
+        )?;
+        Self::write_theme_color(
+            &mut xml,
+            "a:folHlink",
+            crate::lir::RgbColor::from_validated(0x954f72),
+        )?;
+        xml.write_event(Event::End(BytesEnd::new("a:clrScheme")))?;
+
+        let mut fonts = BytesStart::new("a:fontScheme");
+        fonts.push_attribute(("name", "Word DSL"));
+        xml.write_event(Event::Start(fonts))?;
+        Self::write_theme_font(&mut xml, "a:majorFont", theme.major_font())?;
+        Self::write_theme_font(&mut xml, "a:minorFont", theme.minor_font())?;
+        xml.write_event(Event::End(BytesEnd::new("a:fontScheme")))?;
+
+        let mut format = BytesStart::new("a:fmtScheme");
+        format.push_attribute(("name", "Word DSL"));
+        xml.write_event(Event::Start(format))?;
+        Self::write_theme_format_matrix(&mut xml)?;
+        xml.write_event(Event::End(BytesEnd::new("a:fmtScheme")))?;
+        xml.write_event(Event::End(BytesEnd::new("a:themeElements")))?;
+        xml.write_event(Event::End(BytesEnd::new("a:theme")))?;
+        Ok(())
+    }
+
+    fn write_theme_color<T: Write>(
+        xml: &mut Writer<T>,
+        name: &str,
+        color: crate::lir::RgbColor,
+    ) -> io::Result<()> {
+        xml.write_event(Event::Start(BytesStart::new(name)))?;
+        let value = format!("{:06X}", color.value());
+        let mut color = BytesStart::new("a:srgbClr");
+        color.push_attribute(("val", value.as_str()));
+        xml.write_event(Event::Empty(color))?;
+        xml.write_event(Event::End(BytesEnd::new(name)))
+    }
+
+    fn write_theme_font<T: Write>(
+        xml: &mut Writer<T>,
+        name: &str,
+        family: &Text,
+    ) -> io::Result<()> {
+        xml.write_event(Event::Start(BytesStart::new(name)))?;
+        for element_name in ["a:latin", "a:ea", "a:cs"] {
+            let mut element = BytesStart::new(element_name);
+            element.push_attribute(("typeface", family.as_str()));
+            xml.write_event(Event::Empty(element))?;
+        }
+        xml.write_event(Event::End(BytesEnd::new(name)))
+    }
+
+    fn write_theme_format_matrix<T: Write>(xml: &mut Writer<T>) -> io::Result<()> {
+        xml.write_event(Event::Start(BytesStart::new("a:fillStyleLst")))?;
+        for _ in 0..3 {
+            Self::write_theme_placeholder_fill(xml)?;
+        }
+        xml.write_event(Event::End(BytesEnd::new("a:fillStyleLst")))?;
+
+        xml.write_event(Event::Start(BytesStart::new("a:lnStyleLst")))?;
+        for width in ["6350", "12700", "19050"] {
+            let mut line = BytesStart::new("a:ln");
+            line.push_attribute(("w", width));
+            line.push_attribute(("cap", "flat"));
+            line.push_attribute(("cmpd", "sng"));
+            line.push_attribute(("algn", "ctr"));
+            xml.write_event(Event::Start(line))?;
+            Self::write_theme_placeholder_fill(xml)?;
+            let mut dash = BytesStart::new("a:prstDash");
+            dash.push_attribute(("val", "solid"));
+            xml.write_event(Event::Empty(dash))?;
+            let mut join = BytesStart::new("a:miter");
+            join.push_attribute(("lim", "800000"));
+            xml.write_event(Event::Empty(join))?;
+            xml.write_event(Event::End(BytesEnd::new("a:ln")))?;
+        }
+        xml.write_event(Event::End(BytesEnd::new("a:lnStyleLst")))?;
+
+        xml.write_event(Event::Start(BytesStart::new("a:effectStyleLst")))?;
+        for _ in 0..3 {
+            xml.write_event(Event::Start(BytesStart::new("a:effectStyle")))?;
+            xml.write_event(Event::Empty(BytesStart::new("a:effectLst")))?;
+            xml.write_event(Event::End(BytesEnd::new("a:effectStyle")))?;
+        }
+        xml.write_event(Event::End(BytesEnd::new("a:effectStyleLst")))?;
+
+        xml.write_event(Event::Start(BytesStart::new("a:bgFillStyleLst")))?;
+        for _ in 0..3 {
+            Self::write_theme_placeholder_fill(xml)?;
+        }
+        xml.write_event(Event::End(BytesEnd::new("a:bgFillStyleLst")))
+    }
+
+    fn write_theme_placeholder_fill<T: Write>(xml: &mut Writer<T>) -> io::Result<()> {
+        xml.write_event(Event::Start(BytesStart::new("a:solidFill")))?;
+        let mut color = BytesStart::new("a:schemeClr");
+        color.push_attribute(("val", "phClr"));
+        xml.write_event(Event::Empty(color))?;
+        xml.write_event(Event::End(BytesEnd::new("a:solidFill")))
     }
 
     fn write_word_numbering(

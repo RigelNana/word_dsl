@@ -393,6 +393,24 @@ LinkTarget =
 
 Hyperlink 是语义 wrapper。批注和书签仍使用独立 range，不依赖 wrapper 嵌套。
 
+当前可执行 inline-formatting slice 先使用六个更窄的 typed wrapper（`Strong`、`Emphasis`、`Underline`、`Superscript`、`Subscript`、`Strikethrough`）承载嵌套 inline sequence 和 source origin。它们在 HIR → MIR 时统一折叠为 run properties；完整模型收敛到上面的 `StyledSpan.direct: CharacterProperties`，而不是长期维持平行的格式节点族。
+
+```text
+CharacterProperties {
+    bold: Optional<bool>,
+    italic: Optional<bool>,
+    underline: Optional<UnderlineIntent>,
+    baseline: Optional<BaselinePosition>,
+    strikethrough: Optional<bool>,
+    emphasis_mark: Optional<EmphasisMark>,
+}
+
+BaselinePosition = Normal | Superscript | Subscript
+EmphasisMark = None | Dot | Comma | Circle | UnderDot
+```
+
+`UnderlineIntent` 保留 Word 支持的 `none`、single/words/double/thick、dot/dash、wave 及 heavy 变体；不得在 HIR 中压成一个布尔值。inline `__...__` 只是 `Single` 的便捷写法，样式属性仍可选择完整枚举。上下标共享一个 `BaselinePosition`，从类型上排除同一 run 同时为 superscript 和 subscript。
+
 ### 5.6 List
 
 ```text
@@ -895,6 +913,8 @@ TextAtom {
 }
 ```
 
+当前可执行 MIR 使用等价的紧凑 `RunProperties`：`bold: bool`、`italic: bool`、`underline: bool`、`baseline: Optional<BaselinePosition>`、`strikethrough: bool`。这是现有 inline sugar 的直接格式闭环；样式定义仍保存完整 `UnderlineIntent` 与 `EmphasisMark` 枚举。MIR → LIR 不恢复定界符，只复制 typed properties；emitter 按 `w:rPr` schema 顺序写 `w:b`、`w:i`、`w:strike`、`w:u`、`w:vertAlign`。
+
 相邻 TextAtom 只有在以下条件都相同时才允许合并：
 
 - effective run properties；
@@ -1007,6 +1027,17 @@ WordStyleCatalog {
 - 可选 effective properties cache；
 - 是否为内置样式；
 - locale-sensitive built-in name。
+
+当前 v0.8 narrow slice 先实现上述 definition plane 的可执行最小闭环：
+
+- Surface 接受顶层单例 `theme` 与具名 `style <name>: paragraph` 声明；Core 以固定 property schema 校验值，并把 `styles.<name>` 解析成 `ParagraphStyleId`，不把样式名作为普通字符串向后传递。
+- Core/HIR 保留 literal font/color 与 `theme.fonts.major|minor`、`theme.primary` 的区别；MIR `WordStyleCatalog` 同时持有 built-in heading 需求、可选 theme 与按声明序排列的 paragraph style。
+- MIR → LIR 把长度转换为 twips、字号转换为 half-points，并为自定义样式分配稳定 `WordParagraphStyleId`；正文 paragraph 只携带 built-in/custom typed style reference。
+- LIR package 仅在需要时建立 theme/styles part、content type 和 main-document relationship；emitter 把 theme intent 映射到 DrawingML slots，把样式属性按 `w:style` 的 `w:pPr`/`w:rPr` schema 顺序写出。
+- 本切片的 `based_on` 固定为 Normal；custom inheritance graph、`next`/`link` handle、effective-properties cache、character/table/numbering style arena 仍属于后续能力，不能由本切片的简化结构推断为已实现。
+- paragraph style 的 `font` property 已覆盖 literal/theme font family、正 half-point size、bold/italic、18 个 `ST_Underline` 值、baseline/strikethrough 与 5 个 `ST_Em` 值。LIR emitter 将它们分别写为 `w:rFonts`、`w:sz`/`w:szCs`、`w:b`/`w:i`、`w:u`、`w:vertAlign`、`w:strike` 与 `w:em`，并遵守 `CT_RPr` 子元素顺序。
+- inline `__text__`、`^text^`、`~text~`、`~~text~~` 分别降级为 single underline、superscript、subscript 和 single strikethrough 的直接 run properties；它们可与 `**bold**`、`*italic*` 嵌套组合。当前没有把这些 direct properties 提升成持久化 character style。
+
 
 ### 11.2 NumberingCatalog
 

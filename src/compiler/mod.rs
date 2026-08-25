@@ -81,8 +81,10 @@ impl Compiler {
             )));
         };
         let metadata = parse.metadata().collect();
+        let themes = parse.themes().collect();
+        let styles = parse.styles().collect();
 
-        let core = match SurfaceDesugar::new(document, metadata).lower() {
+        let core = match SurfaceDesugar::new(document, metadata, themes, styles).lower() {
             Ok(core) => core,
             Err(diagnostics) => {
                 return Err(BuildError::InvalidSource(BuildFailure::new(

@@ -156,6 +156,44 @@ fn table_expression_is_lossless_and_exposes_nested_lists() {
 }
 
 #[test]
+fn image_expression_is_lossless_and_exposes_typed_named_arguments() {
+    let source = concat!(
+        "document {\r\n",
+        "  image ( // inline resource\r\n",
+        "    source : \"assets/logo.png\",\r\n",
+        "    size : ( width : 40mm, height : 20mm, ),\r\n",
+        "    alt : \"公司标志\",\r\n",
+        "  )\r\n",
+        "}\r\n",
+    );
+    let parse = Parse::new(source);
+
+    assert!(parse.diagnostics().is_empty());
+    assert_eq!(parse.syntax().text().to_string(), source);
+    let document = parse.document().expect("valid source has a document");
+    let Some(Block::Image(image)) = document.blocks().next() else {
+        panic!("document block was not an image");
+    };
+    let arguments: Vec<_> = image.arguments().collect();
+    assert_eq!(
+        arguments
+            .iter()
+            .map(|argument| argument.name().expect("argument name").text().to_string())
+            .collect::<Vec<_>>(),
+        ["source", "size", "alt"]
+    );
+    let dimensions: Vec<_> = arguments[1]
+        .value()
+        .expect("size value")
+        .record()
+        .expect("size record")
+        .arguments()
+        .map(|argument| argument.name().expect("dimension name").text().to_string())
+        .collect();
+    assert_eq!(dimensions, ["width", "height"]);
+}
+
+#[test]
 fn empty_list_items_report_exact_syntax_errors_losslessly() {
     let source = "- \nlist(kind: ordered) {\n  item []\n}\n";
     let parse = Parse::new(source);

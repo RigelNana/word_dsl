@@ -28,6 +28,7 @@ enum MarkupLine {
     OrderedListItem,
     List,
     Table,
+    Image,
     Item,
     CloseDocument,
     Other,
@@ -147,6 +148,7 @@ impl<'source, 'tokens> Parser<'source, 'tokens> {
                 }
                 MarkupLine::List => self.parse_explicit_list(),
                 MarkupLine::Table => self.parse_table(),
+                MarkupLine::Image => self.parse_image(),
                 MarkupLine::Comment | MarkupLine::Blank => self.consume_layout_line(),
                 MarkupLine::CloseDocument if explicit => {
                     self.eat_horizontal_whitespace();
@@ -203,6 +205,15 @@ impl<'source, 'tokens> Parser<'source, 'tokens> {
         self.start(SyntaxKind::Table);
         self.eat_horizontal_whitespace();
         self.expect(SyntaxKind::TableKeyword);
+        self.eat_horizontal_whitespace();
+        self.parse_argument_list();
+        self.finish();
+    }
+
+    fn parse_image(&mut self) {
+        self.start(SyntaxKind::Image);
+        self.eat_horizontal_whitespace();
+        self.expect(SyntaxKind::ImageKeyword);
         self.eat_horizontal_whitespace();
         self.parse_argument_list();
         self.finish();
@@ -337,6 +348,7 @@ impl<'source, 'tokens> Parser<'source, 'tokens> {
         }
         match self.current_kind() {
             Some(SyntaxKind::LeftBracket) => self.parse_list_expression(),
+            Some(SyntaxKind::LeftParen) => self.parse_record_expression(),
             Some(
                 SyntaxKind::StringLiteral
                 | SyntaxKind::LengthLiteral
@@ -376,6 +388,26 @@ impl<'source, 'tokens> Parser<'source, 'tokens> {
             }
         }
         self.expect(SyntaxKind::RightBracket);
+        self.finish();
+    }
+
+    fn parse_record_expression(&mut self) {
+        self.start(SyntaxKind::RecordExpression);
+        self.expect(SyntaxKind::LeftParen);
+        self.eat_expression_layout();
+        while !self.at_end() && !self.at(SyntaxKind::RightParen) {
+            self.parse_named_argument();
+            self.eat_expression_layout();
+            if self.at(SyntaxKind::Comma) {
+                self.bump();
+                self.eat_expression_layout();
+            } else if !self.at_end() && !self.at(SyntaxKind::RightParen) {
+                self.unexpected_current();
+                self.bump();
+                self.eat_expression_layout();
+            }
+        }
+        self.expect(SyntaxKind::RightParen);
         self.finish();
     }
 
@@ -591,6 +623,7 @@ impl<'source, 'tokens> Parser<'source, 'tokens> {
             Some(SyntaxKind::ListKeyword) => MarkupLine::List,
             Some(SyntaxKind::ItemKeyword) => MarkupLine::Item,
             Some(SyntaxKind::TableKeyword) => MarkupLine::Table,
+            Some(SyntaxKind::ImageKeyword) => MarkupLine::Image,
             Some(SyntaxKind::RightBrace) => MarkupLine::CloseDocument,
             None => MarkupLine::End,
             Some(_) => MarkupLine::Other,

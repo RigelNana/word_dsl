@@ -35,6 +35,20 @@ pub enum DiagnosticCode {
     TableColumnMismatch,
     /// A string literal contained an invalid escape.
     InvalidStringEscape,
+    /// A required inline-image argument was absent.
+    MissingImageArgument,
+    /// An inline-image argument appeared more than once.
+    DuplicateImageArgument,
+    /// An inline-image argument belongs to a later unsupported capability slice.
+    UnsupportedImageArgument,
+    /// An inline-image argument had the wrong value shape.
+    InvalidImageArgument,
+    /// An inline image used a zero, negative, unsupported, or overflowing dimension.
+    InvalidImageSize,
+    /// An injected asset store could not load an image source.
+    AssetLoadFailed,
+    /// Loaded image bytes were neither a supported PNG nor JPEG.
+    UnsupportedImageFormat,
     /// A compiler invariant failed without writing output.
     InternalInvariant,
 }
@@ -43,22 +57,29 @@ impl DiagnosticCode {
     /// Returns the stable textual code used by CLI and JSON diagnostics.
     pub const fn as_str(self) -> &'static str {
         match self {
-            Self::ExpectedSyntax => "WDSL0001",
-            Self::UnexpectedSyntax => "WDSL0002",
-            Self::SourceTooLarge => "WDSL0003",
-            Self::InvalidXmlCharacter => "WDSL0004",
-            Self::InvalidHeadingLevel => "WDSL0005",
-            Self::InvalidListKind => "WDSL0006",
-            Self::InvalidListStart => "WDSL0007",
-            Self::MissingTableArgument => "WDSL0008",
-            Self::DuplicateTableArgument => "WDSL0009",
-            Self::UnsupportedTableArgument => "WDSL0010",
-            Self::InvalidTableArgument => "WDSL0011",
-            Self::InvalidTableWidth => "WDSL0012",
-            Self::EmptyTableColumns => "WDSL0013",
-            Self::TableColumnMismatch => "WDSL0014",
-            Self::InvalidStringEscape => "WDSL0015",
-            Self::InternalInvariant => "WDSL9001",
+            Self::ExpectedSyntax => "WD1001",
+            Self::UnexpectedSyntax => "WD1002",
+            Self::SourceTooLarge => "WD1003",
+            Self::InvalidStringEscape => "WD1101",
+            Self::InvalidHeadingLevel => "WD1102",
+            Self::InvalidListKind => "WD1103",
+            Self::InvalidListStart => "WD1104",
+            Self::MissingTableArgument => "WD1110",
+            Self::DuplicateTableArgument => "WD1111",
+            Self::InvalidTableArgument => "WD1112",
+            Self::InvalidTableWidth => "WD1113",
+            Self::EmptyTableColumns => "WD1114",
+            Self::TableColumnMismatch => "WD1115",
+            Self::UnsupportedTableArgument => "WD4001",
+            Self::MissingImageArgument => "WD1120",
+            Self::DuplicateImageArgument => "WD1121",
+            Self::InvalidImageArgument => "WD1122",
+            Self::InvalidImageSize => "WD1123",
+            Self::AssetLoadFailed => "WD3001",
+            Self::UnsupportedImageArgument => "WD4002",
+            Self::UnsupportedImageFormat => "WD4003",
+            Self::InvalidXmlCharacter => "WD5001",
+            Self::InternalInvariant => "WD6001",
         }
     }
 }
@@ -240,6 +261,72 @@ impl Diagnostic {
     /// Returns the human-readable error message.
     pub fn message(&self) -> &str {
         &self.message
+    }
+
+    pub(crate) fn missing_image_argument(name: &str, primary_span: SourceSpan) -> Self {
+        Self {
+            code: DiagnosticCode::MissingImageArgument,
+            message: format!("image requires `{name}`"),
+            primary_span,
+        }
+    }
+
+    pub(crate) fn duplicate_image_argument(name: &str, primary_span: SourceSpan) -> Self {
+        Self {
+            code: DiagnosticCode::DuplicateImageArgument,
+            message: format!("image argument `{name}` may appear only once"),
+            primary_span,
+        }
+    }
+
+    pub(crate) fn unsupported_image_argument(name: &str, primary_span: SourceSpan) -> Self {
+        Self {
+            code: DiagnosticCode::UnsupportedImageArgument,
+            message: format!("image argument `{name}` is not supported by inline images"),
+            primary_span,
+        }
+    }
+
+    pub(crate) fn invalid_image_argument(
+        name: &str,
+        expected: &str,
+        primary_span: SourceSpan,
+    ) -> Self {
+        Self {
+            code: DiagnosticCode::InvalidImageArgument,
+            message: format!("image argument `{name}` must be {expected}"),
+            primary_span,
+        }
+    }
+
+    pub(crate) fn invalid_image_size(
+        dimension: &str,
+        found: &str,
+        primary_span: SourceSpan,
+    ) -> Self {
+        Self {
+            code: DiagnosticCode::InvalidImageSize,
+            message: format!(
+                "image {dimension} must be a positive absolute `pt`, `mm`, `cm`, or `in` length representable in EMU, found `{found}`"
+            ),
+            primary_span,
+        }
+    }
+
+    pub(crate) fn asset_load_failed(source: &str, detail: &str, primary_span: SourceSpan) -> Self {
+        Self {
+            code: DiagnosticCode::AssetLoadFailed,
+            message: format!("failed to load image asset `{source}`: {detail}"),
+            primary_span,
+        }
+    }
+
+    pub(crate) fn unsupported_image_format(source: &str, primary_span: SourceSpan) -> Self {
+        Self {
+            code: DiagnosticCode::UnsupportedImageFormat,
+            message: format!("image asset `{source}` must contain PNG or JPEG bytes"),
+            primary_span,
+        }
     }
 
     /// Returns the primary source range.

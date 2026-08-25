@@ -32,6 +32,7 @@ pub(crate) enum Block {
     Heading(Heading),
     List(ListBlock),
     Table(Table),
+    Image(Image),
     Prose(ProseParagraph),
 }
 
@@ -42,6 +43,7 @@ impl Block {
             SyntaxKind::Heading => Some(Self::Heading(Heading { syntax })),
             SyntaxKind::List => Some(Self::List(ListBlock { syntax })),
             SyntaxKind::Table => Some(Self::Table(Table { syntax })),
+            SyntaxKind::Image => Some(Self::Image(Image { syntax })),
             SyntaxKind::ProseParagraph => Some(Self::Prose(ProseParagraph { syntax })),
             _ => None,
         }
@@ -193,6 +195,24 @@ impl Table {
     }
 }
 
+pub(crate) struct Image {
+    syntax: SyntaxNode,
+}
+
+impl Image {
+    pub(crate) fn arguments(&self) -> impl Iterator<Item = NamedArgument> + '_ {
+        self.syntax
+            .children()
+            .find(|child| child.kind() == SyntaxKind::ArgumentList)
+            .into_iter()
+            .flat_map(|arguments| arguments.children().filter_map(NamedArgument::cast))
+    }
+
+    pub(crate) fn origin(&self) -> SourceSpan {
+        SourceSpan::from_range(self.syntax.text_range())
+    }
+}
+
 pub(crate) struct NamedArgument {
     syntax: SyntaxNode,
 }
@@ -254,6 +274,10 @@ impl Expression {
         self.syntax.children().find_map(ListExpression::cast)
     }
 
+    pub(crate) fn record(&self) -> Option<RecordExpression> {
+        self.syntax.children().find_map(RecordExpression::cast)
+    }
+
     pub(crate) fn origin(&self) -> SourceSpan {
         SourceSpan::from_range(self.syntax.text_range())
     }
@@ -270,6 +294,24 @@ impl ListExpression {
 
     pub(crate) fn items(&self) -> impl Iterator<Item = Expression> + '_ {
         self.syntax.children().filter_map(Expression::cast)
+    }
+
+    pub(crate) fn origin(&self) -> SourceSpan {
+        SourceSpan::from_range(self.syntax.text_range())
+    }
+}
+
+pub(crate) struct RecordExpression {
+    syntax: SyntaxNode,
+}
+
+impl RecordExpression {
+    fn cast(syntax: SyntaxNode) -> Option<Self> {
+        (syntax.kind() == SyntaxKind::RecordExpression).then_some(Self { syntax })
+    }
+
+    pub(crate) fn arguments(&self) -> impl Iterator<Item = NamedArgument> + '_ {
+        self.syntax.children().filter_map(NamedArgument::cast)
     }
 
     pub(crate) fn origin(&self) -> SourceSpan {

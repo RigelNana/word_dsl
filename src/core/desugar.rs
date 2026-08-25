@@ -6,8 +6,8 @@ use crate::source::{
 use crate::syntax;
 
 use super::{
-    Block, Document, Heading, Inline, InlineSequence, Length, LengthUnit, ListBlock, ListItem,
-    ListKind, ListStart, OutlineLevel, Paragraph, Section, Table, TableCell, TableRow,
+    Block, Document, Heading, Image, Inline, InlineSequence, Length, LengthUnit, ListBlock,
+    ListItem, ListKind, ListStart, OutlineLevel, Paragraph, Section, Table, TableCell, TableRow,
     TextFragment,
 };
 
@@ -45,6 +45,10 @@ impl SurfaceDesugar {
                 syntax::Block::Table(table) => match Self::lower_table(table) {
                     Ok(table) => blocks.push(Block::Table(table)),
                     Err(mut table_diagnostics) => diagnostics.append(&mut table_diagnostics),
+                },
+                syntax::Block::Image(image) => match Self::lower_image(image) {
+                    Ok(image) => blocks.push(Block::Image(image)),
+                    Err(mut image_diagnostics) => diagnostics.append(&mut image_diagnostics),
                 },
                 syntax::Block::Prose(paragraph) => {
                     blocks.push(Block::Paragraph(Self::lower_prose_paragraph(paragraph)));
@@ -246,6 +250,257 @@ impl SurfaceDesugar {
         }
     }
 
+    fn lower_image(image: syntax::Image) -> Result<Image, Vec<Diagnostic>> {
+        let origin = image.origin();
+        let mut source = None;
+        let mut size = None;
+        let mut alt = None;
+        let mut diagnostics = Vec::new();
+
+        for argument in image.arguments() {
+            let argument_origin = argument.origin();
+            let Some(name_token) = argument.name() else {
+                diagnostics.push(Diagnostic::internal_invariant(
+                    "parsed image argument has no name",
+                    argument_origin,
+                ));
+                continue;
+            };
+            let name = name_token.text();
+            let Some(value) = argument.value() else {
+                diagnostics.push(Diagnostic::internal_invariant(
+                    "parsed image argument has no value",
+                    argument_origin,
+                ));
+                continue;
+            };
+            let slot = match name {
+                "source" => &mut source,
+                "size" => &mut size,
+                "alt" => &mut alt,
+                unsupported => {
+                    diagnostics.push(Diagnostic::unsupported_image_argument(
+                        unsupported,
+                        SourceSpan::from_range(name_token.text_range()),
+                    ));
+                    continue;
+                }
+            };
+            if slot.is_some() {
+                diagnostics.push(Diagnostic::duplicate_image_argument(
+                    name,
+                    SourceSpan::from_range(name_token.text_range()),
+                ));
+            } else {
+                *slot = Some(value);
+            }
+        }
+
+        let parsed_source = match source {
+            Some(value) => match Self::lower_image_string(value, "source") {
+                Ok(value) if value.0.is_empty() => {
+                    diagnostics.push(Diagnostic::invalid_image_argument(
+                        "source",
+                        "a non-empty string",
+                        value.2,
+                    ));
+                    None
+                }
+                Ok(value) => Some(value),
+                Err(diagnostic) => {
+                    diagnostics.push(diagnostic);
+                    None
+                }
+            },
+            None => {
+                diagnostics.push(Diagnostic::missing_image_argument("source", origin));
+                None
+            }
+        };
+        let parsed_size = match size {
+            Some(value) => match Self::lower_image_size(value) {
+                Ok(value) => Some(value),
+                Err(mut errors) => {
+                    diagnostics.append(&mut errors);
+                    None
+                }
+            },
+            None => {
+                diagnostics.push(Diagnostic::missing_image_argument("size", origin));
+                None
+            }
+        };
+        let parsed_alt = match alt {
+            Some(value) => match Self::lower_image_string(value, "alt") {
+                Ok((text, provenance, token_origin)) => {
+                    Some(TextFragment::from_source(text, provenance, token_origin))
+                }
+                Err(diagnostic) => {
+                    diagnostics.push(diagnostic);
+                    None
+                }
+            },
+            None => {
+                diagnostics.push(Diagnostic::missing_image_argument("alt", origin));
+                None
+            }
+        };
+
+        match (
+            parsed_source,
+            parsed_size,
+            parsed_alt,
+            diagnostics.is_empty(),
+        ) {
+            (Some((source, _, source_origin)), Some((width, height)), Some(alt_text), true) => Ok(
+                Image::new(source, source_origin, width, height, alt_text, origin),
+            ),
+            _ => Err(diagnostics),
+        }
+    }
+
+    fn lower_image_string(
+        expression: syntax::Expression,
+        name: &str,
+    ) -> Result<(String, TextProvenance, SourceSpan), Diagnostic> {
+        let origin = expression.origin();
+        if expression.is_negative() || expression.list().is_some() || expression.record().is_some()
+        {
+            return Err(Diagnostic::invalid_image_argument(name, "a string", origin));
+        }
+        let Some(token) = expression.scalar_token() else {
+            return Err(Diagnostic::invalid_image_argument(name, "a string", origin));
+        };
+        if token.kind() != syntax::SyntaxKind::StringLiteral {
+            return Err(Diagnostic::invalid_image_argument(name, "a string", origin));
+        }
+        let token_origin = SourceSpan::from_range(token.text_range());
+        let (text, provenance) = Self::decode_string_literal(token.text(), token_origin)?;
+        Ok((text, provenance, token_origin))
+    }
+
+    fn lower_image_size(
+        expression: syntax::Expression,
+    ) -> Result<(Length, Length), Vec<Diagnostic>> {
+        let origin = expression.origin();
+        let Some(record) = expression.record() else {
+            return Err(vec![Diagnostic::invalid_image_argument(
+                "size",
+                "a `(width: length, height: length)` record",
+                origin,
+            )]);
+        };
+        let mut width = None;
+        let mut height = None;
+        let mut diagnostics = Vec::new();
+        for argument in record.arguments() {
+            let argument_origin = argument.origin();
+            let Some(name_token) = argument.name() else {
+                diagnostics.push(Diagnostic::internal_invariant(
+                    "parsed image size entry has no name",
+                    argument_origin,
+                ));
+                continue;
+            };
+            let name = name_token.text();
+            let Some(value) = argument.value() else {
+                diagnostics.push(Diagnostic::internal_invariant(
+                    "parsed image size entry has no value",
+                    argument_origin,
+                ));
+                continue;
+            };
+            let slot = match name {
+                "width" => &mut width,
+                "height" => &mut height,
+                unsupported => {
+                    diagnostics.push(Diagnostic::unsupported_image_argument(
+                        &format!("size.{unsupported}"),
+                        SourceSpan::from_range(name_token.text_range()),
+                    ));
+                    continue;
+                }
+            };
+            if slot.is_some() {
+                diagnostics.push(Diagnostic::duplicate_image_argument(
+                    &format!("size.{name}"),
+                    SourceSpan::from_range(name_token.text_range()),
+                ));
+            } else {
+                *slot = Some(value);
+            }
+        }
+        let width = match width {
+            Some(value) => match Self::lower_image_dimension(value, "width") {
+                Ok(value) => Some(value),
+                Err(diagnostic) => {
+                    diagnostics.push(diagnostic);
+                    None
+                }
+            },
+            None => {
+                diagnostics.push(Diagnostic::missing_image_argument(
+                    "size.width",
+                    record.origin(),
+                ));
+                None
+            }
+        };
+        let height = match height {
+            Some(value) => match Self::lower_image_dimension(value, "height") {
+                Ok(value) => Some(value),
+                Err(diagnostic) => {
+                    diagnostics.push(diagnostic);
+                    None
+                }
+            },
+            None => {
+                diagnostics.push(Diagnostic::missing_image_argument(
+                    "size.height",
+                    record.origin(),
+                ));
+                None
+            }
+        };
+        match (width, height, diagnostics.is_empty()) {
+            (Some(width), Some(height), true) => Ok((width, height)),
+            _ => Err(diagnostics),
+        }
+    }
+
+    fn lower_image_dimension(
+        expression: syntax::Expression,
+        dimension: &str,
+    ) -> Result<Length, Diagnostic> {
+        let origin = expression.origin();
+        let Some(token) = expression.scalar_token() else {
+            return Err(Diagnostic::invalid_image_size(
+                dimension,
+                "<non-scalar>",
+                origin,
+            ));
+        };
+        let raw = token.text();
+        if expression.is_negative() || token.kind() != syntax::SyntaxKind::LengthLiteral {
+            let found = if expression.is_negative() {
+                format!("-{raw}")
+            } else {
+                raw.to_owned()
+            };
+            return Err(Diagnostic::invalid_image_size(dimension, &found, origin));
+        }
+        let Some((number, unit)) = Self::split_absolute_length(raw) else {
+            return Err(Diagnostic::invalid_image_size(dimension, raw, origin));
+        };
+        let Some((numerator, denominator)) = Self::parse_positive_decimal(number) else {
+            return Err(Diagnostic::invalid_image_size(dimension, raw, origin));
+        };
+        if Self::length_to_emu(numerator, denominator, unit).is_none() {
+            return Err(Diagnostic::invalid_image_size(dimension, raw, origin));
+        }
+        Ok(Length::new(numerator, denominator, unit))
+    }
+
     fn lower_table_columns(expression: syntax::Expression) -> Result<Vec<Length>, Vec<Diagnostic>> {
         let origin = expression.origin();
         let Some(list) = expression.list() else {
@@ -301,15 +556,7 @@ impl SurfaceDesugar {
             };
             return Err(Diagnostic::invalid_table_width(&found, origin));
         }
-        let (number, unit) = if let Some(number) = raw.strip_suffix("pt") {
-            (number, LengthUnit::Points)
-        } else if let Some(number) = raw.strip_suffix("mm") {
-            (number, LengthUnit::Millimeters)
-        } else if let Some(number) = raw.strip_suffix("cm") {
-            (number, LengthUnit::Centimeters)
-        } else if let Some(number) = raw.strip_suffix("in") {
-            (number, LengthUnit::Inches)
-        } else {
+        let Some((number, unit)) = Self::split_absolute_length(raw) else {
             return Err(Diagnostic::invalid_table_width(raw, origin));
         };
         let Some((numerator, denominator)) = Self::parse_positive_decimal(number) else {
@@ -319,6 +566,19 @@ impl SurfaceDesugar {
             return Err(Diagnostic::invalid_table_width(raw, origin));
         }
         Ok(Length::new(numerator, denominator, unit))
+    }
+
+    fn split_absolute_length(raw: &str) -> Option<(&str, LengthUnit)> {
+        if let Some(number) = raw.strip_suffix("pt") {
+            Some((number, LengthUnit::Points))
+        } else if let Some(number) = raw.strip_suffix("mm") {
+            Some((number, LengthUnit::Millimeters))
+        } else if let Some(number) = raw.strip_suffix("cm") {
+            Some((number, LengthUnit::Centimeters))
+        } else {
+            raw.strip_suffix("in")
+                .map(|number| (number, LengthUnit::Inches))
+        }
     }
 
     fn parse_positive_decimal(raw: &str) -> Option<(u128, u128)> {
@@ -341,14 +601,37 @@ impl SurfaceDesugar {
             LengthUnit::Centimeters => (72_000, 127),
             LengthUnit::Inches => (1_440, 1),
         };
+        let rounded =
+            Self::round_scaled(numerator, denominator, factor_numerator, factor_denominator)?;
+        let rounded = u32::try_from(rounded).ok()?;
+        (rounded > 0).then_some(rounded)
+    }
+
+    fn length_to_emu(numerator: u128, denominator: u128, unit: LengthUnit) -> Option<i64> {
+        const MAX_POSITIVE_COORDINATE: u128 = 27_273_042_316_900;
+        let factor = match unit {
+            LengthUnit::Points => 12_700_u128,
+            LengthUnit::Millimeters => 36_000,
+            LengthUnit::Centimeters => 360_000,
+            LengthUnit::Inches => 914_400,
+        };
+        let rounded = Self::round_scaled(numerator, denominator, factor, 1)?;
+        (rounded > 0 && rounded <= MAX_POSITIVE_COORDINATE)
+            .then(|| i64::try_from(rounded).ok())
+            .flatten()
+    }
+
+    fn round_scaled(
+        numerator: u128,
+        denominator: u128,
+        factor_numerator: u128,
+        factor_denominator: u128,
+    ) -> Option<u128> {
         let scaled_numerator = numerator.checked_mul(factor_numerator)?;
         let scaled_denominator = denominator.checked_mul(factor_denominator)?;
         let whole = scaled_numerator / scaled_denominator;
         let remainder = scaled_numerator % scaled_denominator;
-        let rounded = whole
-            .checked_add((remainder >= scaled_denominator / 2 + scaled_denominator % 2) as u128)?;
-        let rounded = u32::try_from(rounded).ok()?;
-        (rounded > 0).then_some(rounded)
+        whole.checked_add((remainder >= scaled_denominator / 2 + scaled_denominator % 2) as u128)
     }
 
     fn lower_table_rows(

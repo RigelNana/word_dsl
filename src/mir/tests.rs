@@ -1,3 +1,6 @@
+use std::convert::Infallible;
+
+use crate::asset::AssetStore;
 use crate::core::SurfaceDesugar;
 use crate::hir::{self, Block, CoreLower, ListKind, ParagraphRole};
 use crate::source::{HeadingSyntaxOrigin, ListSyntaxOrigin, ParagraphSyntaxOrigin};
@@ -8,7 +11,7 @@ use super::{Block as MirBlock, BuiltinParagraphStyle, HirLower};
 #[test]
 fn heading_role_normalizes_to_mir_paragraph_properties() {
     let hir = lower_hir("## Typed heading\n");
-    let (paragraphs, _, _, _) = hir.into_parts();
+    let (paragraphs, _, _, _, _) = hir.into_parts();
     let Block::Paragraph(paragraph) = paragraphs
         .into_iter()
         .next()
@@ -26,8 +29,8 @@ fn heading_role_normalizes_to_mir_paragraph_properties() {
         ParagraphSyntaxOrigin::Heading(HeadingSyntaxOrigin::Markdown)
     );
 
-    let mir = HirLower::new(lower_hir("## Typed heading\n")).lower();
-    let (section, styles, _, _, _) = mir.into_parts();
+    let mir = lower_mir("## Typed heading\n");
+    let (section, styles, _, _, _, _) = mir.into_parts();
     assert!(styles.includes_headings());
     let (story, _) = section.into_parts();
     let (_, properties, _, _) = story
@@ -51,7 +54,7 @@ fn heading_role_normalizes_to_mir_paragraph_properties() {
 #[test]
 fn hir_lists_lower_to_numbered_mir_paragraphs_and_catalogs() {
     let hir = lower_hir("- first\n- second\n3. third\n1. fourth\n");
-    let (blocks, _, _, _) = hir.into_parts();
+    let (blocks, _, _, _, _) = hir.into_parts();
     assert_eq!(blocks.len(), 2);
     let Block::List(unordered) = blocks.into_iter().next().expect("unordered HIR list") else {
         panic!("first HIR block was not a list");
@@ -62,8 +65,8 @@ fn hir_lists_lower_to_numbered_mir_paragraphs_and_catalogs() {
     assert_eq!(items.len(), 2);
     assert_eq!(syntax, ListSyntaxOrigin::Markdown);
 
-    let mir = HirLower::new(lower_hir("- first\n- second\n3. third\n1. fourth\n")).lower();
-    let (section, _, numbering, _, _) = mir.into_parts();
+    let mir = lower_mir("- first\n- second\n3. third\n1. fourth\n");
+    let (section, _, numbering, _, _, _) = mir.into_parts();
     let (definitions, instances) = numbering.into_parts();
     assert_eq!(definitions.len(), 2);
     assert_eq!(instances.len(), 2);
@@ -105,7 +108,7 @@ fn fixed_table_keeps_hir_semantics_and_builds_complete_mir_grid() {
         "paragraph [after]\n",
     );
     let hir = lower_hir(source);
-    let (hir_blocks, _, _, _) = hir.into_parts();
+    let (hir_blocks, _, _, _, _) = hir.into_parts();
     assert_eq!(hir_blocks.len(), 3);
     let crate::hir::Block::Table(hir_table) =
         hir_blocks.into_iter().nth(1).expect("middle HIR block")
@@ -119,8 +122,8 @@ fn fixed_table_keeps_hir_semantics_and_builds_complete_mir_grid() {
         (1, 1, crate::hir::LengthUnit::Inches)
     );
 
-    let mir = HirLower::new(lower_hir(source)).lower();
-    let (section, styles, numbering, _, _) = mir.into_parts();
+    let mir = lower_mir(source);
+    let (section, styles, numbering, _, _, _) = mir.into_parts();
     assert!(!styles.includes_headings());
     assert!(numbering.into_parts().0.is_empty());
     let (story, _) = section.into_parts();
@@ -159,4 +162,20 @@ fn lower_hir(source: &str) -> hir::Document {
         .lower()
         .expect("valid heading desugars");
     CoreLower::new(core).lower()
+}
+
+fn lower_mir(source: &str) -> super::Document {
+    HirLower::new(lower_hir(source))
+        .lower(&NoAssets)
+        .expect("source without images does not load assets")
+}
+
+struct NoAssets;
+
+impl AssetStore for NoAssets {
+    type Error = Infallible;
+
+    fn load(&self, key: &str) -> Result<Vec<u8>, Self::Error> {
+        unreachable!("source without images requested asset {key:?}")
+    }
 }

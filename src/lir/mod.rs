@@ -1,11 +1,15 @@
 use crate::source::{DocumentSyntaxOrigin, SourceSpan};
+use std::borrow::Cow;
 use std::error::Error;
 use std::fmt;
 
+mod image;
 mod numbering;
 mod run;
 mod style;
 
+pub use image::{Emu, EmuSize, InlineImage};
+pub(crate) use image::{ImageFormat, ImageHandle, WordImage};
 pub(crate) use numbering::{
     AbstractNumberId, AbstractNumbering, NumberId, NumberingInstance, NumberingKind,
     NumberingLevel, NumberingReference, WordNumbering,
@@ -31,6 +35,8 @@ const STYLES_RELATIONSHIP_TYPE: &str =
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles";
 const NUMBERING_RELATIONSHIP_TYPE: &str =
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering";
+const IMAGE_RELATIONSHIP_TYPE: &str =
+    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image";
 
 /// A validated, immutable text node in the WordprocessingML vocabulary.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -155,6 +161,8 @@ pub enum DocumentBlock {
     Paragraph(Paragraph),
     /// A fixed-layout Word table.
     Table(Table),
+    /// An inline DrawingML image in its own Word paragraph.
+    InlineImage(InlineImage),
 }
 
 /// The typed contents of a main WordprocessingML document part.
@@ -187,6 +195,13 @@ impl WordDocument {
         self
     }
 
+    /// Appends an inline image paragraph while preserving document order.
+    #[must_use]
+    pub fn with_inline_image(mut self, image: InlineImage) -> Self {
+        self.blocks.push(DocumentBlock::InlineImage(image));
+        self
+    }
+
     /// Returns body children in document order.
     pub fn blocks(&self) -> &[DocumentBlock] {
         &self.blocks
@@ -197,6 +212,7 @@ impl WordDocument {
         self.blocks.iter().filter_map(|block| match block {
             DocumentBlock::Paragraph(paragraph) => Some(paragraph),
             DocumentBlock::Table(_) => None,
+            DocumentBlock::InlineImage(_) => None,
         })
     }
 }
@@ -334,6 +350,7 @@ impl TableCell {
 pub struct PackagePlan {
     parts: Vec<Part>,
     relationships: Vec<Relationship>,
+    image_relationship_ids: Vec<u32>,
     origin: Option<PackageSourceOrigin>,
 }
 
@@ -345,6 +362,7 @@ impl PackagePlan {
             parts: vec![Part::main_document(document)],
             relationships: vec![Relationship::office_document(document_id)],
             origin: None,
+            image_relationship_ids: Vec::new(),
         }
     }
 
@@ -352,12 +370,14 @@ impl PackagePlan {
         document: WordDocument,
         styles: Option<WordStyles>,
         numbering: Option<WordNumbering>,
+        images: Vec<WordImage>,
         origin: SourceSpan,
         syntax: DocumentSyntaxOrigin,
     ) -> Self {
         let document_id = PartId::from_index(0);
         let mut parts = vec![Part::main_document(document)];
         let mut relationships = vec![Relationship::office_document(document_id)];
+        let mut image_relationship_ids = Vec::with_capacity(images.len());
         if let Some(styles) = styles {
             let styles_id = PartId::from_index(parts.len() as u32);
             parts.push(Part::styles(styles));
@@ -368,9 +388,23 @@ impl PackagePlan {
             parts.push(Part::numbering(numbering));
             relationships.push(Relationship::numbering(document_id, numbering_id));
         }
+        for (index, image) in images.into_iter().enumerate() {
+            let image_id = PartId::from_index(parts.len() as u32);
+            parts.push(Part::image(index, image));
+            let relationship_id = relationships
+                .iter()
+                .filter(|relationship| {
+                    relationship.source() == RelationshipSource::Part(document_id)
+                })
+                .count() as u32
+                + 1;
+            relationships.push(Relationship::image(document_id, image_id));
+            image_relationship_ids.push(relationship_id);
+        }
         Self {
             parts,
             relationships,
+            image_relationship_ids,
             origin: Some(PackageSourceOrigin {
                 span: origin,
                 syntax,
@@ -413,6 +447,10 @@ impl PackagePlan {
     pub(crate) fn part(&self, id: PartId) -> &Part {
         &self.parts[id.index()]
     }
+
+    pub(crate) fn image_relationship_id(&self, image: ImageHandle) -> u32 {
+        self.image_relationship_ids[image.index()]
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -439,32 +477,44 @@ pub(crate) enum PartKind {
     MainDocument,
     Styles,
     Numbering,
+    Image,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct PartName {
-    opc_name: &'static str,
-    zip_name: &'static str,
+    opc_name: Cow<'static, str>,
+    zip_name: Cow<'static, str>,
 }
 
 impl PartName {
     const fn new(opc_name: &'static str, zip_name: &'static str) -> Self {
-        Self { opc_name, zip_name }
+        Self {
+            opc_name: Cow::Borrowed(opc_name),
+            zip_name: Cow::Borrowed(zip_name),
+        }
     }
 
-    pub(crate) const fn as_str(self) -> &'static str {
-        self.opc_name
+    fn image(index: usize, extension: &str) -> Self {
+        let number = index + 1;
+        Self {
+            opc_name: Cow::Owned(format!("/word/media/image{number}.{extension}")),
+            zip_name: Cow::Owned(format!("word/media/image{number}.{extension}")),
+        }
     }
 
-    pub(crate) const fn zip_name(self) -> &'static str {
-        self.zip_name
+    pub(crate) fn as_str(&self) -> &str {
+        self.opc_name.as_ref()
     }
 
-    pub(crate) fn relationships_zip_name(self) -> String {
+    pub(crate) fn zip_name(&self) -> &str {
+        self.zip_name.as_ref()
+    }
+
+    pub(crate) fn relationships_zip_name(&self) -> String {
         let (directory, file_name) = self
-            .zip_name
+            .zip_name()
             .rsplit_once('/')
-            .unwrap_or(("", self.zip_name));
+            .unwrap_or(("", self.zip_name()));
         if directory.is_empty() {
             format!("_rels/{file_name}.rels")
         } else {
@@ -472,9 +522,9 @@ impl PartName {
         }
     }
 
-    pub(crate) fn relative_target_from(self, source: Self) -> String {
+    pub(crate) fn relative_target_from(&self, source: &Self) -> String {
         let source_directory = source
-            .zip_name
+            .zip_name()
             .rsplit_once('/')
             .map_or("", |(directory, _)| directory);
         let mut common_depth = 0;
@@ -482,7 +532,7 @@ impl PartName {
             .split('/')
             .filter(|component| !component.is_empty())
             .zip(
-                self.zip_name
+                self.zip_name()
                     .split('/')
                     .filter(|component| !component.is_empty()),
             )
@@ -502,7 +552,7 @@ impl PartName {
             relative.push_str("../");
         }
         for (index, component) in self
-            .zip_name
+            .zip_name()
             .split('/')
             .filter(|component| !component.is_empty())
             .skip(common_depth)
@@ -566,12 +616,22 @@ impl Part {
         }
     }
 
+    fn image(index: usize, image: WordImage) -> Self {
+        let extension = image.format().extension();
+        Self {
+            kind: PartKind::Image,
+            name: PartName::image(index, extension),
+            content_type: ContentType::new(image.format().content_type()),
+            body: PartBody::Image(image),
+        }
+    }
+
     pub(crate) const fn kind(&self) -> PartKind {
         self.kind
     }
 
-    pub(crate) const fn name(&self) -> PartName {
-        self.name
+    pub(crate) const fn name(&self) -> &PartName {
+        &self.name
     }
 
     pub(crate) const fn content_type(&self) -> ContentType {
@@ -588,6 +648,7 @@ pub(crate) enum PartBody {
     MainDocument(WordDocument),
     Styles(WordStyles),
     Numbering(WordNumbering),
+    Image(WordImage),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -601,6 +662,7 @@ pub(crate) enum RelationshipKind {
     OfficeDocument,
     Styles,
     Numbering,
+    Image,
 }
 
 impl RelationshipKind {
@@ -609,6 +671,7 @@ impl RelationshipKind {
             Self::OfficeDocument => OFFICE_DOCUMENT_RELATIONSHIP_TYPE,
             Self::Styles => STYLES_RELATIONSHIP_TYPE,
             Self::Numbering => NUMBERING_RELATIONSHIP_TYPE,
+            Self::Image => IMAGE_RELATIONSHIP_TYPE,
         }
     }
 }
@@ -647,6 +710,14 @@ impl Relationship {
             source: RelationshipSource::Part(document),
             kind: RelationshipKind::Numbering,
             target: RelationshipTarget::Internal(numbering),
+        }
+    }
+
+    const fn image(document: PartId, image: PartId) -> Self {
+        Self {
+            source: RelationshipSource::Part(document),
+            kind: RelationshipKind::Image,
+            target: RelationshipTarget::Internal(image),
         }
     }
 

@@ -2,6 +2,7 @@ use std::error::Error;
 use std::fmt;
 use std::io::{Seek, Write};
 
+use crate::asset::AssetStore;
 use crate::core::SurfaceDesugar;
 use crate::diagnostic::Diagnostic;
 use crate::emit::{EmitError, EmitManifest, EmitOutcome, Emitter};
@@ -31,6 +32,29 @@ impl Compiler {
     pub fn build<W>(&self, source: &str, output: W) -> Result<BuildSuccess<W>, BuildError<W>>
     where
         W: Write + Seek,
+    {
+        self.build_with_assets(source, &MissingAssetStore, output)
+    }
+
+    /// Compiles `source` with assets supplied by `assets`.
+    ///
+    /// Asset keys are resolved only after syntax and semantic validation. An asset failure is
+    /// reported as a source diagnostic and leaves `output` untouched.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BuildError::InvalidSource`] when the source or an asset is invalid. Returns
+    /// [`BuildError::Emit`] when writing the validated package fails; in that case the destination
+    /// may contain a partial archive.
+    pub fn build_with_assets<W, S>(
+        &self,
+        source: &str,
+        assets: &S,
+        output: W,
+    ) -> Result<BuildSuccess<W>, BuildError<W>>
+    where
+        W: Write + Seek,
+        S: AssetStore + ?Sized,
     {
         let Some(source) = SourceFile::new(source) else {
             return Err(BuildError::InvalidSource(BuildFailure::new(
@@ -67,7 +91,15 @@ impl Compiler {
             }
         };
         let hir = CoreLower::new(core).lower();
-        let mir = HirLower::new(hir).lower();
+        let mir = match HirLower::new(hir).lower(assets) {
+            Ok(mir) => mir,
+            Err(diagnostics) => {
+                return Err(BuildError::InvalidSource(BuildFailure::new(
+                    output,
+                    diagnostics,
+                )));
+            }
+        };
         let package = match MirLower::new(mir).lower() {
             Ok(package) => package,
             Err(diagnostics) => {
@@ -81,6 +113,16 @@ impl Compiler {
             .emit(&package)
             .map_err(BuildError::Emit)?;
         Ok(BuildSuccess { emitted })
+    }
+}
+
+struct MissingAssetStore;
+
+impl AssetStore for MissingAssetStore {
+    type Error = &'static str;
+
+    fn load(&self, _key: &str) -> Result<Vec<u8>, Self::Error> {
+        Err("no asset store was supplied")
     }
 }
 

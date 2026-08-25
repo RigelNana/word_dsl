@@ -1193,6 +1193,14 @@ ResourceSharing =
 
 图片通常使用 `ContentAddressed`。OLE、ActiveX、嵌入包默认使用 `Distinct`，避免在 Word 中编辑一处时意外改变多个引用。
 
+当前 v0.3 narrow slice 已把该规则落实为：
+
+- HIR `AssetCatalog` 只保存 opaque source key 与 provenance，`Figure` 只持有 typed handle；
+- HIR → MIR 时通过 `AssetStore` 一次性读取每个 source key，检测 PNG/JPEG 签名，并按 `(format, digest, bytes)` 内容寻址；摘要碰撞仍以字节比较判定；
+- MIR `DrawingParagraph` 保存 `ImageResourceId`、显式 `EmuSize` 与 `AlternativeText`，不保存部件名或 `rId`；
+- LIR 才分配 media part、image relationship、局部 relationship ID 与 DrawingML 节点；Emitter 只序列化已验证计划；
+- `Inline` 已实现；`Anchor` 及 crop/rotation/effects/caption/外部链接仍是显式 unsupported capability。
+
 ### 13.2 DrawingPlan
 
 ```text

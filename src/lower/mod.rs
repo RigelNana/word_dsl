@@ -1,11 +1,13 @@
 use crate::diagnostic::Diagnostic;
 use crate::lir::{
-    AbstractNumberId, AbstractNumbering, BuiltinParagraphStyle, DocumentBlock, NumberId,
-    NumberingInstance, NumberingKind, NumberingLevel, NumberingReference, PackagePlan, Paragraph,
-    ParagraphProperties, Run, Table, TableCell, TableGrid, TableRow, Text, Twips, WordDocument,
-    WordNumbering, WordOutlineLevel, WordStyles,
+    AbstractNumberId, AbstractNumbering, BuiltinParagraphStyle, DocumentBlock, Emu, EmuSize,
+    ImageFormat, ImageHandle, InlineImage, NumberId, NumberingInstance, NumberingKind,
+    NumberingLevel, NumberingReference, PackagePlan, Paragraph, ParagraphProperties, Run, Table,
+    TableCell, TableGrid, TableRow, Text, Twips, WordDocument, WordImage, WordNumbering,
+    WordOutlineLevel, WordStyles,
 };
 use crate::mir;
+use crate::source::{SourceSpan, TextProvenance};
 
 pub(crate) struct MirLower {
     document: mir::Document,
@@ -17,11 +19,18 @@ impl MirLower {
     }
 
     pub(crate) fn lower(self) -> Result<PackagePlan, Vec<Diagnostic>> {
-        let (section, style_catalog, numbering_catalog, document_origin, document_syntax) =
-            self.document.into_parts();
+        let (
+            section,
+            style_catalog,
+            numbering_catalog,
+            image_catalog,
+            document_origin,
+            document_syntax,
+        ) = self.document.into_parts();
         let (story, _section_origin) = section.into_parts();
         let mut blocks = Vec::new();
         let mut diagnostics = Vec::new();
+        let mut next_drawing_id = 1_u32;
 
         for block in story.into_blocks() {
             match block {
@@ -32,6 +41,16 @@ impl MirLower {
                     table,
                     &mut diagnostics,
                 ))),
+                mir::Block::Drawing(drawing) => {
+                    if let Some(image) =
+                        Self::lower_inline_image(drawing, next_drawing_id, &mut diagnostics)
+                    {
+                        blocks.push(DocumentBlock::InlineImage(image));
+                        next_drawing_id = next_drawing_id
+                            .checked_add(1)
+                            .expect("a Vec cannot contain more than u32::MAX drawings");
+                    }
+                }
             }
         }
 
@@ -63,6 +82,18 @@ impl MirLower {
                 .collect();
             Some(WordNumbering::new(definitions, instances))
         };
+        let images = image_catalog
+            .into_resources()
+            .into_iter()
+            .map(|image| {
+                let (format, bytes, _origin) = image.into_parts();
+                let format = match format {
+                    mir::ImageFormat::Png => ImageFormat::Png,
+                    mir::ImageFormat::Jpeg => ImageFormat::Jpeg,
+                };
+                WordImage::new(format, bytes)
+            })
+            .collect();
         if diagnostics.is_empty() {
             Ok(PackagePlan::from_source(
                 WordDocument::from_blocks(blocks),
@@ -70,12 +101,34 @@ impl MirLower {
                     .includes_headings()
                     .then_some(WordStyles::with_headings()),
                 numbering,
+                images,
                 document_origin,
                 document_syntax,
             ))
         } else {
             Err(diagnostics)
         }
+    }
+
+    fn lower_inline_image(
+        drawing: mir::DrawingParagraph,
+        document_property_id: u32,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) -> Option<InlineImage> {
+        let (resource, extent, alt_text, origin) = drawing.into_parts();
+        let (width, height) = extent.into_parts();
+        let (alt_text, provenance, text_origin) = alt_text.into_parts();
+        let alt_text = Self::lower_text(alt_text, provenance, text_origin, origin, diagnostics)?;
+        Some(InlineImage::from_source(
+            ImageHandle::from_index(resource.index()),
+            EmuSize::from_validated(
+                Emu::from_validated(width.value()),
+                Emu::from_validated(height.value()),
+            ),
+            alt_text,
+            document_property_id,
+            origin,
+        ))
     }
 
     fn lower_table(table: mir::Table, diagnostics: &mut Vec<Diagnostic>) -> Table {
@@ -142,35 +195,45 @@ impl MirLower {
         let mut runs = Vec::new();
         for mir_run in mir_runs {
             let (text, properties, provenance, run_origin) = mir_run.into_parts();
-            match Text::new(text) {
-                Ok(text) => {
-                    let mut run = Run::from_source(text, run_origin);
-                    if properties.is_bold() {
-                        run = run.with_bold();
-                    }
-                    if properties.is_italic() {
-                        run = run.with_italic();
-                    }
-                    runs.push(run);
+            if let Some(text) = Self::lower_text(text, provenance, run_origin, origin, diagnostics)
+            {
+                let mut run = Run::from_source(text, run_origin);
+                if properties.is_bold() {
+                    run = run.with_bold();
                 }
-                Err(error) => {
-                    let character_length = error.character().len_utf8();
-                    if let Some(span) = provenance.source_span(error.byte_index(), character_length)
-                    {
-                        diagnostics
-                            .push(Diagnostic::invalid_xml_character(error.character(), span));
-                    } else {
-                        diagnostics.push(Diagnostic::internal_invariant(
-                            "text provenance did not cover an invalid XML character",
-                            run_origin.unwrap_or(origin),
-                        ));
-                    }
+                if properties.is_italic() {
+                    run = run.with_italic();
                 }
+                runs.push(run);
             }
         }
         if runs.is_empty() {
             runs.push(Run::from_source(Text::empty(), Some(origin)));
         }
         Paragraph::from_source(runs, properties, origin, syntax)
+    }
+
+    fn lower_text(
+        value: String,
+        provenance: TextProvenance,
+        value_origin: Option<SourceSpan>,
+        fallback_origin: SourceSpan,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) -> Option<Text> {
+        match Text::new(value) {
+            Ok(text) => Some(text),
+            Err(error) => {
+                let character_length = error.character().len_utf8();
+                if let Some(span) = provenance.source_span(error.byte_index(), character_length) {
+                    diagnostics.push(Diagnostic::invalid_xml_character(error.character(), span));
+                } else {
+                    diagnostics.push(Diagnostic::internal_invariant(
+                        "text provenance did not cover an invalid XML character",
+                        value_origin.unwrap_or(fallback_origin),
+                    ));
+                }
+                None
+            }
+        }
     }
 }

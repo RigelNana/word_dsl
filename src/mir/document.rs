@@ -6,6 +6,7 @@ pub(crate) struct Document {
     section: Section,
     styles: WordStyleCatalog,
     numbering: NumberingCatalog,
+    images: super::ImageResourceCatalog,
     origin: SourceSpan,
     syntax: DocumentSyntaxOrigin,
 }
@@ -15,6 +16,7 @@ impl Document {
         section: Section,
         styles: WordStyleCatalog,
         numbering: NumberingCatalog,
+        images: super::ImageResourceCatalog,
         origin: SourceSpan,
         syntax: DocumentSyntaxOrigin,
     ) -> Self {
@@ -22,6 +24,7 @@ impl Document {
             section,
             styles,
             numbering,
+            images,
             origin,
             syntax,
         }
@@ -33,6 +36,7 @@ impl Document {
         Section,
         WordStyleCatalog,
         NumberingCatalog,
+        super::ImageResourceCatalog,
         SourceSpan,
         DocumentSyntaxOrigin,
     ) {
@@ -40,6 +44,7 @@ impl Document {
             self.section,
             self.styles,
             self.numbering,
+            self.images,
             self.origin,
             self.syntax,
         )
@@ -81,6 +86,7 @@ impl Story {
             .filter_map(|block| match block {
                 Block::Paragraph(paragraph) => Some(paragraph),
                 Block::Table(_) => None,
+                Block::Drawing(_) => None,
             })
             .collect()
     }
@@ -89,6 +95,7 @@ impl Story {
 pub(crate) enum Block {
     Paragraph(Paragraph),
     Table(Table),
+    Drawing(super::DrawingParagraph),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

@@ -7,7 +7,7 @@ mod tests;
 use rowan::{GreenNode, Language, SyntaxKind as RawSyntaxKind};
 
 pub(crate) use ast::{
-    Block, Document, Expression, Heading, Inline, InlineSequence, ListBlock, Paragraph,
+    Block, Document, Expression, Heading, Image, Inline, InlineSequence, ListBlock, Paragraph,
     ProseParagraph, Table,
 };
 use lexer::Lexer;
@@ -74,6 +74,9 @@ impl Language for WordLanguage {
             47 => SyntaxKind::LengthLiteral,
             48 => SyntaxKind::DecimalLiteral,
             49 => SyntaxKind::Minus,
+            50 => SyntaxKind::Image,
+            51 => SyntaxKind::ImageKeyword,
+            52 => SyntaxKind::RecordExpression,
             _ => unreachable!("green trees contain only Word DSL syntax kinds"),
         }
     }
@@ -136,6 +139,9 @@ pub(crate) enum SyntaxKind {
     LengthLiteral,
     DecimalLiteral,
     Minus,
+    Image,
+    ImageKeyword,
+    RecordExpression,
 }
 
 impl SyntaxKind {
@@ -191,6 +197,9 @@ impl SyntaxKind {
             Self::LengthLiteral => "length literal",
             Self::DecimalLiteral => "decimal literal",
             Self::Minus => "`-`",
+            Self::Image => "image",
+            Self::ImageKeyword => "`image`",
+            Self::RecordExpression => "record expression",
         }
     }
 }

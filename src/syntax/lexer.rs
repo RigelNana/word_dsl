@@ -147,6 +147,7 @@ impl<'source> Lexer<'source> {
             || Self::has_complete_shape(content, "list", '(')
             || Self::has_complete_shape(content, "item", '[')
             || Self::has_complete_shape(content, "table", '(')
+            || Self::has_complete_shape(content, "image", '(')
             || content.starts_with('}')
         {
             self.mode = Mode::SyntaxLine;
@@ -218,6 +219,7 @@ impl<'source> Lexer<'source> {
                     "list" => SyntaxKind::ListKeyword,
                     "item" => SyntaxKind::ItemKeyword,
                     "table" => SyntaxKind::TableKeyword,
+                    "image" => SyntaxKind::ImageKeyword,
                     _ => SyntaxKind::Identifier,
                 };
                 self.push_range(kind, start);

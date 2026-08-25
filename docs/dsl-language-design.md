@@ -505,6 +505,22 @@ document(compatibility: word_365) {
 | `word.*` | typed field parameters | FieldIntent |
 | `unsafe.ooxml` | parent、reason、raw | UncheckedRequest |
 
+当前 v0.3 的可执行子集把 `image` 定义为 block constructor：
+
+```text
+image(
+  source: "assets/logo.png",
+  size: (width: 40mm, height: 20mm),
+  alt: "公司标志",
+)
+```
+
+- `source`、`size.width`、`size.height`、`alt` 均必填；尺寸只接受正数 `pt`/`mm`/`cm`/`in` 绝对长度。
+- 只接受 PNG/JPEG 字节；媒体类型由签名检测，不信任扩展名。
+- 当前 placement 固定为 block-level inline；`placement`、crop、rotation、effects、caption、外部 URL 和自动尺寸等参数显式拒绝。
+- 宿主通过 `Compiler::build_with_assets` 注入 `AssetStore`；`FileSystemAssetStore` 是受根目录约束的默认文件实现。相同图片字节在一个文档中共享媒体部件。
+- alt text 进入 DrawingML 非视觉属性并执行 XML 1.0 字符校验；任何语义、资产或格式错误都在 emitter 前返回，输出保持未写入。
+
 显式 heading：
 
 ```text

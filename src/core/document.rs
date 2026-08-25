@@ -2,7 +2,7 @@ use crate::source::{
     DocumentSyntaxOrigin, HeadingSyntaxOrigin, ListSyntaxOrigin, ParagraphSyntaxOrigin, SourceSpan,
 };
 
-use super::InlineSequence;
+use super::{InlineSequence, TextFragment};
 
 pub(crate) struct Document {
     section: Section,
@@ -48,6 +48,7 @@ pub(crate) enum Block {
     Heading(Heading),
     List(ListBlock),
     Table(Table),
+    Image(Image),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -198,6 +199,48 @@ impl Table {
 
     pub(crate) fn into_parts(self) -> (Vec<Length>, Option<TableRow>, Vec<TableRow>, SourceSpan) {
         (self.columns, self.header, self.rows, self.origin)
+    }
+}
+
+pub(crate) struct Image {
+    source: String,
+    source_origin: SourceSpan,
+    width: Length,
+    height: Length,
+    alt_text: TextFragment,
+    origin: SourceSpan,
+}
+
+impl Image {
+    pub(crate) const fn new(
+        source: String,
+        source_origin: SourceSpan,
+        width: Length,
+        height: Length,
+        alt_text: TextFragment,
+        origin: SourceSpan,
+    ) -> Self {
+        Self {
+            source,
+            source_origin,
+            width,
+            height,
+            alt_text,
+            origin,
+        }
+    }
+
+    pub(crate) fn into_parts(
+        self,
+    ) -> (String, SourceSpan, Length, Length, TextFragment, SourceSpan) {
+        (
+            self.source,
+            self.source_origin,
+            self.width,
+            self.height,
+            self.alt_text,
+            self.origin,
+        )
     }
 }
 

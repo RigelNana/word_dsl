@@ -1,8 +1,11 @@
+use crate::asset::AssetStore;
+use crate::diagnostic::Diagnostic;
 use crate::hir;
 use crate::source::{ParagraphSyntaxOrigin, SourceSpan};
 
 use super::{
-    Block, Document, NumberingCatalog, NumberingKind, Paragraph, ParagraphProperties, Run,
+    AlternativeText, Block, Document, DrawingParagraph, Emu, EmuSize, ImageFormat,
+    ImageResourceCatalog, NumberingCatalog, NumberingKind, Paragraph, ParagraphProperties, Run,
     RunProperties, Section, Story, Table, TableCell, TableGrid, TableRow, Twips, WordStyleCatalog,
 };
 
@@ -15,8 +18,37 @@ impl HirLower {
         Self { document }
     }
 
-    pub(crate) fn lower(self) -> Document {
-        let (hir_blocks, origin, section_origin, syntax) = self.document.into_parts();
+    pub(crate) fn lower<S>(self, assets: &S) -> Result<Document, Vec<Diagnostic>>
+    where
+        S: AssetStore + ?Sized,
+    {
+        let (hir_blocks, hir_assets, origin, section_origin, syntax) = self.document.into_parts();
+        let mut images = ImageResourceCatalog::new();
+        let mut resource_by_asset = Vec::new();
+        let mut diagnostics = Vec::new();
+        for asset in hir_assets.into_assets() {
+            let (source, asset_origin) = asset.into_parts();
+            let resource = match assets.load(&source) {
+                Ok(bytes) => match ImageFormat::detect(&bytes) {
+                    Some(format) => Some(images.register(bytes, format, asset_origin)),
+                    None => {
+                        diagnostics
+                            .push(Diagnostic::unsupported_image_format(&source, asset_origin));
+                        None
+                    }
+                },
+                Err(error) => {
+                    diagnostics.push(Diagnostic::asset_load_failed(
+                        &source,
+                        &error.to_string(),
+                        asset_origin,
+                    ));
+                    None
+                }
+            };
+            resource_by_asset.push(resource);
+        }
+
         let mut includes_headings = false;
         let mut numbering = NumberingCatalog::new();
         let mut blocks = Vec::new();
@@ -59,15 +91,48 @@ impl HirLower {
                 hir::Block::Table(table) => {
                     blocks.push(Block::Table(Self::lower_table(table)));
                 }
+                hir::Block::Figure(figure) => {
+                    let (asset, width, height, alt_text, figure_origin) = figure.into_parts();
+                    let Some(resource) = resource_by_asset.get(asset.index()).copied().flatten()
+                    else {
+                        continue;
+                    };
+                    let (text, provenance, text_origin) = alt_text.into_parts();
+                    blocks.push(Block::Drawing(DrawingParagraph::new(
+                        resource,
+                        EmuSize::new(Self::lower_emu(width), Self::lower_emu(height)),
+                        AlternativeText::new(text, provenance, text_origin),
+                        figure_origin,
+                    )));
+                }
             }
         }
-        Document::new(
-            Section::new(Story::new(blocks), section_origin),
-            WordStyleCatalog::new(includes_headings),
-            numbering,
-            origin,
-            syntax,
-        )
+        if diagnostics.is_empty() {
+            Ok(Document::new(
+                Section::new(Story::new(blocks), section_origin),
+                WordStyleCatalog::new(includes_headings),
+                numbering,
+                images,
+                origin,
+                syntax,
+            ))
+        } else {
+            Err(diagnostics)
+        }
+    }
+
+    fn lower_emu(length: hir::Length) -> Emu {
+        let (numerator, denominator, unit) = length.into_parts();
+        let factor = match unit {
+            hir::LengthUnit::Points => 12_700_u128,
+            hir::LengthUnit::Millimeters => 36_000,
+            hir::LengthUnit::Centimeters => 360_000,
+            hir::LengthUnit::Inches => 914_400,
+        };
+        let rounded = Self::round_scaled(numerator, denominator, factor, 1)
+            .and_then(|value| i64::try_from(value).ok())
+            .expect("Surface validation guarantees representable image dimensions");
+        Emu::from_rounded(rounded)
     }
 
     fn lower_table(table: hir::Table) -> Table {
@@ -121,14 +186,23 @@ impl HirLower {
             hir::LengthUnit::Centimeters => (72_000, 127),
             hir::LengthUnit::Inches => (1_440, 1),
         };
+        let rounded =
+            Self::round_scaled(numerator, denominator, factor_numerator, factor_denominator)?;
+        let rounded = u32::try_from(rounded).ok()?;
+        (rounded > 0).then_some(rounded)
+    }
+
+    fn round_scaled(
+        numerator: u128,
+        denominator: u128,
+        factor_numerator: u128,
+        factor_denominator: u128,
+    ) -> Option<u128> {
         let scaled_numerator = numerator.checked_mul(factor_numerator)?;
         let scaled_denominator = denominator.checked_mul(factor_denominator)?;
         let whole = scaled_numerator / scaled_denominator;
         let remainder = scaled_numerator % scaled_denominator;
-        let rounded = whole
-            .checked_add((remainder >= scaled_denominator / 2 + scaled_denominator % 2) as u128)?;
-        let rounded = u32::try_from(rounded).ok()?;
-        (rounded > 0).then_some(rounded)
+        whole.checked_add((remainder >= scaled_denominator / 2 + scaled_denominator % 2) as u128)
     }
 
     fn lower_paragraph(

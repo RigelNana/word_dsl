@@ -8,9 +8,9 @@ use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, DateTime, ZipWriter};
 
 use crate::lir::{
-    BuiltinParagraphStyle, DocumentBlock, NumberingKind, PackagePlan, Paragraph, Part, PartBody,
-    PartId, PartKind, RelationshipSource, RelationshipTarget, Table, TableRow, WordDocument,
-    WordNumbering, WordStyles,
+    BuiltinParagraphStyle, DocumentBlock, InlineImage, NumberingKind, PackagePlan, Paragraph, Part,
+    PartBody, PartId, PartKind, RelationshipSource, RelationshipTarget, Table, TableRow,
+    WordDocument, WordNumbering, WordStyles,
 };
 
 const CONTENT_TYPES_ENTRY: &str = "[Content_Types].xml";
@@ -21,6 +21,14 @@ const RELATIONSHIPS_NAMESPACE: &str =
     "http://schemas.openxmlformats.org/package/2006/relationships";
 const WORDPROCESSINGML_NAMESPACE: &str =
     "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+const OFFICE_DOCUMENT_RELATIONSHIPS_NAMESPACE: &str =
+    "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+const WORDPROCESSING_DRAWING_NAMESPACE: &str =
+    "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing";
+const DRAWINGML_NAMESPACE: &str = "http://schemas.openxmlformats.org/drawingml/2006/main";
+const DRAWINGML_PICTURE_NAMESPACE: &str =
+    "http://schemas.openxmlformats.org/drawingml/2006/picture";
+const DRAWINGML_PICTURE_URI: &str = "http://schemas.openxmlformats.org/drawingml/2006/picture";
 const RELATIONSHIPS_CONTENT_TYPE: &str = "application/vnd.openxmlformats-package.relationships+xml";
 
 /// Streams a validated package plan into a deterministic DOCX archive.
@@ -75,7 +83,7 @@ where
 
         for (index, part) in package.parts().iter().enumerate() {
             Self::start_entry(&mut archive, part.name().zip_name())?;
-            Self::write_part(&mut archive, part)?;
+            Self::write_part(&mut archive, package, part)?;
             manifest.push(part.name().zip_name());
 
             let source = RelationshipSource::Part(PartId::from_index(index as u32));
@@ -170,10 +178,14 @@ where
         Ok(())
     }
 
-    fn write_part(archive: &mut ZipWriter<W>, part: &Part) -> Result<(), EmitError> {
+    fn write_part(
+        archive: &mut ZipWriter<W>,
+        package: &PackagePlan,
+        part: &Part,
+    ) -> Result<(), EmitError> {
         match (part.kind(), part.body()) {
             (PartKind::MainDocument, PartBody::MainDocument(document)) => {
-                Self::write_word_document(archive, document)
+                Self::write_word_document(archive, package, document)
             }
             (PartKind::Styles, PartBody::Styles(styles)) => {
                 Self::write_word_styles(archive, *styles)
@@ -181,12 +193,17 @@ where
             (PartKind::Numbering, PartBody::Numbering(numbering)) => {
                 Self::write_word_numbering(archive, numbering)
             }
+            (PartKind::Image, PartBody::Image(image)) => {
+                archive.write_all(image.bytes())?;
+                Ok(())
+            }
             _ => unreachable!("validated part kind and body must agree"),
         }
     }
 
     fn write_word_document(
         archive: &mut ZipWriter<W>,
+        package: &PackagePlan,
         document: &WordDocument,
     ) -> Result<(), EmitError> {
         let mut xml = Writer::new(archive);
@@ -194,6 +211,16 @@ where
 
         let mut root = BytesStart::new("w:document");
         root.push_attribute(("xmlns:w", WORDPROCESSINGML_NAMESPACE));
+        if document
+            .blocks()
+            .iter()
+            .any(|block| matches!(block, DocumentBlock::InlineImage(_)))
+        {
+            root.push_attribute(("xmlns:r", OFFICE_DOCUMENT_RELATIONSHIPS_NAMESPACE));
+            root.push_attribute(("xmlns:wp", WORDPROCESSING_DRAWING_NAMESPACE));
+            root.push_attribute(("xmlns:a", DRAWINGML_NAMESPACE));
+            root.push_attribute(("xmlns:pic", DRAWINGML_PICTURE_NAMESPACE));
+        }
         root.push_attribute(("w:conformance", "transitional"));
         xml.write_event(Event::Start(root))?;
         xml.write_event(Event::Start(BytesStart::new("w:body")))?;
@@ -204,6 +231,9 @@ where
                     Self::write_paragraph(&mut xml, paragraph)?;
                 }
                 DocumentBlock::Table(table) => Self::write_table(&mut xml, table)?,
+                DocumentBlock::InlineImage(image) => {
+                    Self::write_inline_image(&mut xml, package, image)?;
+                }
             }
         }
 
@@ -271,6 +301,97 @@ where
             xml.write_event(Event::End(BytesEnd::new("w:t")))?;
             xml.write_event(Event::End(BytesEnd::new("w:r")))?;
         }
+        xml.write_event(Event::End(BytesEnd::new("w:p")))?;
+        Ok(())
+    }
+
+    fn write_inline_image<T: Write>(
+        xml: &mut Writer<T>,
+        package: &PackagePlan,
+        image: &InlineImage,
+    ) -> Result<(), EmitError> {
+        let width = image.extent().width().value().to_string();
+        let height = image.extent().height().value().to_string();
+        let document_property_id = image.document_property_id().to_string();
+        let relationship_id = format!("rId{}", package.image_relationship_id(image.image()));
+        let picture_name = format!("Picture {}", image.document_property_id());
+
+        xml.write_event(Event::Start(BytesStart::new("w:p")))?;
+        xml.write_event(Event::Start(BytesStart::new("w:r")))?;
+        xml.write_event(Event::Start(BytesStart::new("w:drawing")))?;
+
+        let mut inline = BytesStart::new("wp:inline");
+        inline.push_attribute(("distT", "0"));
+        inline.push_attribute(("distB", "0"));
+        inline.push_attribute(("distL", "0"));
+        inline.push_attribute(("distR", "0"));
+        xml.write_event(Event::Start(inline))?;
+
+        let mut extent = BytesStart::new("wp:extent");
+        extent.push_attribute(("cx", width.as_str()));
+        extent.push_attribute(("cy", height.as_str()));
+        xml.write_event(Event::Empty(extent))?;
+
+        let mut properties = BytesStart::new("wp:docPr");
+        properties.push_attribute(("id", document_property_id.as_str()));
+        properties.push_attribute(("name", picture_name.as_str()));
+        properties.push_attribute(("descr", image.alt_text().as_str()));
+        xml.write_event(Event::Empty(properties))?;
+
+        xml.write_event(Event::Start(BytesStart::new("wp:cNvGraphicFramePr")))?;
+        let mut frame_locks = BytesStart::new("a:graphicFrameLocks");
+        frame_locks.push_attribute(("noChangeAspect", "1"));
+        xml.write_event(Event::Empty(frame_locks))?;
+        xml.write_event(Event::End(BytesEnd::new("wp:cNvGraphicFramePr")))?;
+
+        xml.write_event(Event::Start(BytesStart::new("a:graphic")))?;
+        let mut graphic_data = BytesStart::new("a:graphicData");
+        graphic_data.push_attribute(("uri", DRAWINGML_PICTURE_URI));
+        xml.write_event(Event::Start(graphic_data))?;
+        xml.write_event(Event::Start(BytesStart::new("pic:pic")))?;
+
+        xml.write_event(Event::Start(BytesStart::new("pic:nvPicPr")))?;
+        let mut non_visual = BytesStart::new("pic:cNvPr");
+        non_visual.push_attribute(("id", document_property_id.as_str()));
+        non_visual.push_attribute(("name", picture_name.as_str()));
+        non_visual.push_attribute(("descr", image.alt_text().as_str()));
+        xml.write_event(Event::Empty(non_visual))?;
+        xml.write_event(Event::Empty(BytesStart::new("pic:cNvPicPr")))?;
+        xml.write_event(Event::End(BytesEnd::new("pic:nvPicPr")))?;
+
+        xml.write_event(Event::Start(BytesStart::new("pic:blipFill")))?;
+        let mut blip = BytesStart::new("a:blip");
+        blip.push_attribute(("r:embed", relationship_id.as_str()));
+        xml.write_event(Event::Empty(blip))?;
+        xml.write_event(Event::Start(BytesStart::new("a:stretch")))?;
+        xml.write_event(Event::Empty(BytesStart::new("a:fillRect")))?;
+        xml.write_event(Event::End(BytesEnd::new("a:stretch")))?;
+        xml.write_event(Event::End(BytesEnd::new("pic:blipFill")))?;
+
+        xml.write_event(Event::Start(BytesStart::new("pic:spPr")))?;
+        xml.write_event(Event::Start(BytesStart::new("a:xfrm")))?;
+        let mut offset = BytesStart::new("a:off");
+        offset.push_attribute(("x", "0"));
+        offset.push_attribute(("y", "0"));
+        xml.write_event(Event::Empty(offset))?;
+        let mut transform_extent = BytesStart::new("a:ext");
+        transform_extent.push_attribute(("cx", width.as_str()));
+        transform_extent.push_attribute(("cy", height.as_str()));
+        xml.write_event(Event::Empty(transform_extent))?;
+        xml.write_event(Event::End(BytesEnd::new("a:xfrm")))?;
+        let mut geometry = BytesStart::new("a:prstGeom");
+        geometry.push_attribute(("prst", "rect"));
+        xml.write_event(Event::Start(geometry))?;
+        xml.write_event(Event::Empty(BytesStart::new("a:avLst")))?;
+        xml.write_event(Event::End(BytesEnd::new("a:prstGeom")))?;
+        xml.write_event(Event::End(BytesEnd::new("pic:spPr")))?;
+
+        xml.write_event(Event::End(BytesEnd::new("pic:pic")))?;
+        xml.write_event(Event::End(BytesEnd::new("a:graphicData")))?;
+        xml.write_event(Event::End(BytesEnd::new("a:graphic")))?;
+        xml.write_event(Event::End(BytesEnd::new("wp:inline")))?;
+        xml.write_event(Event::End(BytesEnd::new("w:drawing")))?;
+        xml.write_event(Event::End(BytesEnd::new("w:r")))?;
         xml.write_event(Event::End(BytesEnd::new("w:p")))?;
         Ok(())
     }

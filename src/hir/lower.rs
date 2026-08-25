@@ -2,8 +2,9 @@ use crate::core;
 use crate::source::ParagraphSyntaxOrigin;
 
 use super::{
-    Block, Document, Inline, InlineSequence, Length, LengthUnit, ListBlock, ListItem, ListKind,
-    ListStart, OutlineLevel, Paragraph, ParagraphRole, Table, TableCell, TableRow, TextFragment,
+    AssetCatalog, Block, Document, Figure, Inline, InlineSequence, Length, LengthUnit, ListBlock,
+    ListItem, ListKind, ListStart, OutlineLevel, Paragraph, ParagraphRole, Table, TableCell,
+    TableRow, TextFragment,
 };
 
 pub(crate) struct CoreLower {
@@ -18,9 +19,10 @@ impl CoreLower {
     pub(crate) fn lower(self) -> Document {
         let (section, origin, syntax) = self.document.into_parts();
         let (blocks, section_origin) = section.into_parts();
-        let blocks = blocks
-            .into_iter()
-            .map(|block| match block {
+        let mut assets = AssetCatalog::new();
+        let mut lowered_blocks = Vec::with_capacity(blocks.len());
+        for block in blocks {
+            let block = match block {
                 core::Block::Paragraph(paragraph) => {
                     let (content, origin, syntax) = paragraph.into_parts();
                     Block::Paragraph(Paragraph::new(
@@ -62,29 +64,41 @@ impl CoreLower {
                 }
                 core::Block::Table(table) => {
                     let (columns, header, rows, origin) = table.into_parts();
-                    let columns = columns
-                        .into_iter()
-                        .map(|length| {
-                            let (numerator, denominator, unit) = length.into_parts();
-                            let unit = match unit {
-                                core::LengthUnit::Points => LengthUnit::Points,
-                                core::LengthUnit::Millimeters => LengthUnit::Millimeters,
-                                core::LengthUnit::Centimeters => LengthUnit::Centimeters,
-                                core::LengthUnit::Inches => LengthUnit::Inches,
-                            };
-                            Length::from_validated(numerator, denominator, unit)
-                        })
-                        .collect();
                     Block::Table(Table::new(
-                        columns,
+                        columns.into_iter().map(Self::lower_length).collect(),
                         header.map(Self::lower_table_row),
                         rows.into_iter().map(Self::lower_table_row).collect(),
                         origin,
                     ))
                 }
-            })
-            .collect();
-        Document::new(blocks, origin, section_origin, syntax)
+                core::Block::Image(image) => {
+                    let (source, source_origin, width, height, alt_text, image_origin) =
+                        image.into_parts();
+                    let asset = assets.register(source, source_origin);
+                    let (text, provenance, text_origin) = alt_text.into_parts();
+                    Block::Figure(Figure::new(
+                        asset,
+                        Self::lower_length(width),
+                        Self::lower_length(height),
+                        TextFragment::new(text, provenance, text_origin),
+                        image_origin,
+                    ))
+                }
+            };
+            lowered_blocks.push(block);
+        }
+        Document::new(lowered_blocks, assets, origin, section_origin, syntax)
+    }
+
+    fn lower_length(length: core::Length) -> Length {
+        let (numerator, denominator, unit) = length.into_parts();
+        let unit = match unit {
+            core::LengthUnit::Points => LengthUnit::Points,
+            core::LengthUnit::Millimeters => LengthUnit::Millimeters,
+            core::LengthUnit::Centimeters => LengthUnit::Centimeters,
+            core::LengthUnit::Inches => LengthUnit::Inches,
+        };
+        Length::from_validated(numerator, denominator, unit)
     }
 
     fn lower_table_row(row: core::TableRow) -> TableRow {

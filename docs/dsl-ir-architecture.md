@@ -1028,11 +1028,14 @@ Expert Typed 和 Unchecked 入口放在独立命名空间，不混入普通 buil
 
 ### 15.3 图片
 
-| 层 | 表示 |
-|---|---|
-| DSL/HIR | Asset、语义尺寸、alt text、inline/float 意图 |
-| MIR | ResourceHandle、去重结果、Word 尺寸和锚定计划 |
-| LIR | media part、relationship、DrawingML/WordprocessingDrawing 节点 |
+| 层 | 完整目标表示 | 当前 v0.3 inline image 切片 |
+|---|---|---|
+| DSL/HIR | Asset、语义尺寸、alt text、inline/float 意图 | `image(source, size: (width, height), alt)`；HIR 用 `HirAssetId` 引用文档级 `AssetCatalog`，不读取字节 |
+| MIR | ResourceHandle、去重结果、Word 尺寸和锚定计划 | `DrawingParagraph` + `ImageResourceCatalog`；资产 seam 在此读取；PNG/JPEG 按格式、摘要与字节去重；绝对长度确定性换算为 EMU |
+| LIR | media part、relationship、DrawingML/WordprocessingDrawing 节点 | `InlineImage` + `WordImage`；规划 `/word/media/imageN.{png,jpg}`、content type、主文档 image relationship 和局部 `rId` |
+| Emitter | schema 合法的 drawing/anchor 序列 | 输出 `w:drawing/wp:inline/a:graphic/pic:pic`，写入显式 extent、唯一 `wp:docPr/@id`、alt text 与 `r:embed` |
+
+当前切片仅接受 PNG/JPEG、显式正数绝对宽高、block-level inline placement 和必填 alt text。float/anchor、crop、rotation、effects、caption、SVG/GIF/动画、外部 URL、自动 DPI/纵横比推导均返回稳定诊断，绝不静默降级。`Compiler::build_with_assets` 注入 `AssetStore`；无资产 seam 的 `build` 遇到图片时失败且不写输出。
 
 ### 15.4 现代批注
 

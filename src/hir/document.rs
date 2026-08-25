@@ -1,9 +1,11 @@
 use crate::source::{DocumentSyntaxOrigin, ListSyntaxOrigin, ParagraphSyntaxOrigin, SourceSpan};
 
 use super::InlineSequence;
+use super::{AssetCatalog, HirAssetId};
 
 pub(crate) struct Document {
     blocks: Vec<Block>,
+    assets: AssetCatalog,
     origin: SourceSpan,
     section_origin: SourceSpan,
     syntax: DocumentSyntaxOrigin,
@@ -12,11 +14,13 @@ pub(crate) struct Document {
 impl Document {
     pub(crate) const fn new(
         blocks: Vec<Block>,
+        assets: AssetCatalog,
         origin: SourceSpan,
         section_origin: SourceSpan,
         syntax: DocumentSyntaxOrigin,
     ) -> Self {
         Self {
+            assets,
             blocks,
             origin,
             section_origin,
@@ -24,8 +28,22 @@ impl Document {
         }
     }
 
-    pub(crate) fn into_parts(self) -> (Vec<Block>, SourceSpan, SourceSpan, DocumentSyntaxOrigin) {
-        (self.blocks, self.origin, self.section_origin, self.syntax)
+    pub(crate) fn into_parts(
+        self,
+    ) -> (
+        Vec<Block>,
+        AssetCatalog,
+        SourceSpan,
+        SourceSpan,
+        DocumentSyntaxOrigin,
+    ) {
+        (
+            self.blocks,
+            self.assets,
+            self.origin,
+            self.section_origin,
+            self.syntax,
+        )
     }
 }
 
@@ -33,6 +51,7 @@ pub(crate) enum Block {
     Paragraph(Paragraph),
     List(ListBlock),
     Table(Table),
+    Figure(Figure),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -164,6 +183,44 @@ impl Table {
 
     pub(crate) fn into_parts(self) -> (Vec<Length>, Option<TableRow>, Vec<TableRow>, SourceSpan) {
         (self.columns, self.header, self.rows, self.origin)
+    }
+}
+
+pub(crate) struct Figure {
+    asset: HirAssetId,
+    width: Length,
+    height: Length,
+    alt_text: super::TextFragment,
+    origin: SourceSpan,
+}
+
+impl Figure {
+    pub(crate) const fn new(
+        asset: HirAssetId,
+        width: Length,
+        height: Length,
+        alt_text: super::TextFragment,
+        origin: SourceSpan,
+    ) -> Self {
+        Self {
+            asset,
+            width,
+            height,
+            alt_text,
+            origin,
+        }
+    }
+
+    pub(crate) fn into_parts(
+        self,
+    ) -> (HirAssetId, Length, Length, super::TextFragment, SourceSpan) {
+        (
+            self.asset,
+            self.width,
+            self.height,
+            self.alt_text,
+            self.origin,
+        )
     }
 }
 

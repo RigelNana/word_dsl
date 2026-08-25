@@ -1,5 +1,6 @@
 //! Typed infrastructure for compiling documents into deterministic Word packages.
 
+mod asset;
 mod compiler;
 mod core;
 mod diagnostic;
@@ -11,6 +12,7 @@ mod mir;
 mod source;
 mod syntax;
 
+pub use asset::{AssetStore, FileAssetError, FileSystemAssetStore};
 pub use compiler::{BuildError, BuildFailure, BuildSuccess, Compiler};
 pub use diagnostic::{Diagnostic, DiagnosticCode};
 pub use emit::{EmitError, EmitManifest, EmitOutcome, Emitter};

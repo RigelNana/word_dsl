@@ -1,0 +1,120 @@
+use super::*;
+const OFFICE_DOCUMENT_RELATIONSHIP_TYPE: &str =
+    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument";
+const STYLES_RELATIONSHIP_TYPE: &str =
+    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles";
+const THEME_RELATIONSHIP_TYPE: &str =
+    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme";
+const NUMBERING_RELATIONSHIP_TYPE: &str =
+    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering";
+const SETTINGS_RELATIONSHIP_TYPE: &str =
+    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings";
+const IMAGE_RELATIONSHIP_TYPE: &str =
+    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image";
+const CORE_PROPERTIES_RELATIONSHIP_TYPE: &str =
+    "http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties";
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum RelationshipSource {
+    PackageRoot,
+    Part(PartId),
+}
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum RelationshipKind {
+    OfficeDocument,
+    Styles,
+    Theme,
+    Numbering,
+    Image,
+    Settings,
+    CoreProperties,
+}
+impl RelationshipKind {
+    pub(crate) const fn type_uri(self) -> &'static str {
+        match self {
+            Self::OfficeDocument => OFFICE_DOCUMENT_RELATIONSHIP_TYPE,
+            Self::Styles => STYLES_RELATIONSHIP_TYPE,
+            Self::Theme => THEME_RELATIONSHIP_TYPE,
+            Self::Numbering => NUMBERING_RELATIONSHIP_TYPE,
+            Self::Image => IMAGE_RELATIONSHIP_TYPE,
+            Self::Settings => SETTINGS_RELATIONSHIP_TYPE,
+            Self::CoreProperties => CORE_PROPERTIES_RELATIONSHIP_TYPE,
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum RelationshipTarget {
+    Internal(PartId),
+}
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct Relationship {
+    source: RelationshipSource,
+    kind: RelationshipKind,
+    target: RelationshipTarget,
+}
+impl Relationship {
+    pub(super) const fn office_document(document: PartId) -> Self {
+        Self {
+            source: RelationshipSource::PackageRoot,
+            kind: RelationshipKind::OfficeDocument,
+            target: RelationshipTarget::Internal(document),
+        }
+    }
+
+    pub(super) const fn core_properties(core_properties: PartId) -> Self {
+        Self {
+            source: RelationshipSource::PackageRoot,
+            kind: RelationshipKind::CoreProperties,
+            target: RelationshipTarget::Internal(core_properties),
+        }
+    }
+
+    pub(super) const fn styles(document: PartId, styles: PartId) -> Self {
+        Self {
+            source: RelationshipSource::Part(document),
+            kind: RelationshipKind::Styles,
+            target: RelationshipTarget::Internal(styles),
+        }
+    }
+    pub(super) const fn theme(document: PartId, theme: PartId) -> Self {
+        Self {
+            source: RelationshipSource::Part(document),
+            kind: RelationshipKind::Theme,
+            target: RelationshipTarget::Internal(theme),
+        }
+    }
+
+    pub(super) const fn numbering(document: PartId, numbering: PartId) -> Self {
+        Self {
+            source: RelationshipSource::Part(document),
+            kind: RelationshipKind::Numbering,
+            target: RelationshipTarget::Internal(numbering),
+        }
+    }
+    pub(super) const fn settings(document: PartId, settings: PartId) -> Self {
+        Self {
+            source: RelationshipSource::Part(document),
+            kind: RelationshipKind::Settings,
+            target: RelationshipTarget::Internal(settings),
+        }
+    }
+
+    pub(super) const fn image(document: PartId, image: PartId) -> Self {
+        Self {
+            source: RelationshipSource::Part(document),
+            kind: RelationshipKind::Image,
+            target: RelationshipTarget::Internal(image),
+        }
+    }
+
+    pub(crate) const fn source(self) -> RelationshipSource {
+        self.source
+    }
+
+    pub(crate) const fn kind(self) -> RelationshipKind {
+        self.kind
+    }
+
+    pub(crate) const fn target(self) -> RelationshipTarget {
+        self.target
+    }
+}

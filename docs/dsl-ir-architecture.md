@@ -16,14 +16,18 @@
 ```mermaid
 flowchart LR
     DSL[DSL Source]
-    AST[Syntax AST]
+    CST[Lossless CST]
+    SURFACE[Surface AST]
+    CORE[Core AST]
     HIR[HIR: DocumentIntent]
     MIR[MIR: WordPlan]
     LIR[LIR: PackagePlan]
     DOCX[(DOCX)]
 
-    DSL --> AST
-    AST --> HIR
+    DSL --> CST
+    CST --> SURFACE
+    SURFACE --> CORE
+    CORE --> HIR
     HIR --> MIR
     MIR --> LIR
     LIR --> DOCX
@@ -57,8 +61,14 @@ flowchart LR
 **DSL Source**：
 用户编写的源文本。包含声明、表达式、模板控制流和文档构造语句。
 
-**Syntax AST**：
-只表达 DSL 语法结构和源码位置的树。AST 尚未完成名称解析、类型检查和文档语义检查。
+**Lossless CST**：
+由 lexer/parser 构造的无损语法树，保留 token、trivia、错误节点和源码范围，供诊断、formatter 与 LSP 使用。
+
+**Surface AST**：
+作者语法的 typed CST 视图。它不复制源码文本，也尚未完成语法糖展开、名称解析、类型检查或文档语义检查。
+
+**Core AST**：
+Surface AST 去除 prose、Markdown 便捷写法等语法糖后的前端内部模型。Core AST 仍使用 DSL 领域值，不含 Word 承载选择、OOXML QName、部件名或关系 ID。
 
 **Document Intent / HIR**：
 经过展开和语义检查的高层文档意图。它知道标题、段落、表格、目录、引用和样式角色，但不知道 OOXML QName、部件名或关系 ID。
@@ -99,7 +109,9 @@ MIR 中已经选择 Word 承载方式并完成共享策略的资源。
 
 | 层 | 知道 | 不知道 |
 |---|---|---|
-| Syntax AST | token、语法节点、源码 span、模板控制流 | Word 结构、OOXML、OPC |
+| Lossless CST | token、trivia、错误节点、源码 span | 名称含义、Word 结构、OOXML、OPC |
+| Surface AST | 作者语法的 typed 结构、模板控制流、源码 span | desugar 结果、Word 结构、OOXML、OPC |
+| Core AST | 去糖后的前端节点、typed 字面量、待解析名称 | capability、Word 承载、QName、部件与 ZIP |
 | HIR | 文档意图、逻辑样式、逻辑符号、数据绑定意图 | QName、部件名、`rId`、twips、EMU、ZIP |
 | MIR | Word story、section、范围、样式图、编号、Word 量纲、能力决策 | XML 标签、命名空间前缀、部件路径、最终 `rId` |
 | LIR | typed QName、schema value、部件图、关系 handle、内容类型 | DSL 语法、语义推断、fallback 选择 |
@@ -110,15 +122,15 @@ MIR 中已经选择 Word 承载方式并完成共享策略的资源。
 依赖方向只能向下：
 
 ```text
-DSL -> AST -> HIR -> MIR -> LIR -> Emit
+DSL Source -> Lossless CST -> Surface AST -> Core AST -> HIR -> MIR -> LIR -> Emit
 ```
 
-下层模块禁止导入上层节点类型。诊断所需的源码信息通过轻量 `OriginId` 或 `SourceSpan` 传递，而不是让 LIR 依赖 AST。
+下层模块禁止导入上层节点类型。诊断所需的源码信息通过轻量 `OriginId` 或 `SourceSpan` 传递，而不是让 LIR 依赖 CST 或前端 AST。
 
 ### 3.3 决策只发生一次
 
-- 模板控制流：AST → HIR 前执行。
-- 名称和符号解析：AST → HIR。
+- 语法糖展开：Surface AST → Core AST。
+- 模板控制流、名称解析和类型检查：Core AST → HIR。
 - capability 与 fallback：HIR → MIR。
 - Word 结构正规化：HIR → MIR。
 - 部件、关系和 QName 选择：MIR → LIR。
@@ -130,13 +142,15 @@ LIR 不允许再次选择 fallback。Emitter 不允许补造缺失关系、修�
 
 | 阶段 | 新增保证 |
 |---|---|
-| AST | 语法结构完整，源码位置可追踪 |
+| Lossless CST | 输入无损保留，语法错误和源码位置可追踪 |
+| Surface AST | 作者语法可由 typed 节点访问，不复制或猜测源码 |
+| Core AST | 语法糖已展开，前端值形状与局部不变量成立 |
 | HIR | 名称已解析，类型正确，逻辑引用存在，文档意图自洽 |
 | MIR | 可由选定 profile 承载，story/range 合法，Word 结构已正规化 |
 | LIR | 部件图闭合，关系无悬空，XML 内容模型和属性值可验证 |
 | DOCX | ZIP、OPC、XML 编码完成，输出顺序确定 |
 
-## 4. DSL 与 Syntax AST
+## 4. DSL、CST 与前端 AST
 
 ### 4.1 DSL 的两种动态行为必须分离
 
@@ -315,7 +329,7 @@ SymbolKind =
   | Bookmark
 ```
 
-DSL 名称在 AST → HIR 时解析为 `SymbolId`。合法化为 Word 书签名称、处理长度限制和冲突属于 MIR 职责。
+DSL 名称在 Core AST → HIR 时解析为 `SymbolId`。合法化为 Word 书签名称、处理长度限制和冲突属于 MIR 职责。
 
 ### 5.8 Range 与重叠标记
 
@@ -817,7 +831,7 @@ FallbackPolicy =
 ### 10.1 Create-new
 
 ```text
-DSL -> AST -> HIR -> MIR -> LIR -> DOCX
+DSL Source -> Lossless CST -> Surface AST -> Core AST -> HIR -> MIR -> LIR -> DOCX
 ```
 
 create-new 默认只生成目标 profile 所需的最小部件和属性，不生成 rsid、last rendered page break、printer settings 或未知命名空间内容。
@@ -970,7 +984,7 @@ src/
 
 ### 12.2 不提前设计 pass trait
 
-每个 lowering pass 当前只有一个实现。不要为 AST → HIR、HIR → MIR、MIR → LIR 建立公共 trait。一个 adapter 时 seam 只是虚构间接层。
+每个 lowering pass 当前只有一个实现。不要为 Surface AST → Core AST、Core AST → HIR、HIR → MIR、MIR → LIR 建立公共 trait。一个 adapter 时 seam 只是虚构间接层。
 
 真正需要 seam 的位置包括：
 

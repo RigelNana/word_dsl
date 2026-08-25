@@ -50,7 +50,7 @@ Rust API Guidelines 将 newtype、语义化参数类型和 builder 列为类型�
 项目主路径保持：
 
 ```text
-Source -> Syntax -> Hir -> Mir -> Lir -> Docx
+Source -> Lossless CST -> Surface AST -> Core AST -> HIR -> MIR -> LIR -> DOCX
 ```
 
 每层：
@@ -68,7 +68,9 @@ Source -> Syntax -> Hir -> Mir -> Lir -> Docx
 推荐的 crate / 模块边界：
 
 ```text
-syntax     lexer、CST、parser、source map
+source     源文本、SourceSpan 与行列映射
+syntax     lexer、lossless CST、parser 与 typed Surface AST
+core       去糖后的 Core AST 与前端局部不变量
 hir        名称解析后的文档意图
 mir        Word 结构、story、section、范围与 capability 决策
 lir        OPC 部件图、关系图、typed XML
@@ -80,9 +82,10 @@ macros     可选的过程宏 crate
 
 边界规则：
 
-- `syntax` 不依赖 WordprocessingML QName。
+- `syntax` 不依赖 WordprocessingML QName，也不执行名称解析。
+- `core` 不选择 Word 承载方式、OPC 部件或最终 `rId`。
 - `hir`、`mir` 不依赖 ZIP 路径和最终 `rId`。
-- `lir` 不依赖 DSL token、CST 或语法糖。
+- `lir` 不依赖 DSL token、CST、Surface AST 或语法糖。
 - `emit` 只序列化已验证 LIR。
 - CLI 负责 I/O 装配；核心 crate 不读取环境变量、不打印、不退出进程。
 
@@ -468,8 +471,8 @@ Word capability 的 `FallbackPolicy` 是产品语义：目标 profile 不支持�
 | 含义 | 名称 |
 |---|---|
 | 文档 | `Doc` |
-| 抽象语法树 | `Ast` |
-| 高/中/低层 IR | `Hir` / `Mir` / `Lir` |
+| 前端抽象树 | `SurfaceAst` / `CoreAst`；泛指两者时才用 `Ast` |
+| 高/中/低层 IR | Rust 类型片段用 `Hir` / `Mir` / `Lir`，文档层名统一写 `HIR` / `MIR` / `LIR` |
 | DOCX | `Docx` |
 | XML 名称 | `XmlName` |
 | 部件 | `Part` / `PartId` |
@@ -594,10 +597,11 @@ Compiler<S, A>
 每个跨层转换由专有 `struct` 拥有：
 
 ```text
-AstLower::lower  -> Hir
-HirLower::lower  -> Mir
-MirLower::lower  -> Lir
-LirEmitter::emit -> Docx
+SurfaceDesugar::lower -> core::Document
+CoreLower::lower      -> hir::Document
+HirLower::lower       -> mir::Document
+MirLower::lower       -> lir::PackagePlan
+Emitter::emit         -> DOCX bytes
 ```
 
 每个类型只持有所需依赖。禁止一个 `Context` 同时暴露 source map、schema、assets、diagnostics、ZIP writer 和所有 arena。

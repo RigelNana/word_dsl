@@ -86,14 +86,10 @@ impl<'source> Lexer<'source> {
         if content.starts_with("//") {
             self.cursor = line_end;
             self.push_range(SyntaxKind::LineComment, content_start);
-        } else if let Some(rest) = content.strip_prefix('\\') {
+        } else if content.starts_with('\\') {
             self.cursor += '\\'.len_utf8();
             self.push_range(SyntaxKind::Escape, content_start);
-            if !rest.is_empty() {
-                let prose_start = self.cursor;
-                self.cursor = line_end;
-                self.push_range(SyntaxKind::ProseText, prose_start);
-            }
+            self.lex_inline_until(line_end, SyntaxKind::ProseText);
         } else if Self::has_complete_shape(content, "document", '{')
             || Self::has_complete_shape(content, "paragraph", '[')
             || content.starts_with('}')
@@ -101,8 +97,7 @@ impl<'source> Lexer<'source> {
             self.mode = Mode::SyntaxLine;
             self.lex_syntax_line();
         } else {
-            self.cursor = line_end;
-            self.push_range(SyntaxKind::ProseText, content_start);
+            self.lex_inline_until(line_end, SyntaxKind::ProseText);
         }
     }
 
@@ -158,13 +153,30 @@ impl<'source> Lexer<'source> {
         if self.source[start..].starts_with(']') {
             self.push_character(SyntaxKind::RightBracket, start, ']');
             self.mode = Mode::SyntaxLine;
-            return;
+        } else if self.source[start..].starts_with('*') {
+            self.push_character(SyntaxKind::Asterisk, start, '*');
+        } else {
+            while self.cursor < self.source.len()
+                && !self.source[self.cursor..].starts_with(['*', ']'])
+            {
+                self.advance_character();
+            }
+            self.push_range(SyntaxKind::Text, start);
         }
+    }
 
-        while self.cursor < self.source.len() && !self.source[self.cursor..].starts_with(']') {
-            self.advance_character();
+    fn lex_inline_until(&mut self, end: usize, text_kind: SyntaxKind) {
+        while self.cursor < end {
+            let start = self.cursor;
+            if self.source[start..].starts_with('*') {
+                self.push_character(SyntaxKind::Asterisk, start, '*');
+            } else {
+                while self.cursor < end && !self.source[self.cursor..].starts_with('*') {
+                    self.advance_character();
+                }
+                self.push_range(text_kind, start);
+            }
         }
-        self.push_range(SyntaxKind::Text, start);
     }
 
     fn lex_newline(&mut self) {

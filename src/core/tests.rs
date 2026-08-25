@@ -1,4 +1,4 @@
-use super::{Block, SurfaceDesugar};
+use super::{Block, Inline, SurfaceDesugar};
 use crate::source::{DocumentSyntaxOrigin, ParagraphSyntaxOrigin};
 use crate::syntax::Parse;
 
@@ -23,7 +23,11 @@ fn prose_desugars_with_segmented_source_provenance() {
     assert_eq!(section_origin, document_origin);
     assert_eq!(blocks.len(), 1);
     let Block::Paragraph(paragraph) = blocks.into_iter().next().expect("one block");
-    let (text, paragraph_origin, provenance, syntax) = paragraph.into_parts();
+    let (content, paragraph_origin, syntax) = paragraph.into_parts();
+    let Some(Inline::Text(fragment)) = content.into_items().into_iter().next() else {
+        panic!("prose paragraph did not desugar to text");
+    };
+    let (text, provenance, _) = fragment.into_parts();
     assert_eq!(text, "第一行 paragraph [literal]");
     assert_eq!(
         syntax,
@@ -66,6 +70,6 @@ fn explicit_surface_origin_survives_desugaring() {
     let Some(Block::Paragraph(paragraph)) = blocks.into_iter().next() else {
         panic!("explicit document had no paragraph");
     };
-    let (_, _, _, paragraph_syntax) = paragraph.into_parts();
+    let (_, _, paragraph_syntax) = paragraph.into_parts();
     assert_eq!(paragraph_syntax, ParagraphSyntaxOrigin::Explicit);
 }

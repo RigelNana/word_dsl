@@ -6,7 +6,7 @@ mod tests;
 
 use rowan::{GreenNode, Language, SyntaxKind as RawSyntaxKind};
 
-pub(crate) use ast::{Block, Document, Paragraph, ProseParagraph};
+pub(crate) use ast::{Block, Document, Inline, InlineSequence, Paragraph, ProseParagraph};
 use lexer::Lexer;
 use parser::Parser;
 
@@ -41,6 +41,11 @@ impl Language for WordLanguage {
             17 => SyntaxKind::EscapedProseLine,
             18 => SyntaxKind::Escape,
             19 => SyntaxKind::ProseText,
+            20 => SyntaxKind::InlineSequence,
+            21 => SyntaxKind::InlineText,
+            22 => SyntaxKind::Strong,
+            23 => SyntaxKind::Emphasis,
+            24 => SyntaxKind::Asterisk,
             _ => unreachable!("green trees contain only Word DSL syntax kinds"),
         }
     }
@@ -73,6 +78,11 @@ pub(crate) enum SyntaxKind {
     EscapedProseLine,
     Escape,
     ProseText,
+    InlineSequence,
+    InlineText,
+    Strong,
+    Emphasis,
+    Asterisk,
 }
 
 impl SyntaxKind {
@@ -98,6 +108,11 @@ impl SyntaxKind {
             Self::EscapedProseLine => "escaped prose line",
             Self::Escape => "prose escape",
             Self::ProseText => "prose text",
+            Self::InlineSequence => "inline content",
+            Self::InlineText => "inline text",
+            Self::Strong => "strong inline content",
+            Self::Emphasis => "emphasized inline content",
+            Self::Asterisk => "`*`",
         }
     }
 }

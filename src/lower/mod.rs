@@ -1,5 +1,5 @@
 use crate::diagnostic::Diagnostic;
-use crate::lir::{PackagePlan, Paragraph, Text, WordDocument};
+use crate::lir::{PackagePlan, Paragraph, Run, Text, WordDocument};
 use crate::mir;
 
 pub(crate) struct MirLower {
@@ -18,24 +18,41 @@ impl MirLower {
         let mut diagnostics = Vec::new();
 
         for paragraph in story.into_paragraphs() {
-            let (text, origin, text_provenance, syntax) = paragraph.into_parts();
-            match Text::new(text) {
-                Ok(text) => paragraphs.push(Paragraph::from_source(text, origin, syntax)),
-                Err(error) => {
-                    let character_length = error.character().len_utf8();
-                    if let Some(span) =
-                        text_provenance.source_span(error.byte_index(), character_length)
-                    {
-                        diagnostics
-                            .push(Diagnostic::invalid_xml_character(error.character(), span));
-                    } else {
-                        diagnostics.push(Diagnostic::internal_invariant(
-                            "text provenance did not cover an invalid XML character",
-                            origin,
-                        ));
+            let (mir_runs, origin, syntax) = paragraph.into_parts();
+            let mut runs = Vec::new();
+            for mir_run in mir_runs {
+                let (text, properties, provenance, run_origin) = mir_run.into_parts();
+                match Text::new(text) {
+                    Ok(text) => {
+                        let mut run = Run::from_source(text, run_origin);
+                        if properties.is_bold() {
+                            run = run.with_bold();
+                        }
+                        if properties.is_italic() {
+                            run = run.with_italic();
+                        }
+                        runs.push(run);
+                    }
+                    Err(error) => {
+                        let character_length = error.character().len_utf8();
+                        if let Some(span) =
+                            provenance.source_span(error.byte_index(), character_length)
+                        {
+                            diagnostics
+                                .push(Diagnostic::invalid_xml_character(error.character(), span));
+                        } else {
+                            diagnostics.push(Diagnostic::internal_invariant(
+                                "text provenance did not cover an invalid XML character",
+                                run_origin.unwrap_or(origin),
+                            ));
+                        }
                     }
                 }
             }
+            if runs.is_empty() {
+                runs.push(Run::from_source(Text::empty(), Some(origin)));
+            }
+            paragraphs.push(Paragraph::from_source(runs, origin, syntax));
         }
 
         if diagnostics.is_empty() {

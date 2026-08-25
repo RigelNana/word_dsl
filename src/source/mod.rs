@@ -23,6 +23,12 @@ impl SourceSpan {
         Self::from_range(TextRange::at(start, byte_length))
     }
 
+    pub(crate) fn cover(self, other: Self) -> Self {
+        let start = self.range.start().min(other.range.start());
+        let end = self.range.end().max(other.range.end());
+        Self::from_range(TextRange::new(start, end))
+    }
+
     /// Returns the inclusive start byte offset.
     pub fn start(self) -> u32 {
         self.range.start().into()
@@ -161,6 +167,15 @@ impl TextProvenance {
                 source,
             });
         }
+    }
+
+    pub(crate) fn append_shifted(&mut self, output_start: usize, other: Self) {
+        self.segments
+            .extend(other.segments.into_iter().map(|segment| TextSegment {
+                output_start: output_start + segment.output_start,
+                output_length: segment.output_length,
+                source: segment.source,
+            }));
     }
 
     pub(crate) fn source_span(

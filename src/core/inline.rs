@@ -1,0 +1,93 @@
+use crate::source::{SourceSpan, TextProvenance};
+
+pub(crate) struct InlineSequence {
+    items: Vec<Inline>,
+}
+
+impl InlineSequence {
+    pub(crate) const fn new() -> Self {
+        Self { items: Vec::new() }
+    }
+
+    pub(crate) fn push(&mut self, inline: Inline) {
+        match inline {
+            Inline::Text(fragment) => self.push_text(fragment),
+            styled => self.items.push(styled),
+        }
+    }
+
+    pub(crate) fn push_generated_text(&mut self, text: &'static str) {
+        self.push_text(TextFragment::generated(text));
+    }
+
+    pub(crate) fn into_items(self) -> Vec<Inline> {
+        self.items
+    }
+
+    fn push_text(&mut self, fragment: TextFragment) {
+        if fragment.text.is_empty() {
+            return;
+        }
+        if let Some(Inline::Text(previous)) = self.items.last_mut() {
+            previous.append(fragment);
+        } else {
+            self.items.push(Inline::Text(fragment));
+        }
+    }
+}
+
+pub(crate) enum Inline {
+    Text(TextFragment),
+    Strong {
+        content: InlineSequence,
+        origin: SourceSpan,
+    },
+    Emphasis {
+        content: InlineSequence,
+        origin: SourceSpan,
+    },
+}
+
+pub(crate) struct TextFragment {
+    text: String,
+    provenance: TextProvenance,
+    origin: Option<SourceSpan>,
+}
+
+impl TextFragment {
+    pub(crate) const fn from_source(
+        text: String,
+        provenance: TextProvenance,
+        origin: SourceSpan,
+    ) -> Self {
+        Self {
+            text,
+            provenance,
+            origin: Some(origin),
+        }
+    }
+
+    fn generated(text: &'static str) -> Self {
+        Self {
+            text: text.to_owned(),
+            provenance: TextProvenance::new(),
+            origin: None,
+        }
+    }
+
+    pub(crate) fn into_parts(self) -> (String, TextProvenance, Option<SourceSpan>) {
+        (self.text, self.provenance, self.origin)
+    }
+
+    fn append(&mut self, fragment: Self) {
+        let output_start = self.text.len();
+        self.text.push_str(&fragment.text);
+        self.provenance
+            .append_shifted(output_start, fragment.provenance);
+        self.origin = match (self.origin, fragment.origin) {
+            (Some(left), Some(right)) => Some(left.cover(right)),
+            (Some(origin), None) | (None, Some(origin)) => Some(origin),
+            (None, None) => None,
+        };
+    }
+}

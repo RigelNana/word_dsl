@@ -159,17 +159,28 @@ where
 
         for paragraph in document.paragraphs() {
             xml.write_event(Event::Start(BytesStart::new("w:p")))?;
-            xml.write_event(Event::Start(BytesStart::new("w:r")))?;
+            for run in paragraph.runs() {
+                xml.write_event(Event::Start(BytesStart::new("w:r")))?;
+                if run.is_bold() || run.is_italic() {
+                    xml.write_event(Event::Start(BytesStart::new("w:rPr")))?;
+                    if run.is_bold() {
+                        xml.write_event(Event::Empty(BytesStart::new("w:b")))?;
+                    }
+                    if run.is_italic() {
+                        xml.write_event(Event::Empty(BytesStart::new("w:i")))?;
+                    }
+                    xml.write_event(Event::End(BytesEnd::new("w:rPr")))?;
+                }
 
-            let mut text = BytesStart::new("w:t");
-            if paragraph.text().preserves_space() {
-                text.push_attribute(("xml:space", "preserve"));
+                let mut text = BytesStart::new("w:t");
+                if run.text().preserves_space() {
+                    text.push_attribute(("xml:space", "preserve"));
+                }
+                xml.write_event(Event::Start(text))?;
+                xml.write_event(Event::Text(BytesText::new(run.text().as_str())))?;
+                xml.write_event(Event::End(BytesEnd::new("w:t")))?;
+                xml.write_event(Event::End(BytesEnd::new("w:r")))?;
             }
-            xml.write_event(Event::Start(text))?;
-            xml.write_event(Event::Text(BytesText::new(paragraph.text().as_str())))?;
-            xml.write_event(Event::End(BytesEnd::new("w:t")))?;
-
-            xml.write_event(Event::End(BytesEnd::new("w:r")))?;
             xml.write_event(Event::End(BytesEnd::new("w:p")))?;
         }
 

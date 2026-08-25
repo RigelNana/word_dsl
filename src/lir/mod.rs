@@ -1,6 +1,10 @@
-use crate::source::{DocumentSyntaxOrigin, ParagraphSyntaxOrigin, SourceSpan};
+use crate::source::{DocumentSyntaxOrigin, SourceSpan};
 use std::error::Error;
 use std::fmt;
+
+mod run;
+
+pub use run::{Paragraph, Run};
 
 const MAIN_DOCUMENT_NAME: PartName = PartName::new("/word/document.xml", "word/document.xml");
 const MAIN_DOCUMENT_CONTENT_TYPE: ContentType = ContentType::new(
@@ -14,6 +18,10 @@ const OFFICE_DOCUMENT_RELATIONSHIP_TYPE: &str =
 pub struct Text(String);
 
 impl Text {
+    pub(crate) const fn empty() -> Self {
+        Self(String::new())
+    }
+
     /// Creates text that can be represented by XML 1.0.
     ///
     /// # Errors
@@ -120,89 +128,6 @@ impl fmt::Display for InvalidText {
 }
 
 impl Error for InvalidText {}
-
-/// A Word paragraph containing one text run.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Paragraph {
-    text: Text,
-    origin: Option<ParagraphSourceOrigin>,
-}
-
-impl Paragraph {
-    /// Creates a paragraph from validated text.
-    pub const fn new(text: Text) -> Self {
-        Self { text, origin: None }
-    }
-
-    pub(crate) const fn from_source(
-        text: Text,
-        origin: SourceSpan,
-        syntax: ParagraphSyntaxOrigin,
-    ) -> Self {
-        Self {
-            text,
-            origin: Some(ParagraphSourceOrigin {
-                span: origin,
-                syntax,
-            }),
-        }
-    }
-
-    /// Returns the paragraph text.
-    pub const fn text(&self) -> &Text {
-        &self.text
-    }
-
-    /// Returns the originating DSL range for compiler-generated paragraphs.
-    pub const fn origin(&self) -> Option<SourceSpan> {
-        match self.origin {
-            Some(origin) => Some(origin.span),
-            None => None,
-        }
-    }
-
-    /// Returns whether this paragraph was desugared from prose lines.
-    pub const fn source_was_prose(&self) -> bool {
-        matches!(
-            self.origin,
-            Some(ParagraphSourceOrigin {
-                syntax: ParagraphSyntaxOrigin::Prose { .. },
-                ..
-            })
-        )
-    }
-
-    /// Returns the number of prose lines folded into this paragraph.
-    pub const fn source_line_count(&self) -> Option<u32> {
-        match self.origin {
-            Some(ParagraphSourceOrigin {
-                syntax: ParagraphSyntaxOrigin::Prose { line_count, .. },
-                ..
-            }) => Some(line_count),
-            _ => None,
-        }
-    }
-
-    /// Returns how many folded prose lines used a leading escape.
-    pub const fn escaped_source_line_count(&self) -> Option<u32> {
-        match self.origin {
-            Some(ParagraphSourceOrigin {
-                syntax:
-                    ParagraphSyntaxOrigin::Prose {
-                        escaped_line_count, ..
-                    },
-                ..
-            }) => Some(escaped_line_count),
-            _ => None,
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-struct ParagraphSourceOrigin {
-    span: SourceSpan,
-    syntax: ParagraphSyntaxOrigin,
-}
 
 /// The typed contents of a main WordprocessingML document part.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]

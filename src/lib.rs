@@ -14,5 +14,5 @@ mod syntax;
 pub use compiler::{BuildError, BuildFailure, BuildSuccess, Compiler};
 pub use diagnostic::{Diagnostic, DiagnosticCode};
 pub use emit::{EmitError, EmitManifest, EmitOutcome, Emitter};
-pub use lir::{InvalidText, PackagePlan, Paragraph, Text, WordDocument};
+pub use lir::{InvalidText, PackagePlan, Paragraph, Run, Text, WordDocument};
 pub use source::{LineColumn, SourceFile, SourceSpan};

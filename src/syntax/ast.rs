@@ -51,11 +51,8 @@ impl Paragraph {
         SourceSpan::from_range(self.syntax.text_range())
     }
 
-    pub(crate) fn text_token(&self) -> Option<SyntaxToken> {
-        self.syntax
-            .children_with_tokens()
-            .filter_map(|element| element.into_token())
-            .find(|token| token.kind() == SyntaxKind::Text)
+    pub(crate) fn content(&self) -> Option<InlineSequence> {
+        self.syntax.children().find_map(InlineSequence::cast)
     }
 }
 
@@ -90,10 +87,68 @@ impl ProseLine {
         self.syntax.kind() == SyntaxKind::EscapedProseLine
     }
 
-    pub(crate) fn text_token(&self) -> Option<SyntaxToken> {
+    pub(crate) fn content(&self) -> Option<InlineSequence> {
+        self.syntax.children().find_map(InlineSequence::cast)
+    }
+}
+
+pub(crate) struct InlineSequence {
+    syntax: SyntaxNode,
+}
+
+impl InlineSequence {
+    fn cast(syntax: SyntaxNode) -> Option<Self> {
+        (syntax.kind() == SyntaxKind::InlineSequence).then_some(Self { syntax })
+    }
+
+    pub(crate) fn items(&self) -> impl Iterator<Item = Inline> + '_ {
+        self.syntax.children().filter_map(Inline::cast)
+    }
+}
+
+pub(crate) enum Inline {
+    Text(InlineText),
+    Strong(InlineSpan),
+    Emphasis(InlineSpan),
+}
+
+impl Inline {
+    fn cast(syntax: SyntaxNode) -> Option<Self> {
+        match syntax.kind() {
+            SyntaxKind::InlineText => Some(Self::Text(InlineText { syntax })),
+            SyntaxKind::Strong => Some(Self::Strong(InlineSpan { syntax })),
+            SyntaxKind::Emphasis => Some(Self::Emphasis(InlineSpan { syntax })),
+            _ => None,
+        }
+    }
+}
+
+pub(crate) struct InlineText {
+    syntax: SyntaxNode,
+}
+
+impl InlineText {
+    pub(crate) fn tokens(&self) -> impl Iterator<Item = SyntaxToken> + '_ {
         self.syntax
             .children_with_tokens()
             .filter_map(|element| element.into_token())
-            .find(|token| token.kind() == SyntaxKind::ProseText)
+    }
+
+    pub(crate) fn origin(&self) -> SourceSpan {
+        SourceSpan::from_range(self.syntax.text_range())
+    }
+}
+
+pub(crate) struct InlineSpan {
+    syntax: SyntaxNode,
+}
+
+impl InlineSpan {
+    pub(crate) fn content(&self) -> Option<InlineSequence> {
+        self.syntax.children().find_map(InlineSequence::cast)
+    }
+
+    pub(crate) fn origin(&self) -> SourceSpan {
+        SourceSpan::from_range(self.syntax.text_range())
     }
 }

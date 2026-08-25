@@ -28,6 +28,35 @@ enum MarkupLine {
     End,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum InlineStyle {
+    Strong,
+    Emphasis,
+}
+
+impl InlineStyle {
+    const fn syntax_kind(self) -> SyntaxKind {
+        match self {
+            Self::Strong => SyntaxKind::Strong,
+            Self::Emphasis => SyntaxKind::Emphasis,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct OpenDelimiter {
+    start: usize,
+    width: usize,
+    style: InlineStyle,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct InlinePair {
+    close_start: usize,
+    width: usize,
+    style: InlineStyle,
+}
+
 pub(super) struct Parser<'source, 'tokens> {
     source: &'source str,
     tokens: &'tokens [Token],
@@ -130,9 +159,7 @@ impl<'source, 'tokens> Parser<'source, 'tokens> {
             self.finish();
             return;
         }
-        if self.at(SyntaxKind::Text) {
-            self.bump();
-        }
+        self.parse_inline_sequence(SyntaxKind::RightBracket);
         self.expect(SyntaxKind::RightBracket);
         self.finish();
     }
@@ -159,22 +186,178 @@ impl<'source, 'tokens> Parser<'source, 'tokens> {
         self.eat_horizontal_whitespace();
         if escaped {
             self.expect(SyntaxKind::Escape);
-            if self.at(SyntaxKind::ProseText) {
-                self.bump();
-            }
-        } else {
-            self.expect(SyntaxKind::ProseText);
         }
+        self.parse_inline_sequence(SyntaxKind::Newline);
         if self.at(SyntaxKind::Newline) {
             self.bump();
         }
         self.finish();
     }
+    fn parse_inline_sequence(&mut self, terminator: SyntaxKind) {
+        let start = self.position;
+        let end = self.inline_end(terminator);
+        let pairs = self.match_inline_delimiters(start, end);
+        self.parse_inline_range(start, end, &pairs);
+    }
+
+    fn parse_inline_range(&mut self, base: usize, end: usize, pairs: &[Option<InlinePair>]) {
+        self.start(SyntaxKind::InlineSequence);
+        while self.position < end {
+            let pair = pairs[self.position - base];
+            if let Some(pair) = pair {
+                self.start(pair.style.syntax_kind());
+                for _ in 0..pair.width {
+                    self.bump();
+                }
+                self.parse_inline_range(base, pair.close_start, pairs);
+                for _ in 0..pair.width {
+                    self.bump();
+                }
+                self.finish();
+            } else {
+                self.start(SyntaxKind::InlineText);
+                loop {
+                    self.bump();
+                    if self.position >= end || pairs[self.position - base].is_some() {
+                        break;
+                    }
+                }
+                self.finish();
+            }
+        }
+        self.finish();
+    }
+
+    fn inline_end(&self, terminator: SyntaxKind) -> usize {
+        self.tokens[self.position..]
+            .iter()
+            .position(|token| token.kind() == terminator)
+            .map_or(self.tokens.len(), |offset| self.position + offset)
+    }
+
+    fn match_inline_delimiters(&self, start: usize, end: usize) -> Vec<Option<InlinePair>> {
+        let mut pairs = vec![None; end - start];
+        let mut stack = Vec::new();
+        let mut position = start;
+
+        while position < end {
+            if self.tokens[position].kind() != SyntaxKind::Asterisk {
+                position += 1;
+                continue;
+            }
+
+            let run_start = position;
+            while position < end && self.tokens[position].kind() == SyntaxKind::Asterisk {
+                position += 1;
+            }
+            let width = position - run_start;
+            if width > 3 {
+                continue;
+            }
+
+            let previous = self.character_before(run_start);
+            let next = self.character_after(position - 1);
+            let can_open = next.is_some_and(|character| !character.is_whitespace())
+                && previous.is_none_or(Self::is_inline_boundary);
+            let can_close = previous.is_some_and(|character| !character.is_whitespace())
+                && next.is_none_or(Self::is_inline_boundary);
+
+            let closed = can_close
+                && Self::close_delimiters(&mut stack, &mut pairs, start, run_start, width);
+            if can_open && !closed {
+                Self::open_delimiters(&mut stack, run_start, width);
+            }
+        }
+
+        pairs
+    }
+
+    fn open_delimiters(stack: &mut Vec<OpenDelimiter>, start: usize, width: usize) {
+        match width {
+            1 => stack.push(OpenDelimiter {
+                start,
+                width,
+                style: InlineStyle::Emphasis,
+            }),
+            2 => stack.push(OpenDelimiter {
+                start,
+                width,
+                style: InlineStyle::Strong,
+            }),
+            3 => {
+                stack.push(OpenDelimiter {
+                    start,
+                    width: 2,
+                    style: InlineStyle::Strong,
+                });
+                stack.push(OpenDelimiter {
+                    start: start + 2,
+                    width: 1,
+                    style: InlineStyle::Emphasis,
+                });
+            }
+            _ => {}
+        }
+    }
+
+    fn close_delimiters(
+        stack: &mut Vec<OpenDelimiter>,
+        pairs: &mut [Option<InlinePair>],
+        base: usize,
+        run_start: usize,
+        width: usize,
+    ) -> bool {
+        let mut matched = [None; 3];
+        let mut matched_count = 0;
+        let mut remaining = width;
+        let mut stack_index = stack.len();
+        let mut close_start = run_start;
+
+        while remaining > 0 {
+            if stack_index == 0 {
+                return false;
+            }
+            let opener = stack[stack_index - 1];
+            if opener.width > remaining {
+                return false;
+            }
+            matched[matched_count] = Some((opener, close_start));
+            matched_count += 1;
+            remaining -= opener.width;
+            close_start += opener.width;
+            stack_index -= 1;
+        }
+
+        for (opener, close_start) in matched.into_iter().take(matched_count).flatten() {
+            pairs[opener.start - base] = Some(InlinePair {
+                close_start,
+                width: opener.width,
+                style: opener.style,
+            });
+        }
+        stack.truncate(stack_index);
+        true
+    }
+
+    fn character_before(&self, token_position: usize) -> Option<char> {
+        let byte_offset = u32::from(self.tokens[token_position].range().start()) as usize;
+        self.source[..byte_offset].chars().next_back()
+    }
+
+    fn character_after(&self, token_position: usize) -> Option<char> {
+        let byte_offset = u32::from(self.tokens[token_position].range().end()) as usize;
+        self.source[byte_offset..].chars().next()
+    }
+
+    fn is_inline_boundary(character: char) -> bool {
+        character.is_whitespace()
+            || (character != '_' && !unicode_ident::is_xid_continue(character))
+    }
 
     fn markup_line(&self) -> MarkupLine {
         let position = self.position_after_horizontal_whitespace();
         match self.tokens.get(position).copied().map(Token::kind) {
-            Some(SyntaxKind::ProseText) => MarkupLine::Prose,
+            Some(SyntaxKind::ProseText | SyntaxKind::Asterisk) => MarkupLine::Prose,
             Some(SyntaxKind::Escape) => MarkupLine::EscapedProse,
             Some(SyntaxKind::LineComment) => MarkupLine::Comment,
             Some(SyntaxKind::Newline) | None if position > self.position => MarkupLine::Blank,

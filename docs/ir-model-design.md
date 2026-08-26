@@ -308,22 +308,44 @@ hir::Paragraph {
     id: HirParagraphId,
     role: ParagraphRole,
     style: Optional<ParagraphStyleRef>,
-    direct: ParagraphProperties,
+    direct: ParagraphFormat,
     inlines: HirInlineSequenceId,
-    keep: KeepIntent,
     numbering: Optional<ListParagraphIntent>,
     origin: OriginId,
 }
-```
 
-```text
-KeepIntent {
-    keep_together: CascadeBool,
+ParagraphFormat {
+    alignment: Optional<ParagraphAlignment>,
+    indentation: ParagraphIndentation,
+    spacing: ParagraphSpacing,
     keep_with_next: CascadeBool,
+    keep_together: CascadeBool,
     widow_control: CascadeBool,
     page_break_before: CascadeBool,
+    tabs: List<TabStop>,
+}
+
+ParagraphIndentation {
+    start: Optional<Length>,
+    end: Optional<Length>,
+    first_line: Optional<Length>,
+    hanging: Optional<Length>,
+}
+
+ParagraphSpacing {
+    before: Optional<Length>,
+    after: Optional<Length>,
+    line: Optional<Multiple(PositiveDecimal) | Exact(Length) | AtLeast(Length)>,
+}
+
+TabStop {
+    position: Length,
+    alignment: TabAlignment,
+    leader: TabLeader,
 }
 ```
+
+当前 v0.9 narrow slice 已按该边界贯通显式 `paragraph(...)` 的直接段落格式。Core/HIR 保留 `Length`、logical tab alignment、line-spacing rule 和三态布尔级联意图；HIR → MIR 才确定性换算 twips 与每行 240 单位的 multiple spacing；MIR/LIR 的 `WordParagraphFormat` 可直接映射 `w:pPr`。`first_line`/`hanging` 互斥，tab position 在 Surface validation 后按物理 twips 排序且去重。heading 的内建 keep intent 也使用同一 format 类型，不再另建平行 `KeepIntent`。
 
 ### 5.3 Inline sequence
 
@@ -880,6 +902,30 @@ ParagraphPlan {
     origin: OriginSet,
 }
 ```
+
+当前 v0.9 MIR 把结构属性与直接格式分开：
+
+```text
+WordParagraphProperties {
+    style: Optional<ParagraphStyleReference>,
+    outline_level: Optional<WordOutlineLevel>,
+    numbering: Optional<NumberingReference>,
+    direct: WordParagraphFormat,
+}
+
+WordParagraphFormat {
+    alignment: Optional<WordParagraphAlignment>,
+    indentation: WordParagraphIndentation<Twips>,
+    spacing: WordParagraphSpacing<Twips, Multiple240>,
+    keep_with_next: Optional<bool>,
+    keep_together: Optional<bool>,
+    widow_control: Optional<bool>,
+    page_break_before: Optional<bool>,
+    tabs: List<WordTabStop<Twips>>,
+}
+```
+
+`Optional<bool>` 不可压成普通 `bool`：显式 `false` 必须生成 `w:val="0"`，才能覆盖 style 中的真值。LIR 保持相同 typed 结构；emitter 只做枚举名与 schema-order serialization，不再解释 DSL 长度、倍率或级联语义。
 
 ### 10.4 InlineTape
 

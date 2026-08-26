@@ -34,7 +34,7 @@ fn prose_desugars_with_segmented_source_provenance() {
     let Some(Block::Paragraph(paragraph)) = blocks.into_iter().next() else {
         panic!("prose document had no paragraph");
     };
-    let (content, _, paragraph_origin, syntax) = paragraph.into_parts();
+    let (content, _, _, paragraph_origin, syntax) = paragraph.into_parts();
     let Some(Inline::Text(fragment)) = content.into_items().into_iter().next() else {
         panic!("prose paragraph did not desugar to text");
     };
@@ -89,7 +89,7 @@ fn explicit_surface_origin_survives_desugaring() {
     let Some(Block::Paragraph(paragraph)) = blocks.into_iter().next() else {
         panic!("explicit document had no paragraph");
     };
-    let (_, _, _, paragraph_syntax) = paragraph.into_parts();
+    let (_, _, _, _, paragraph_syntax) = paragraph.into_parts();
     assert_eq!(paragraph_syntax, ParagraphSyntaxOrigin::Explicit);
 }
 

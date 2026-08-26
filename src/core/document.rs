@@ -3,8 +3,8 @@ use crate::source::{
 };
 
 use super::{
-    InlineSequence, Metadata, ParagraphStyleId, StyleCatalog, TableOfContentsIntent, TextFragment,
-    Theme,
+    InlineSequence, Metadata, ParagraphFormat, ParagraphStyleId, StyleCatalog,
+    TableOfContentsIntent, TextFragment, Theme,
 };
 
 pub(crate) struct Document {
@@ -412,19 +412,23 @@ impl Heading {
 pub(crate) struct Paragraph {
     content: InlineSequence,
     style: Option<ParagraphStyleId>,
+    format: Option<Box<ParagraphFormat>>,
     origin: SourceSpan,
     syntax: ParagraphSyntaxOrigin,
 }
 
 impl Paragraph {
-    pub(crate) const fn new(
+    pub(crate) fn new(
         content: InlineSequence,
         style: Option<ParagraphStyleId>,
+        format: ParagraphFormat,
         origin: SourceSpan,
         syntax: ParagraphSyntaxOrigin,
     ) -> Self {
+        let format = (!format.is_empty()).then(|| Box::new(format));
         Self {
             content,
+            format,
             style,
             origin,
             syntax,
@@ -436,9 +440,16 @@ impl Paragraph {
     ) -> (
         InlineSequence,
         Option<ParagraphStyleId>,
+        ParagraphFormat,
         SourceSpan,
         ParagraphSyntaxOrigin,
     ) {
-        (self.content, self.style, self.origin, self.syntax)
+        (
+            self.content,
+            self.style,
+            self.format.map(|format| *format).unwrap_or_default(),
+            self.origin,
+            self.syntax,
+        )
     }
 }

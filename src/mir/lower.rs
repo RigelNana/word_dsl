@@ -4,6 +4,7 @@ use crate::hir;
 use crate::source::{ParagraphSyntaxOrigin, SourceSpan};
 
 mod inline;
+mod paragraph;
 
 use super::{
     AlternativeText, Block, CorePropertiesPlan, Document, DrawingParagraph, Emu, EmuSize,
@@ -11,9 +12,11 @@ use super::{
     ParagraphProperties, PropertyText, Run, RunProperties, Section, SectionBreakKind,
     SectionPropertiesPlan, Story, Table, TableCell, TableGrid, TableRow, TocOptions, Twips,
     WordBaselinePosition, WordColor, WordColorIntent, WordColumnPlan, WordEmphasisMark,
-    WordFieldPlan, WordFontFamilyIntent, WordFontSize, WordPageMargins, WordPagePlan, WordPageSize,
-    WordParagraphAlignment, WordParagraphStyle, WordParagraphStyleBase, WordParagraphStyleId,
-    WordParagraphStyleProperties, WordStyleCatalog, WordStyleFont, WordTheme, WordUnderlineStyle,
+    WordFieldPlan, WordFontFamilyIntent, WordFontSize, WordLineSpacing, WordPageMargins,
+    WordPagePlan, WordPageSize, WordParagraphAlignment, WordParagraphFormat,
+    WordParagraphIndentation, WordParagraphPagination, WordParagraphSpacing, WordParagraphStyle,
+    WordParagraphStyleBase, WordParagraphStyleId, WordParagraphStyleProperties, WordStyleCatalog,
+    WordStyleFont, WordTabAlignment, WordTabLeader, WordTabStop, WordTheme, WordUnderlineStyle,
 };
 
 pub(crate) struct HirLower {
@@ -69,14 +72,14 @@ impl HirLower {
             for block in hir_blocks {
                 match block {
                     hir::Block::Paragraph(paragraph) => {
-                        let (content, role, style, paragraph_origin, paragraph_syntax) =
+                        let (content, role, style, direct, paragraph_origin, paragraph_syntax) =
                             paragraph.into_parts();
                         let properties = match role {
-                            hir::ParagraphRole::Body => {
-                                style.map_or_else(ParagraphProperties::default, |style| {
+                            hir::ParagraphRole::Body => style
+                                .map_or_else(ParagraphProperties::default, |style| {
                                     ParagraphProperties::custom_style(Self::lower_style_id(style))
                                 })
-                            }
+                                .with_direct(Self::lower_paragraph_format(direct)),
                             hir::ParagraphRole::Heading(level) => {
                                 includes_headings = true;
                                 ParagraphProperties::heading(level.value())

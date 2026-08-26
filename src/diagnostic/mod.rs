@@ -393,6 +393,34 @@ impl Diagnostic {
         }
     }
 
+    pub(crate) fn duplicate_paragraph_argument(name: &str, primary_span: SourceSpan) -> Self {
+        Self {
+            code: DiagnosticCode::DuplicateParagraphArgument,
+            message: format!("paragraph argument `{name}` may appear only once"),
+            primary_span,
+        }
+    }
+
+    pub(crate) fn invalid_paragraph_argument(
+        name: &str,
+        expected: &str,
+        primary_span: SourceSpan,
+    ) -> Self {
+        Self {
+            code: DiagnosticCode::InvalidParagraphArgument,
+            message: format!("paragraph argument `{name}` must be {expected}"),
+            primary_span,
+        }
+    }
+
+    pub(crate) fn unsupported_paragraph_argument(name: &str, primary_span: SourceSpan) -> Self {
+        Self {
+            code: DiagnosticCode::UnsupportedParagraphArgument,
+            message: format!("paragraph argument `{name}` is not supported"),
+            primary_span,
+        }
+    }
+
     pub(crate) fn unknown_style(name: &str, primary_span: SourceSpan) -> Self {
         Self {
             code: DiagnosticCode::UnknownStyle,

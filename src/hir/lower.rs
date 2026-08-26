@@ -4,11 +4,13 @@ use crate::source::ParagraphSyntaxOrigin;
 use super::{
     AssetCatalog, BaselinePosition, Block, ColorIntent, ColumnCount, Document, EmphasisMark,
     Figure, FontFamilyIntent, FontProperties, FontSize, Inline, InlineFieldIntent, InlineFieldKind,
-    InlineSequence, LanguageTag, Length, LengthUnit, ListBlock, ListItem, ListKind, ListStart,
-    Metadata, OutlineLevel, PageIntent, PageMargins, PageSizePreset, Paragraph, ParagraphAlignment,
-    ParagraphRole, ParagraphStyle, ParagraphStyleBase, ParagraphStyleId, ParagraphStyleProperties,
-    RgbColor, Section, StyleCatalog, Table, TableCell, TableOfContentsIntent, TableRow,
-    TextFragment, Theme, TocLevelRange, UnderlineStyle,
+    InlineSequence, LanguageTag, Length, LengthUnit, LineSpacing, ListBlock, ListItem, ListKind,
+    ListStart, Metadata, OutlineLevel, PageIntent, PageMargins, PageSizePreset, Paragraph,
+    ParagraphAlignment, ParagraphFormat, ParagraphIndentation, ParagraphPagination, ParagraphRole,
+    ParagraphSpacing, ParagraphStyle, ParagraphStyleBase, ParagraphStyleId,
+    ParagraphStyleProperties, RgbColor, Section, StyleCatalog, TabAlignment, TabLeader, TabStop,
+    Table, TableCell, TableOfContentsIntent, TableRow, TextFragment, Theme, TocLevelRange,
+    UnderlineStyle,
 };
 
 pub(crate) struct CoreLower {
@@ -64,11 +66,12 @@ impl CoreLower {
         for block in blocks {
             let block = match block {
                 core::Block::Paragraph(paragraph) => {
-                    let (content, style, origin, syntax) = paragraph.into_parts();
+                    let (content, style, direct, origin, syntax) = paragraph.into_parts();
                     Block::Paragraph(Paragraph::new(
                         Self::lower_inline_sequence(content),
                         ParagraphRole::Body,
                         style.map(Self::lower_style_id),
+                        Self::lower_paragraph_format(direct),
                         origin,
                         syntax,
                     ))
@@ -79,6 +82,7 @@ impl CoreLower {
                         Self::lower_inline_sequence(content),
                         ParagraphRole::Heading(OutlineLevel::from_validated(level.value())),
                         None,
+                        ParagraphFormat::default(),
                         origin,
                         ParagraphSyntaxOrigin::Heading(syntax),
                     ))
@@ -236,12 +240,7 @@ impl CoreLower {
             }
             core::ColorIntent::ThemePrimary => ColorIntent::ThemePrimary,
         });
-        let alignment = alignment.map(|alignment| match alignment {
-            core::ParagraphAlignment::Left => ParagraphAlignment::Left,
-            core::ParagraphAlignment::Center => ParagraphAlignment::Center,
-            core::ParagraphAlignment::Right => ParagraphAlignment::Right,
-            core::ParagraphAlignment::Justified => ParagraphAlignment::Justified,
-        });
+        let alignment = alignment.map(Self::lower_paragraph_alignment);
         ParagraphStyleProperties::new(
             font,
             color,
@@ -251,6 +250,80 @@ impl CoreLower {
             keep_next,
             keep_together,
         )
+    }
+
+    fn lower_paragraph_format(format: core::ParagraphFormat) -> ParagraphFormat {
+        let (alignment, indentation, spacing, pagination, tabs) = format.into_parts();
+        let (keep_with_next, keep_together, widow_control, page_break_before) =
+            pagination.into_parts();
+        let (start, end, first_line, hanging) = indentation.into_parts();
+        let indentation = ParagraphIndentation::from_validated(
+            start.map(Self::lower_length),
+            end.map(Self::lower_length),
+            first_line.map(Self::lower_length),
+            hanging.map(Self::lower_length),
+        );
+        let (before, after, line) = spacing.into_parts();
+        let line = line.map(|line| match line {
+            core::LineSpacing::Multiple {
+                numerator,
+                denominator,
+            } => LineSpacing::Multiple {
+                numerator,
+                denominator,
+            },
+            core::LineSpacing::Exact(length) => LineSpacing::Exact(Self::lower_length(length)),
+            core::LineSpacing::AtLeast(length) => LineSpacing::AtLeast(Self::lower_length(length)),
+        });
+        let spacing = ParagraphSpacing::from_validated(
+            before.map(Self::lower_length),
+            after.map(Self::lower_length),
+            line,
+        );
+        let tabs = tabs
+            .into_iter()
+            .map(|tab| {
+                let (position, alignment, leader) = tab.into_parts();
+                let alignment = match alignment {
+                    core::TabAlignment::Start => TabAlignment::Start,
+                    core::TabAlignment::Center => TabAlignment::Center,
+                    core::TabAlignment::End => TabAlignment::End,
+                    core::TabAlignment::Decimal => TabAlignment::Decimal,
+                    core::TabAlignment::Bar => TabAlignment::Bar,
+                    core::TabAlignment::Clear => TabAlignment::Clear,
+                };
+                let leader = match leader {
+                    core::TabLeader::None => TabLeader::None,
+                    core::TabLeader::Dot => TabLeader::Dot,
+                    core::TabLeader::Hyphen => TabLeader::Hyphen,
+                    core::TabLeader::Underscore => TabLeader::Underscore,
+                    core::TabLeader::Heavy => TabLeader::Heavy,
+                    core::TabLeader::MiddleDot => TabLeader::MiddleDot,
+                };
+                TabStop::from_validated(Self::lower_length(position), alignment, leader)
+            })
+            .collect();
+        ParagraphFormat::new(
+            alignment.map(Self::lower_paragraph_alignment),
+            indentation,
+            spacing,
+            ParagraphPagination::from_validated(
+                keep_with_next,
+                keep_together,
+                widow_control,
+                page_break_before,
+            ),
+            tabs,
+        )
+    }
+
+    fn lower_paragraph_alignment(alignment: core::ParagraphAlignment) -> ParagraphAlignment {
+        match alignment {
+            core::ParagraphAlignment::Left => ParagraphAlignment::Left,
+            core::ParagraphAlignment::Center => ParagraphAlignment::Center,
+            core::ParagraphAlignment::Right => ParagraphAlignment::Right,
+            core::ParagraphAlignment::Justified => ParagraphAlignment::Justified,
+        }
     }
 
     fn lower_style_id(id: core::ParagraphStyleId) -> ParagraphStyleId {

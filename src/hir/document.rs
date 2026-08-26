@@ -1,8 +1,8 @@
 use crate::source::{DocumentSyntaxOrigin, ListSyntaxOrigin, ParagraphSyntaxOrigin, SourceSpan};
 
 use super::{
-    AssetCatalog, HirAssetId, InlineSequence, Metadata, ParagraphStyleId, StyleCatalog,
-    TableOfContentsIntent, Theme,
+    AssetCatalog, HirAssetId, InlineSequence, Metadata, ParagraphFormat, ParagraphStyleId,
+    StyleCatalog, TableOfContentsIntent, Theme,
 };
 
 pub(crate) struct Document {
@@ -384,21 +384,25 @@ pub(crate) struct Paragraph {
     content: InlineSequence,
     role: ParagraphRole,
     style: Option<ParagraphStyleId>,
+    direct: Option<Box<ParagraphFormat>>,
     origin: SourceSpan,
     syntax: ParagraphSyntaxOrigin,
 }
 
 impl Paragraph {
-    pub(crate) const fn new(
+    pub(crate) fn new(
         content: InlineSequence,
         role: ParagraphRole,
         style: Option<ParagraphStyleId>,
+        direct: ParagraphFormat,
         origin: SourceSpan,
         syntax: ParagraphSyntaxOrigin,
     ) -> Self {
+        let direct = (!direct.is_empty()).then(|| Box::new(direct));
         Self {
             content,
             role,
+            direct,
             style,
             origin,
             syntax,
@@ -411,6 +415,7 @@ impl Paragraph {
         InlineSequence,
         ParagraphRole,
         Option<ParagraphStyleId>,
+        ParagraphFormat,
         SourceSpan,
         ParagraphSyntaxOrigin,
     ) {
@@ -418,6 +423,7 @@ impl Paragraph {
             self.content,
             self.role,
             self.style,
+            self.direct.map(|direct| *direct).unwrap_or_default(),
             self.origin,
             self.syntax,
         )

@@ -3,6 +3,7 @@ mod document;
 mod field;
 mod inline;
 mod metadata;
+mod paragraph;
 mod style;
 #[cfg(test)]
 mod tests;
@@ -16,6 +17,10 @@ pub(crate) use document::{
 pub(crate) use field::{InlineFieldIntent, InlineFieldKind, TableOfContentsIntent, TocLevelRange};
 pub(crate) use inline::{Inline, InlineSequence, TextFragment};
 pub(crate) use metadata::{LanguageTag, Metadata};
+pub(crate) use paragraph::{
+    LineSpacing, ParagraphFormat, ParagraphIndentation, ParagraphPagination, ParagraphSpacing,
+    TabAlignment, TabLeader, TabStop,
+};
 pub(crate) use style::{
     BaselinePosition, ColorIntent, EmphasisMark, FontFamilyIntent, FontProperties, FontSize,
     ParagraphAlignment, ParagraphStyle, ParagraphStyleBase, ParagraphStyleId,

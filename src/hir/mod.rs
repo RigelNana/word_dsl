@@ -4,6 +4,7 @@ mod field;
 mod inline;
 mod lower;
 mod metadata;
+mod paragraph;
 mod style;
 
 pub(crate) use asset::{AssetCatalog, HirAssetId};
@@ -16,6 +17,10 @@ pub(crate) use field::{InlineFieldIntent, InlineFieldKind, TableOfContentsIntent
 pub(crate) use inline::{Inline, InlineSequence, TextFragment};
 pub(crate) use lower::CoreLower;
 pub(crate) use metadata::{LanguageTag, Metadata};
+pub(crate) use paragraph::{
+    LineSpacing, ParagraphFormat, ParagraphIndentation, ParagraphPagination, ParagraphSpacing,
+    TabAlignment, TabLeader, TabStop,
+};
 pub(crate) use style::{
     BaselinePosition, ColorIntent, EmphasisMark, FontFamilyIntent, FontProperties, FontSize,
     ParagraphAlignment, ParagraphStyle, ParagraphStyleBase, ParagraphStyleId,

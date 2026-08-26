@@ -2,7 +2,7 @@ use crate::source::{ParagraphSyntaxOrigin, SourceSpan};
 
 use super::{
     NumberingReference, ParagraphStyleReference, SectionProperties, Text, WordBaselinePosition,
-    WordField,
+    WordField, WordParagraphFormat,
 };
 
 /// A validated WordprocessingML text run.
@@ -169,13 +169,12 @@ impl WordOutlineLevel {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct ParagraphProperties {
     style: Option<ParagraphStyleReference>,
     outline_level: Option<WordOutlineLevel>,
     numbering: Option<NumberingReference>,
-    keep_with_next: bool,
-    keep_together: bool,
+    direct: WordParagraphFormat,
     section: Option<SectionProperties>,
 }
 
@@ -185,8 +184,7 @@ impl ParagraphProperties {
             style: None,
             outline_level: None,
             numbering: None,
-            keep_with_next: false,
-            keep_together: false,
+            direct: WordParagraphFormat::empty(),
             section: None,
         }
     }
@@ -195,39 +193,34 @@ impl ParagraphProperties {
         style: Option<ParagraphStyleReference>,
         outline_level: Option<WordOutlineLevel>,
         numbering: Option<NumberingReference>,
-        keep_with_next: bool,
-        keep_together: bool,
+        direct: WordParagraphFormat,
     ) -> Self {
         Self {
             style,
             outline_level,
             numbering,
-            keep_with_next,
-            keep_together,
+            direct,
             section: None,
         }
     }
 
-    pub(crate) const fn style(self) -> Option<ParagraphStyleReference> {
+    pub(crate) const fn style(&self) -> Option<ParagraphStyleReference> {
         self.style
     }
 
-    pub(crate) const fn outline_level(self) -> Option<WordOutlineLevel> {
+    pub(crate) const fn outline_level(&self) -> Option<WordOutlineLevel> {
         self.outline_level
     }
 
-    pub(crate) const fn numbering(self) -> Option<NumberingReference> {
+    pub(crate) const fn numbering(&self) -> Option<NumberingReference> {
         self.numbering
     }
 
-    pub(crate) const fn keeps_with_next(self) -> bool {
-        self.keep_with_next
+    pub(crate) const fn direct(&self) -> &WordParagraphFormat {
+        &self.direct
     }
 
-    pub(crate) const fn keeps_together(self) -> bool {
-        self.keep_together
-    }
-    pub(crate) const fn section(self) -> Option<SectionProperties> {
+    pub(crate) const fn section(&self) -> Option<SectionProperties> {
         self.section
     }
 
@@ -304,8 +297,8 @@ impl Paragraph {
         &self.runs
     }
 
-    pub(crate) const fn properties(&self) -> ParagraphProperties {
-        self.properties
+    pub(crate) const fn properties(&self) -> &ParagraphProperties {
+        &self.properties
     }
 
     /// Returns the originating DSL range for compiler-generated paragraphs.

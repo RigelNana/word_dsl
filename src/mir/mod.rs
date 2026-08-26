@@ -4,6 +4,7 @@ mod image;
 mod lower;
 mod metadata;
 mod numbering;
+mod paragraph;
 mod run;
 mod style;
 #[cfg(test)]
@@ -21,6 +22,10 @@ pub(crate) use image::{
 pub(crate) use lower::HirLower;
 pub(crate) use metadata::{CorePropertiesPlan, LanguageTag, PropertyText};
 pub(crate) use numbering::{NumberingCatalog, NumberingKind, NumberingReference};
+pub(crate) use paragraph::{
+    WordLineSpacing, WordParagraphFormat, WordParagraphIndentation, WordParagraphPagination,
+    WordParagraphSpacing, WordTabAlignment, WordTabLeader, WordTabStop,
+};
 pub(crate) use run::{Run, RunContent, RunProperties};
 pub(crate) use style::{
     BuiltinParagraphStyle, ParagraphStyleReference, WordBaselinePosition, WordColor,

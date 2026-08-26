@@ -6,7 +6,8 @@ impl MirLower {
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Paragraph {
         let (mir_runs, properties, origin, syntax) = paragraph.into_parts();
-        let style = properties.style().map(|style| match style {
+        let (style, outline_level, numbering, direct) = properties.into_parts();
+        let style = style.map(|style| match style {
             mir::ParagraphStyleReference::Builtin(mir::BuiltinParagraphStyle::Heading(level)) => {
                 ParagraphStyleReference::Builtin(BuiltinParagraphStyle::Heading(level))
             }
@@ -14,10 +15,9 @@ impl MirLower {
                 ParagraphStyleReference::Custom(WordParagraphStyleId::from_validated(id.value()))
             }
         });
-        let outline_level = properties
-            .outline_level()
-            .map(|level| WordOutlineLevel::from_validated(level.value()));
-        let numbering = properties.numbering().map(|reference| {
+        let outline_level =
+            outline_level.map(|level| WordOutlineLevel::from_validated(level.value()));
+        let numbering = numbering.map(|reference| {
             NumberingReference::new(
                 NumberId::from_instance_index(reference.instance().index()),
                 NumberingLevel::from_validated(reference.level().value()),
@@ -27,8 +27,7 @@ impl MirLower {
             style,
             outline_level,
             numbering,
-            properties.keeps_with_next(),
-            properties.keeps_together(),
+            Self::lower_paragraph_format(direct),
         );
         let mut runs: Vec<_> = mir_runs
             .into_iter()

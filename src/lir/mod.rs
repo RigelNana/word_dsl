@@ -9,6 +9,7 @@ mod field;
 mod image;
 mod numbering;
 mod package;
+mod paragraph;
 mod run;
 mod section;
 mod settings;
@@ -29,6 +30,10 @@ pub(crate) use numbering::{
 pub use package::PackagePlan;
 pub(crate) use package::{
     Part, PartBody, PartId, PartKind, RelationshipSource, RelationshipTarget, SourcePackageParts,
+};
+pub(crate) use paragraph::{
+    WordLineSpacing, WordParagraphFormat, WordParagraphIndentation, WordParagraphPagination,
+    WordParagraphSpacing, WordTabAlignment, WordTabLeader, WordTabStop,
 };
 pub use run::{Paragraph, Run};
 pub(crate) use run::{ParagraphProperties, WordOutlineLevel};

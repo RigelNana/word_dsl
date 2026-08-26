@@ -20,6 +20,8 @@ mod fields;
 mod foundation;
 #[path = "compiler/images.rs"]
 mod images;
+#[path = "compiler/paragraphs.rs"]
+mod paragraphs;
 #[path = "compiler/prose.rs"]
 mod prose;
 #[path = "compiler/sections.rs"]

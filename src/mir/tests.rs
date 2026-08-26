@@ -24,7 +24,7 @@ fn heading_role_normalizes_to_mir_paragraph_properties() {
     else {
         panic!("heading did not lower to an HIR paragraph");
     };
-    let (_, role, _, _, syntax) = paragraph.into_parts();
+    let (_, role, _, _, _, syntax) = paragraph.into_parts();
     let ParagraphRole::Heading(level) = role else {
         panic!("heading lost its HIR paragraph role");
     };
@@ -48,21 +48,21 @@ fn heading_role_normalizes_to_mir_paragraph_properties() {
         .next()
         .expect("heading normalizes to one MIR paragraph")
         .into_parts();
+    let (style, outline_level, _, direct) = properties.into_parts();
     assert_eq!(
-        properties.style(),
+        style,
         Some(ParagraphStyleReference::Builtin(
             BuiltinParagraphStyle::Heading(2)
         ))
     );
     assert_eq!(
-        properties
-            .outline_level()
-            .expect("heading has an outline level")
-            .value(),
+        outline_level.expect("heading has an outline level").value(),
         1
     );
-    assert!(properties.keeps_with_next());
-    assert!(properties.keeps_together());
+    let (_, _, _, pagination, _) = direct.into_parts();
+    let (keep_with_next, keep_together, _, _) = pagination.into_parts();
+    assert_eq!(keep_with_next, Some(true));
+    assert_eq!(keep_together, Some(true));
 }
 
 #[test]
@@ -109,7 +109,8 @@ fn hir_lists_lower_to_numbered_mir_paragraphs_and_catalogs() {
                 syntax,
                 ParagraphSyntaxOrigin::ListItem(ListSyntaxOrigin::Markdown)
             );
-            properties.numbering().expect("list paragraph is numbered")
+            let (_, _, numbering, _) = properties.into_parts();
+            numbering.expect("list paragraph is numbered")
         })
         .collect();
     assert_eq!(references[0], references[1]);

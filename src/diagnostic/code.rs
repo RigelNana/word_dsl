@@ -76,6 +76,12 @@ pub enum DiagnosticCode {
     DuplicateStyleProperty,
     /// A style property had the wrong value shape or value.
     InvalidStyleProperty,
+    /// A direct paragraph-formatting argument appeared more than once.
+    DuplicateParagraphArgument,
+    /// A direct paragraph-formatting argument had the wrong value shape or value.
+    InvalidParagraphArgument,
+    /// A paragraph argument is not supported by the current formatting contract.
+    UnsupportedParagraphArgument,
     /// A paragraph referenced no declared style.
     UnknownStyle,
     /// A style kind belongs to a later capability slice.
@@ -132,6 +138,9 @@ impl DiagnosticCode {
             Self::DuplicateStyleProperty => "WD1171",
             Self::InvalidStyleProperty => "WD1172",
             Self::UnknownStyle => "WD1173",
+            Self::DuplicateParagraphArgument => "WD1180",
+            Self::InvalidParagraphArgument => "WD1181",
+            Self::UnsupportedParagraphArgument => "WD4009",
             Self::UnsupportedStyleKind => "WD4008",
             Self::DuplicateSectionArgument => "WD1150",
             Self::InvalidSectionArgument => "WD1151",

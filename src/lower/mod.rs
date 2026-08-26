@@ -8,13 +8,15 @@ use crate::lir::{
     SectionBreakKind as LirSectionBreakKind, SectionColumns, SectionProperties, SourcePackageParts,
     Table, TableCell, TableGrid, TableRow, Text, Twips, WordBaselinePosition, WordColorIntent,
     WordDocument, WordEmphasisMark, WordField, WordFontFamilyIntent, WordFontSize, WordImage,
-    WordNumbering, WordOutlineLevel, WordParagraphAlignment, WordParagraphStyle,
+    WordLineSpacing, WordNumbering, WordOutlineLevel, WordParagraphAlignment, WordParagraphFormat,
+    WordParagraphIndentation, WordParagraphPagination, WordParagraphSpacing, WordParagraphStyle,
     WordParagraphStyleId, WordParagraphStyleProperties, WordSettings, WordStyleFont, WordStyles,
-    WordTheme, WordUnderlineStyle,
+    WordTabAlignment, WordTabLeader, WordTabStop, WordTheme, WordUnderlineStyle,
 };
 use crate::mir;
 use crate::source::{SourceSpan, TextProvenance};
 
+mod paragraph;
 mod text;
 
 pub(crate) struct MirLower {

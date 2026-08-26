@@ -134,6 +134,7 @@ impl SurfaceDesugar {
             Ok(Paragraph::new(
                 content,
                 None,
+                ParagraphFormat::default(),
                 paragraph.origin(),
                 ParagraphSyntaxOrigin::Prose {
                     line_count,

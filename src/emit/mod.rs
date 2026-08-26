@@ -10,6 +10,7 @@ use zip::{CompressionMethod, DateTime, ZipWriter};
 mod document;
 mod numbering;
 mod package;
+mod paragraph;
 mod style;
 mod theme;
 mod xml;
@@ -19,8 +20,9 @@ use crate::lir::{
     NumberingKind, PackagePlan, Paragraph, ParagraphStyleReference, Part, PartBody, PartId,
     PartKind, RelationshipSource, RelationshipTarget, Run, SectionBreakKind, SectionProperties,
     Table, TableRow, Text, WordBaselinePosition, WordColorIntent, WordDocument, WordEmphasisMark,
-    WordField, WordFontFamilyIntent, WordNumbering, WordParagraphAlignment, WordParagraphStyle,
-    WordSettings, WordStyles, WordTheme, WordUnderlineStyle,
+    WordField, WordFontFamilyIntent, WordLineSpacing, WordNumbering, WordParagraphAlignment,
+    WordParagraphStyle, WordSettings, WordStyles, WordTabAlignment, WordTabLeader, WordTheme,
+    WordUnderlineStyle,
 };
 
 const CONTENT_TYPES_ENTRY: &str = "[Content_Types].xml";

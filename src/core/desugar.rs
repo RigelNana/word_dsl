@@ -11,6 +11,7 @@ mod font;
 mod image;
 mod inline;
 mod metadata;
+mod paragraph;
 mod style;
 mod table;
 mod theme;
@@ -19,11 +20,12 @@ mod value;
 use super::{
     BaselinePosition, Block, ColorIntent, ColumnCount, Document, EmphasisMark, FontFamilyIntent,
     FontProperties, FontSize, Heading, Image, Inline, InlineFieldIntent, InlineFieldKind,
-    InlineSequence, LanguageTag, Length, LengthUnit, ListBlock, ListItem, ListKind, ListStart,
-    Metadata, OutlineLevel, PageSetup, PageSizePreset, Paragraph, ParagraphAlignment,
-    ParagraphStyle, ParagraphStyleBase, ParagraphStyleId, ParagraphStyleProperties, RgbColor,
-    Section, StyleCatalog, Table, TableCell, TableOfContentsIntent, TableRow, TextFragment, Theme,
-    TocLevelRange, UnderlineStyle,
+    InlineSequence, LanguageTag, Length, LengthUnit, LineSpacing, ListBlock, ListItem, ListKind,
+    ListStart, Metadata, OutlineLevel, PageSetup, PageSizePreset, Paragraph, ParagraphAlignment,
+    ParagraphFormat, ParagraphIndentation, ParagraphPagination, ParagraphSpacing, ParagraphStyle,
+    ParagraphStyleBase, ParagraphStyleId, ParagraphStyleProperties, RgbColor, Section,
+    StyleCatalog, TabAlignment, TabLeader, TabStop, Table, TableCell, TableOfContentsIntent,
+    TableRow, TextFragment, Theme, TocLevelRange, UnderlineStyle,
 };
 
 pub(crate) struct SurfaceDesugar {

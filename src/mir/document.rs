@@ -2,7 +2,7 @@ use crate::source::{DocumentSyntaxOrigin, ParagraphSyntaxOrigin, SourceSpan};
 
 use super::{
     CorePropertiesPlan, NumberingCatalog, NumberingReference, ParagraphStyleReference, Run,
-    WordStyleCatalog,
+    WordParagraphFormat, WordStyleCatalog,
 };
 
 pub(crate) struct Document {
@@ -246,13 +246,12 @@ impl WordOutlineLevel {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(crate) struct ParagraphProperties {
     style: Option<ParagraphStyleReference>,
     outline_level: Option<WordOutlineLevel>,
     numbering: Option<NumberingReference>,
-    keep_with_next: bool,
-    keep_together: bool,
+    direct: WordParagraphFormat,
 }
 
 impl ParagraphProperties {
@@ -263,8 +262,7 @@ impl ParagraphProperties {
             )),
             outline_level: Some(WordOutlineLevel::from_heading_level(level)),
             numbering: None,
-            keep_with_next: true,
-            keep_together: true,
+            direct: WordParagraphFormat::heading(),
         }
     }
 
@@ -273,38 +271,33 @@ impl ParagraphProperties {
             style: None,
             outline_level: None,
             numbering: Some(numbering),
-            keep_with_next: false,
-            keep_together: false,
+            direct: WordParagraphFormat::empty(),
         }
     }
+
     pub(crate) const fn custom_style(style: super::WordParagraphStyleId) -> Self {
         Self {
             style: Some(ParagraphStyleReference::Custom(style)),
             outline_level: None,
             numbering: None,
-            keep_with_next: false,
-            keep_together: false,
+            direct: WordParagraphFormat::empty(),
         }
     }
 
-    pub(crate) const fn style(self) -> Option<ParagraphStyleReference> {
-        self.style
+    pub(crate) fn with_direct(mut self, direct: WordParagraphFormat) -> Self {
+        self.direct = direct;
+        self
     }
 
-    pub(crate) const fn outline_level(self) -> Option<WordOutlineLevel> {
-        self.outline_level
-    }
-
-    pub(crate) const fn numbering(self) -> Option<NumberingReference> {
-        self.numbering
-    }
-
-    pub(crate) const fn keeps_with_next(self) -> bool {
-        self.keep_with_next
-    }
-
-    pub(crate) const fn keeps_together(self) -> bool {
-        self.keep_together
+    pub(crate) fn into_parts(
+        self,
+    ) -> (
+        Option<ParagraphStyleReference>,
+        Option<WordOutlineLevel>,
+        Option<NumberingReference>,
+        WordParagraphFormat,
+    ) {
+        (self.style, self.outline_level, self.numbering, self.direct)
     }
 }
 

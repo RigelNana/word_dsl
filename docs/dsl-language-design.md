@@ -363,6 +363,34 @@ style code_char: character {
 - 重复声明、重复属性、未知属性、非法值、缺失 theme 的 theme reference 和未知 style reference 都产生稳定诊断，并保持“错误输入不写任何 DOCX 字节”。
 
 
+当前 v0.9 direct paragraph-formatting 垂直切片把显式段落的格式参数定义为：
+
+```text
+paragraph(
+  style: styles.body,
+  alignment: justified,
+  indentation: (start: 24pt, end: 12pt, first_line: 18pt),
+  spacing: (before: 6pt, after: 9pt, line: (multiple: 1.5)),
+  keep_with_next: false,
+  keep_together: true,
+  widow_control: false,
+  page_break_before: true,
+  tabs: [
+    (position: 1in),
+    (position: 2in, alignment: center, leader: dot),
+  ],
+) [正文]
+```
+
+- `alignment` 接受 `left|center|right|justified`。直接格式与 `style` 可同时出现；`false` 也是显式级联值，不能因值为假而丢弃。
+- `indentation` 接受 `start`、`end`、`first_line`、`hanging` 的任意子集；值为严格大于零且可表示为 twips 的 `pt|mm|cm|in` 绝对长度。`first_line` 与 `hanging` 互斥。
+- `spacing` 接受正绝对长度 `before`/`after`，以及可选的 `line`。`line` 必须恰有一个规则：`(multiple: <正数>)`、`(exact: <正长度>)` 或 `(at_least: <正长度>)`；multiple 使用每行 240 单位的 Word 语义并执行确定性四舍五入。
+- `keep_with_next`、`keep_together`、`widow_control`、`page_break_before` 只接受 `true|false`，并保持三态意图：省略、显式开、显式关。
+- `tabs` 是 tab-stop record 列表。`position` 必填；`alignment` 默认为 `start`，可选 `start|center|end|decimal|bar|clear`；`leader` 默认为 `none`，可选 `none|dot|hyphen|underscore|heavy|middle_dot`。位置按换算后的 twips 规范化为升序；同一物理位置重复时报错。
+- Core/HIR 保留 typed 长度、枚举和级联意图；MIR 才把长度与倍数行距合法化为 Word 单位；LIR emitter 按 `CT_PPr` 顺序生成 `keepNext`、`keepLines`、`pageBreakBefore`、`widowControl`、`tabs`、`spacing`、`ind`、`jc`。不含段落直接格式时不生成空 `w:pPr`。
+- 重复参数返回 `DuplicateParagraphArgument`，值形状或值域错误返回 `InvalidParagraphArgument`，未开放参数返回 `UnsupportedParagraphArgument`；任一错误都发生在 emission 前且输出保持为空。
+- 本切片尚未开放边框、底纹、contextual spacing、mirror indents、字符单位缩进、负缩进、分散对齐、文本方向和段落级 run properties；不得静默近似为已支持属性。
+
 当前 v0.5 metadata 垂直切片采用严格窄面：
 
 - 文件可在正文前声明零个或一个 `metadata { ... }`；重复声明是编译错误。没有 metadata 时不生成任何属性 part，现有 DOCX 字节保持不变。

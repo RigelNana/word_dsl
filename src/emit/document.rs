@@ -44,60 +44,6 @@ impl<W: Write + Seek> Emitter<W> {
         xml.write_event(Event::End(BytesEnd::new("w:document")))?;
         Ok(())
     }
-    pub(super) fn write_paragraph<T: Write>(
-        xml: &mut Writer<T>,
-        paragraph: &Paragraph,
-    ) -> Result<(), EmitError> {
-        xml.write_event(Event::Start(BytesStart::new("w:p")))?;
-        let properties = paragraph.properties();
-        if properties.style().is_some()
-            || properties.outline_level().is_some()
-            || properties.numbering().is_some()
-            || properties.keeps_with_next()
-            || properties.keeps_together()
-            || properties.section().is_some()
-        {
-            xml.write_event(Event::Start(BytesStart::new("w:pPr")))?;
-            if let Some(style) = properties.style() {
-                let style_id = match style {
-                    ParagraphStyleReference::Builtin(BuiltinParagraphStyle::Heading(level)) => {
-                        format!("Heading{level}")
-                    }
-                    ParagraphStyleReference::Custom(id) => {
-                        Self::custom_paragraph_style_id(id.value())
-                    }
-                };
-                Self::write_empty_value(xml, "w:pStyle", style_id.as_str())?;
-            }
-            if properties.keeps_with_next() {
-                xml.write_event(Event::Empty(BytesStart::new("w:keepNext")))?;
-            }
-            if properties.keeps_together() {
-                xml.write_event(Event::Empty(BytesStart::new("w:keepLines")))?;
-            }
-            if let Some(numbering) = properties.numbering() {
-                xml.write_event(Event::Start(BytesStart::new("w:numPr")))?;
-                let level = numbering.level().value().to_string();
-                Self::write_empty_value(xml, "w:ilvl", level.as_str())?;
-                let number_id = numbering.number_id().value().to_string();
-                Self::write_empty_value(xml, "w:numId", number_id.as_str())?;
-                xml.write_event(Event::End(BytesEnd::new("w:numPr")))?;
-            }
-            if let Some(level) = properties.outline_level() {
-                let level = level.value().to_string();
-                Self::write_empty_value(xml, "w:outlineLvl", level.as_str())?;
-            }
-            if let Some(section) = properties.section() {
-                Self::write_section_properties(xml, section)?;
-            }
-            xml.write_event(Event::End(BytesEnd::new("w:pPr")))?;
-        }
-        for run in paragraph.runs() {
-            Self::write_run(xml, run)?;
-        }
-        xml.write_event(Event::End(BytesEnd::new("w:p")))?;
-        Ok(())
-    }
     pub(super) fn write_section_properties<T: Write>(
         xml: &mut Writer<T>,
         properties: SectionProperties,

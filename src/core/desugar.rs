@@ -24,8 +24,9 @@ use super::{
     ListStart, Metadata, OutlineLevel, PageSetup, PageSizePreset, Paragraph, ParagraphAlignment,
     ParagraphFormat, ParagraphIndentation, ParagraphPagination, ParagraphSpacing, ParagraphStyle,
     ParagraphStyleBase, ParagraphStyleId, ParagraphStyleProperties, RgbColor, Section,
-    StyleCatalog, TabAlignment, TabLeader, TabStop, Table, TableCell, TableOfContentsIntent,
-    TableRow, TextFragment, Theme, TocLevelRange, UnderlineStyle,
+    StyleCatalog, TabAlignment, TabLeader, TabStop, Table, TableCell, TableLayout,
+    TableOfContentsIntent, TableRow, TableWidth, TextFragment, Theme, TocLevelRange,
+    UnderlineStyle,
 };
 
 pub(crate) struct SurfaceDesugar {

@@ -254,6 +254,9 @@ HIR 不出现 `w:gridSpan`、`w:vMerge` 或 Word 表格网格 continuation 节�
 
 当前 v0.10 merged-table slice 已落实该 seam：Surface/Core/HIR 的 string shorthand 与 typed cell record 统一降级为 `content + NonZero row_span/column_span`；HIR → MIR 的私有 `NormalizeTables` 模块按行放置 cell、跳过既有纵向占用并构造完整 `CellOccupancy` matrix。越界、交叉占用和未覆盖逻辑列产生 emission 前诊断。MIR 同时生成物理 Word row/cell plan：水平 continuation 不生成独立 cell，纵向 continuation 生成带终止空段落的 cell；LIR 只接收已验证的 `grid_span`、合计 twips width 和 `None|Restart|Continue`。
 
+当前 v0.11 complex-width slice 在同一表格 seam 上加入独立的 width plan：Core/HIR 保存可选 `Fixed|Autofit` layout、可选 table preferred width 和 `Auto|Absolute|Percent` columns；MIR 才转换为 `Auto|Twips|PercentFiftieths`。全绝对列宽的默认 table width 仍为 twips 总和且默认 fixed；其他列宽组合默认 auto/autofit。mixed-width merged cell 不做跨量纲猜算，LIR 以缺省 `tcW` 表示没有精确 preferred width。
+
+
 
 当前 v0.9 direct paragraph-formatting slice 在同一个 paragraph seam 上贯通：
 
@@ -461,7 +464,7 @@ HIR → MIR 时：
 - 计算逻辑列宽和 Word table grid；
 - 在此阶段处理行属性、重复表头和分页约束。
 
-当前 v0.10 可执行子集已完成前六项中的 span/grid 主路径，但仍保持窄面：固定绝对列宽、可选单行 header、string cell content；不同时开放 auto/percent/autofit、嵌套 block、row properties 或 cell formatting。网格正规化集中在一个私有深模块，Surface 与 emitter 都不复制占用算法。
+当前 v0.11 可执行子集已完成 span/grid 和复杂 preferred-width 主路径：支持 fixed/autofit、table-level auto/absolute/percent width、auto/absolute/percent columns 及其合并计划。网格与宽度正规化集中在私有深模块，Surface 与 emitter 都不复制占用或量纲组合算法。仍保持 string cell content、可选单行 header 的窄面；嵌套 block、row properties 和 cell formatting 未开放。
 
 
 ### 6.6 Section lowering
@@ -1069,15 +1072,15 @@ Expert Typed 和 Unchecked 入口放在独立命名空间，不混入普通 buil
 | LIR | field XML 与 settings 中的 update-fields 设置 |
 | Word | 打开或显式更新域后计算页码和目录结果 |
 
-### 15.2 合并表格
+### 15.2 表格宽度与合并
 
 | 层 | 表示 |
 |---|---|
-| DSL/HIR | 单元格 row span 与 column span |
-| MIR | 已验证的矩形 Word grid 与 continuation 计划 |
-| LIR | gridSpan、vertical merge restart/continue 和表格部件节点 |
+| DSL/HIR | typed layout、table/column preferred width、单元格 row span 与 column span |
+| MIR | `Auto|Twips|PercentFiftieths` width plan、已验证的矩形 Word grid 与 continuation 计划 |
+| LIR | schema-ready `tblW`/`tblLayout`/可选 `tcW`、gridSpan、vertical merge restart/continue |
 
-当前 v0.10 已贯通上述表示，并确定性生成 `w:tcW`、可选 `w:gridSpan` 与 `w:vMerge w:val="restart|continue"`。普通未合并表格不生成 merge 元素，保持原有输出结构。
+当前 v0.11 已贯通上述表示，并确定性生成 `w:tblW`、`w:tblLayout`、`w:gridCol`、可选 `w:tcW`/`w:gridSpan` 与 `w:vMerge w:val="restart|continue"`。普通全绝对 fixed table 保持原有输出结构；mixed-width merge 不伪造 preferred cell width。
 
 
 ### 15.3 图片
@@ -1196,7 +1199,7 @@ Expert Typed 和 Unchecked 入口放在独立命名空间，不混入普通 buil
 3. paragraph、heading 和 text（当前 v0.9 narrow slice 已贯通显式 paragraph 的 alignment、逻辑缩进、段前段后与三种行距规则、四个分页开关和 typed tab stops；Core/HIR 保留语义意图，MIR 合法化 Word 单位，LIR 按 `CT_PPr` 顺序确定性生成，并保留显式 `false` 的级联覆盖）；
 4. paragraph style、theme 与字符格式（当前可执行 narrow slice 已贯通 top-level typed theme/custom paragraph style、`styles.<name>` 段落引用、Core/HIR/MIR symbolic theme intent、LIR theme/styles parts、relationships/content types 与确定性 emitter；段落 style font 支持字体、字号、粗斜体、完整下划线枚举、上下标、删除线和着重号；inline sugar 支持 `**`/`*`/`__`/`^`/`~`/`~~` 并生成直接 run properties；暂不开放 character style、自定义继承、`next`、`link`）；
 5. 简单列表；
-6. 固定宽度表格（当前 v0.10 已在原有无合并表格上加入 typed cell record、row/column span、MIR occupancy grid 与 LIR/OOXML merge plan）；
+6. 表格（当前 v0.11 已贯通 fixed/autofit、auto/absolute/percent table/column widths、typed cell record、row/column span、MIR occupancy/width plan 与 LIR/OOXML table plan）；
 7. inline image；
 8. PAGE 与 TOC field plan；
 9. minimal Word Transitional package；
@@ -1204,7 +1207,7 @@ Expert Typed 和 Unchecked 入口放在独立命名空间，不混入普通 buil
 
 完成该切片后，再依次加入：
 
-1. auto/percent/autofit 复杂宽度（表格合并主路径已由 v0.10 完成）；
+1. auto/percent/autofit 复杂宽度（当前 v0.11 已完成）；
 2. header/footer、脚注和尾注 story；
 3. bookmark、REF/PAGEREF 和 range 模型；
 4. 批注与修订；

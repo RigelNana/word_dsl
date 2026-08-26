@@ -254,12 +254,26 @@ fn fixed_table_desugars_to_word_independent_core_values() {
     let Some(Block::Table(table)) = blocks.into_iter().next() else {
         panic!("Core block was not a table");
     };
-    let (columns, header, rows, _) = table.into_parts();
+    let (layout, width, columns, header, rows, _) = table.into_parts();
+    assert_eq!(layout, None);
+    assert_eq!(width, None);
     assert_eq!(columns.len(), 4);
-    assert_eq!(columns[0].into_parts(), (72, 1, LengthUnit::Points));
-    assert_eq!(columns[1].into_parts(), (254, 10, LengthUnit::Millimeters));
-    assert_eq!(columns[2].into_parts(), (254, 100, LengthUnit::Centimeters));
-    assert_eq!(columns[3].into_parts(), (1, 1, LengthUnit::Inches));
+    let absolute_parts = |width| {
+        let super::TableWidth::Absolute(length) = width else {
+            panic!("fixed table column was not absolute");
+        };
+        length.into_parts()
+    };
+    assert_eq!(absolute_parts(columns[0]), (72, 1, LengthUnit::Points));
+    assert_eq!(
+        absolute_parts(columns[1]),
+        (254, 10, LengthUnit::Millimeters)
+    );
+    assert_eq!(
+        absolute_parts(columns[2]),
+        (254, 100, LengthUnit::Centimeters)
+    );
+    assert_eq!(absolute_parts(columns[3]), (1, 1, LengthUnit::Inches));
 
     let (header_cells, _) = header.expect("header row").into_parts();
     assert_eq!(

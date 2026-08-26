@@ -465,7 +465,9 @@ hir::Table {
     id: HirTableId,
     style: Optional<TableStyleRef>,
     direct: TableProperties,
-    columns: List<ColumnIntent>,
+    layout: Optional<TableLayoutIntent>,
+    width: Optional<PreferredWidthIntent>,
+    columns: List<PreferredWidthIntent>,
     rows: List<TableRow>,
     caption: Optional<TextValue>,
     description: Optional<TextValue>,
@@ -492,6 +494,9 @@ TableCell {
 Core AST → HIR 检查 span 为正。HIR → MIR 才建立完整占用网格并检测跨行合并冲突。
 
 当前 v0.10 narrow slice 采用同一语义边界，但暂以 `InlineSequence` 作为 cell content。Surface string shorthand 归一化为 span 均为 1 的 cell；typed record 提供必需 `content` 和可选正整数 `row_span`/`column_span`。Core/HIR 不计算 continuation，也不保存 `gridSpan`/`vMerge`。
+
+当前 v0.11 narrow slice 把 layout/width 从无类型 properties 中提升为 typed intent。`PreferredWidthIntent = Auto | Absolute(Length) | Percent(Rational)`；省略仍保留到 MIR，由 `NormalizeTables` 根据 column kinds 推导 fixed/autofit 和 table width。HIR 不把百分比换成页面 twips。
+
 
 
 ### 5.8 Figure 与 Asset
@@ -997,15 +1002,22 @@ TablePlan {
     id: MirTableId,
     style: Optional<MirTableStyleId>,
     properties: WordTableProperties,
+    layout: WordTableLayout,
+    width: WordTableWidth,
     grid: TableGrid,
     rows: List<TableRowPlan>,
     origin: OriginSet,
 }
 
 TableGrid {
-    columns: List<Twips>,
+    columns: List<WordTableWidth>,
     occupancy: Matrix<CellOccupancy>,
 }
+
+WordTableWidth =
+    Auto
+  | Twips(Twips)
+  | Percent(PercentFiftieths)
 
 CellOccupancy =
     Start(MirCellId)
@@ -1020,6 +1032,7 @@ TableCellPlan {
     grid_start: usize,
     grid_span: NonZeroUsize,
     vertical_merge: VerticalMergePlan,
+    preferred_width: Optional<WordTableWidth>,
     content: List<MirBlockId>,
     properties: WordCellProperties,
     origin: OriginSet,
@@ -1028,9 +1041,9 @@ TableCellPlan {
 
 MIR 验证确保每个单元格内容以 paragraph 结束。
 
-当前 v0.10 MIR 已实现 `NormalizeTables`：`TableGrid` 保存固定 twips columns、row count 与扁平 row-major `CellOccupancy` matrix；每个语义 cell 获得 typed ID。正规化后 `TableRow` 只保存需要实际生成的 Word cells，`TableCell` 保存覆盖列宽之和、`NonZeroUsize grid_span`、`None|Restart|Continue` 和必需 paragraph。Start cell 拥有原内容；vertical continuation 使用终止空段落；horizontal/both continuation 只存在于 occupancy matrix，不生成额外 Word cell。
+当前 v0.11 MIR `NormalizeTables` 同时正规化占用与宽度：`TableGrid` 保存 `Auto|Twips|PercentFiftieths` columns、row count 与扁平 row-major `CellOccupancy` matrix；每个语义 cell 获得 typed ID。正规化后 `TableRow` 只保存需要实际生成的 Word cells，`TableCell` 保存可选同量纲合计 width、`NonZeroUsize grid_span`、`None|Restart|Continue` 和必需 paragraph。Start cell 拥有原内容；vertical continuation 使用终止空段落；horizontal/both continuation 只存在于 occupancy matrix，不生成额外 Word cell。
 
-本切片在 HIR → MIR 拒绝 span 越界、矩形与既有占用相交、cell 数过多和未完整覆盖的逻辑行。MIR → LIR 不再次求解网格，只把已验证的 merge plan 改写为 LIR 枚举与量纲；emitter 不修复表格。
+本切片在 HIR → MIR 拒绝不可表示的 width、非法 fixed/auto-column 组合、span 越界、矩形与既有占用相交、cell 数过多和未完整覆盖的逻辑行。mixed-width span 的 preferred width 为 `None`，不跨量纲近似。MIR → LIR 不再次求解网格：twips grid column 生成 `w:gridCol/@w:w`，auto/percent column 省略该属性；cell width 映射到可选 `w:tcW`。emitter 不修复表格。
 
 
 ### 10.7 SectionPlan
@@ -2047,11 +2060,11 @@ Unchecked 可绕过 schema membership 和内容模型，但不能绕过：
 
 ### 22.4 NormalizeTables
 
-输入：语义 row/column span。  
-输出：TableGrid、CellOccupancy、vertical merge plan。  
-错误：越界、交叉占用、非矩形合并、列数不一致。
+输入：语义 layout、table/column preferred width 与 row/column span。
+输出：WordTableWidth plan、TableGrid、CellOccupancy、vertical merge plan。
+错误：不可表示的量纲、非法 width/layout 组合、越界、交叉占用、非矩形合并、列数不一致。
 
-当前 v0.10 已实现固定列宽与 string content 子集；复杂宽度、嵌套 flow、row/cell properties 仍留在该 pass 的后续扩展中。
+当前 v0.11 已实现 auto/absolute/percent preferred width、fixed/autofit、合并网格与 string content 子集；嵌套 flow、row/cell properties 仍留在该 pass 的后续扩展中。
 
 ### 22.5 AssignFlowsToStories
 

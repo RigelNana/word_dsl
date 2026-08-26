@@ -1,11 +1,9 @@
-use std::num::NonZeroUsize;
-
 use crate::source::{
     DocumentSyntaxOrigin, HeadingSyntaxOrigin, ListSyntaxOrigin, ParagraphSyntaxOrigin, SourceSpan,
 };
 
 use super::{
-    InlineSequence, Metadata, ParagraphFormat, ParagraphStyleId, StyleCatalog,
+    InlineSequence, Metadata, ParagraphFormat, ParagraphStyleId, StyleCatalog, Table,
     TableOfContentsIntent, TextFragment, Theme,
 };
 
@@ -278,33 +276,6 @@ impl Length {
     }
 }
 
-pub(crate) struct Table {
-    columns: Vec<Length>,
-    header: Option<TableRow>,
-    rows: Vec<TableRow>,
-    origin: SourceSpan,
-}
-
-impl Table {
-    pub(crate) const fn new(
-        columns: Vec<Length>,
-        header: Option<TableRow>,
-        rows: Vec<TableRow>,
-        origin: SourceSpan,
-    ) -> Self {
-        Self {
-            columns,
-            header,
-            rows,
-            origin,
-        }
-    }
-
-    pub(crate) fn into_parts(self) -> (Vec<Length>, Option<TableRow>, Vec<TableRow>, SourceSpan) {
-        (self.columns, self.header, self.rows, self.origin)
-    }
-}
-
 pub(crate) struct Image {
     source: String,
     source_origin: SourceSpan,
@@ -344,48 +315,6 @@ impl Image {
             self.alt_text,
             self.origin,
         )
-    }
-}
-
-pub(crate) struct TableRow {
-    cells: Vec<TableCell>,
-    origin: SourceSpan,
-}
-
-impl TableRow {
-    pub(crate) const fn new(cells: Vec<TableCell>, origin: SourceSpan) -> Self {
-        Self { cells, origin }
-    }
-
-    pub(crate) fn into_parts(self) -> (Vec<TableCell>, SourceSpan) {
-        (self.cells, self.origin)
-    }
-}
-
-pub(crate) struct TableCell {
-    content: InlineSequence,
-    row_span: NonZeroUsize,
-    column_span: NonZeroUsize,
-    origin: SourceSpan,
-}
-
-impl TableCell {
-    pub(crate) const fn new(
-        content: InlineSequence,
-        row_span: NonZeroUsize,
-        column_span: NonZeroUsize,
-        origin: SourceSpan,
-    ) -> Self {
-        Self {
-            content,
-            row_span,
-            column_span,
-            origin,
-        }
-    }
-
-    pub(crate) fn into_parts(self) -> (InlineSequence, NonZeroUsize, NonZeroUsize, SourceSpan) {
-        (self.content, self.row_span, self.column_span, self.origin)
     }
 }
 

@@ -1,6 +1,9 @@
 use std::num::NonZeroUsize;
 
-use crate::mir::{CellOccupancy, TableCellId, WordVerticalMerge};
+use crate::mir::{
+    CellOccupancy, PercentFiftieths, TableCellId, WordTableLayout, WordTableWidth,
+    WordVerticalMerge,
+};
 
 use super::*;
 
@@ -17,14 +20,51 @@ impl HirLower {
         table: hir::Table,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Option<Table> {
-        let (columns, header, rows, origin) = table.into_parts();
-        let columns: Vec<_> = columns.into_iter().map(Self::lower_twips).collect();
-        let width = columns
-            .iter()
-            .try_fold(0_u32, |total, column| total.checked_add(column.value()))
-            .map(Twips::from_rounded)
-            .expect("Surface validation guarantees a representable total table width");
-
+        let (layout, width, columns, header, rows, origin) = table.into_parts();
+        let conversion_start = diagnostics.len();
+        let columns: Vec<_> = columns
+            .into_iter()
+            .filter_map(|column| Self::lower_table_width(column, origin, diagnostics))
+            .collect();
+        let layout = layout
+            .map(|layout| match layout {
+                hir::TableLayout::Fixed => WordTableLayout::Fixed,
+                hir::TableLayout::Autofit => WordTableLayout::Autofit,
+            })
+            .unwrap_or_else(|| {
+                if columns
+                    .iter()
+                    .all(|column| matches!(column, WordTableWidth::Twips(_)))
+                {
+                    WordTableLayout::Fixed
+                } else {
+                    WordTableLayout::Autofit
+                }
+            });
+        let width = match width {
+            Some(width) => Self::lower_table_width(width, origin, diagnostics),
+            None if columns
+                .iter()
+                .all(|column| matches!(column, WordTableWidth::Twips(_))) =>
+            {
+                match Self::combine_widths(&columns) {
+                    Ok(Some(width)) => Some(width),
+                    Ok(None) => unreachable!("all absolute columns have a combined width"),
+                    Err(()) => {
+                        diagnostics.push(Diagnostic::invalid_table_width_combination(
+                            "combined column widths overflow the Word table width",
+                            origin,
+                        ));
+                        None
+                    }
+                }
+            }
+            None => Some(WordTableWidth::Auto),
+        };
+        if diagnostics.len() != conversion_start {
+            return None;
+        }
+        let width = width.expect("successful width conversion produces a table width");
         let has_header = header.is_some();
         let mut semantic_rows = Vec::with_capacity(rows.len() + usize::from(has_header));
         if let Some(header) = header {
@@ -55,7 +95,7 @@ impl HirLower {
         let mut occupancy = vec![None; slot_count];
         let mut pending = Vec::new();
         let mut row_origins = Vec::with_capacity(row_count);
-        let diagnostic_start = diagnostics.len();
+        let grid_diagnostic_start = diagnostics.len();
 
         for (row_index, row) in semantic_rows.into_iter().enumerate() {
             let (cells, row_origin) = row.into_parts();
@@ -178,7 +218,7 @@ impl HirLower {
             }
         }
 
-        if diagnostics.len() != diagnostic_start {
+        if diagnostics.len() != grid_diagnostic_start {
             return None;
         }
         let occupancy: Vec<_> = occupancy
@@ -191,7 +231,8 @@ impl HirLower {
             &occupancy,
             &row_origins,
             &mut pending,
-        );
+            diagnostics,
+        )?;
         let mut normalized_rows = normalized_rows.into_iter();
         let header = has_header.then(|| {
             normalized_rows
@@ -201,6 +242,7 @@ impl HirLower {
         let rows = normalized_rows.collect();
 
         Some(Table::new(
+            layout,
             width,
             TableGrid::new(columns, row_count, occupancy),
             header,
@@ -209,72 +251,143 @@ impl HirLower {
         ))
     }
 
+    fn lower_table_width(
+        width: hir::TableWidth,
+        origin: SourceSpan,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) -> Option<WordTableWidth> {
+        match width {
+            hir::TableWidth::Auto => Some(WordTableWidth::Auto),
+            hir::TableWidth::Absolute(length) => {
+                Some(WordTableWidth::Twips(Self::lower_twips(length)))
+            }
+            hir::TableWidth::Percent {
+                numerator,
+                denominator,
+            } => {
+                let value = Self::round_scaled(numerator, denominator, 50, 1)
+                    .and_then(|value| u32::try_from(value).ok())
+                    .filter(|value| (1..=5_000).contains(value));
+                match value {
+                    Some(value) => Some(WordTableWidth::Percent(PercentFiftieths::from_validated(
+                        value,
+                    ))),
+                    None => {
+                        diagnostics.push(Diagnostic::invalid_table_width_combination(
+                            "a percentage is not representable in fiftieths of one percent",
+                            origin,
+                        ));
+                        None
+                    }
+                }
+            }
+        }
+    }
+
+    fn combine_widths(widths: &[WordTableWidth]) -> Result<Option<WordTableWidth>, ()> {
+        let Some(first) = widths.first() else {
+            return Ok(None);
+        };
+        match first {
+            WordTableWidth::Auto => Ok(widths
+                .iter()
+                .all(|width| matches!(width, WordTableWidth::Auto))
+                .then_some(WordTableWidth::Auto)),
+            WordTableWidth::Twips(_) => {
+                let mut total = 0_u32;
+                for width in widths {
+                    let WordTableWidth::Twips(width) = width else {
+                        return Ok(None);
+                    };
+                    total = total.checked_add(width.value()).ok_or(())?;
+                }
+                Ok(Some(WordTableWidth::Twips(Twips::from_rounded(total))))
+            }
+            WordTableWidth::Percent(_) => {
+                let mut total = 0_u32;
+                for width in widths {
+                    let WordTableWidth::Percent(width) = width else {
+                        return Ok(None);
+                    };
+                    total = total.checked_add(width.value()).ok_or(())?;
+                }
+                Ok(Some(WordTableWidth::Percent(
+                    PercentFiftieths::from_validated(total),
+                )))
+            }
+        }
+    }
+
     fn lower_table_grid_rows(
-        columns: &[Twips],
+        columns: &[WordTableWidth],
         column_count: usize,
         occupancy: &[CellOccupancy],
         row_origins: &[SourceSpan],
         pending: &mut [PendingCell],
-    ) -> Vec<TableRow> {
-        row_origins
-            .iter()
-            .enumerate()
-            .map(|(row_index, row_origin)| {
-                let mut cells = Vec::new();
-                let mut column = 0;
-                while column < column_count {
-                    let occupancy = occupancy[row_index * column_count + column];
-                    let (id, vertical_merge, content) = match occupancy {
-                        CellOccupancy::Start(id) => {
-                            let cell = &mut pending[id.index()];
-                            let vertical_merge = if cell.row_span.get() > 1 {
-                                WordVerticalMerge::Restart
-                            } else {
-                                WordVerticalMerge::None
-                            };
-                            (
-                                id,
-                                vertical_merge,
-                                cell.content
-                                    .take()
-                                    .expect("a starting table cell owns its content"),
-                            )
-                        }
-                        CellOccupancy::VerticalContinuation(id) => (
+        diagnostics: &mut Vec<Diagnostic>,
+    ) -> Option<Vec<TableRow>> {
+        let mut rows = Vec::with_capacity(row_origins.len());
+        for (row_index, row_origin) in row_origins.iter().enumerate() {
+            let mut cells = Vec::new();
+            let mut column = 0;
+            while column < column_count {
+                let occupancy = occupancy[row_index * column_count + column];
+                let (id, vertical_merge, content) = match occupancy {
+                    CellOccupancy::Start(id) => {
+                        let cell = &mut pending[id.index()];
+                        let vertical_merge = if cell.row_span.get() > 1 {
+                            WordVerticalMerge::Restart
+                        } else {
+                            WordVerticalMerge::None
+                        };
+                        (
                             id,
-                            WordVerticalMerge::Continue,
-                            hir::InlineSequence::new(Vec::new()),
-                        ),
-                        CellOccupancy::HorizontalContinuation(_)
-                        | CellOccupancy::BothContinuation(_) => {
-                            unreachable!("table row iteration skips horizontal continuations")
-                        }
-                    };
-                    let cell = &pending[id.index()];
-                    debug_assert_eq!(cell.grid_start, column);
-                    let grid_span = cell.column_span;
-                    let width = columns[column..column + grid_span.get()]
-                        .iter()
-                        .try_fold(0_u32, |total, width| total.checked_add(width.value()))
-                        .map(Twips::from_rounded)
-                        .expect("a cell width is bounded by the validated table width");
-                    let paragraph = Self::lower_paragraph(
-                        content,
-                        ParagraphProperties::default(),
-                        cell.origin,
-                        ParagraphSyntaxOrigin::TableCell,
-                    );
-                    cells.push(TableCell::new(
-                        width,
-                        grid_span,
-                        vertical_merge,
-                        paragraph,
-                        cell.origin,
-                    ));
-                    column += grid_span.get();
-                }
-                TableRow::new(cells, *row_origin)
-            })
-            .collect()
+                            vertical_merge,
+                            cell.content
+                                .take()
+                                .expect("a starting table cell owns its content"),
+                        )
+                    }
+                    CellOccupancy::VerticalContinuation(id) => (
+                        id,
+                        WordVerticalMerge::Continue,
+                        hir::InlineSequence::new(Vec::new()),
+                    ),
+                    CellOccupancy::HorizontalContinuation(_)
+                    | CellOccupancy::BothContinuation(_) => {
+                        unreachable!("table row iteration skips horizontal continuations")
+                    }
+                };
+                let cell = &pending[id.index()];
+                debug_assert_eq!(cell.grid_start, column);
+                let grid_span = cell.column_span;
+                let width = match Self::combine_widths(&columns[column..column + grid_span.get()]) {
+                    Ok(width) => width,
+                    Err(()) => {
+                        diagnostics.push(Diagnostic::invalid_table_width_combination(
+                            "combined merged-cell widths overflow the Word table width",
+                            cell.origin,
+                        ));
+                        return None;
+                    }
+                };
+                let paragraph = Self::lower_paragraph(
+                    content,
+                    ParagraphProperties::default(),
+                    cell.origin,
+                    ParagraphSyntaxOrigin::TableCell,
+                );
+                cells.push(TableCell::new(
+                    width,
+                    grid_span,
+                    vertical_merge,
+                    paragraph,
+                    cell.origin,
+                ));
+                column += grid_span.get();
+            }
+            rows.push(TableRow::new(cells, *row_origin));
+        }
+        Some(rows)
     }
 }

@@ -35,5 +35,6 @@ pub(crate) use style::{
     WordStyleCatalog, WordStyleFont, WordTheme, WordUnderlineStyle,
 };
 pub(crate) use table::{
-    CellOccupancy, Table, TableCell, TableCellId, TableGrid, TableRow, WordVerticalMerge,
+    CellOccupancy, PercentFiftieths, Table, TableCell, TableCellId, TableGrid, TableRow,
+    WordTableLayout, WordTableWidth, WordVerticalMerge,
 };

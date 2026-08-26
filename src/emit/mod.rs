@@ -21,8 +21,8 @@ use crate::lir::{
     PartKind, RelationshipSource, RelationshipTarget, Run, SectionBreakKind, SectionProperties,
     Table, TableRow, Text, WordBaselinePosition, WordColorIntent, WordDocument, WordEmphasisMark,
     WordField, WordFontFamilyIntent, WordLineSpacing, WordNumbering, WordParagraphAlignment,
-    WordParagraphStyle, WordSettings, WordStyles, WordTabAlignment, WordTabLeader, WordTheme,
-    WordUnderlineStyle, WordVerticalMerge,
+    WordParagraphStyle, WordSettings, WordStyles, WordTabAlignment, WordTabLeader, WordTableLayout,
+    WordTableWidth, WordTheme, WordUnderlineStyle, WordVerticalMerge,
 };
 
 const CONTENT_TYPES_ENTRY: &str = "[Content_Types].xml";

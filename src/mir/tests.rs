@@ -144,10 +144,15 @@ fn fixed_table_keeps_hir_semantics_and_builds_complete_mir_grid() {
     else {
         panic!("middle HIR block was not a table");
     };
-    let (hir_columns, _, _, _) = hir_table.into_parts();
+    let (hir_layout, hir_width, hir_columns, _, _, _) = hir_table.into_parts();
+    assert_eq!(hir_layout, None);
+    assert_eq!(hir_width, None);
     assert_eq!(hir_columns.len(), 3);
+    let hir::TableWidth::Absolute(first_column) = hir_columns[0] else {
+        panic!("fixed HIR table column was not absolute");
+    };
     assert_eq!(
-        hir_columns[0].into_parts(),
+        first_column.into_parts(),
         (1, 1, crate::hir::LengthUnit::Inches)
     );
 
@@ -168,7 +173,11 @@ fn fixed_table_keeps_hir_semantics_and_builds_complete_mir_grid() {
     assert!(matches!(blocks.next(), Some(MirBlock::Paragraph(_))));
     assert!(blocks.next().is_none());
 
-    let (width, grid, header, rows, _) = table.into_parts();
+    let (layout, width, grid, header, rows, _) = table.into_parts();
+    assert_eq!(layout, super::WordTableLayout::Fixed);
+    let super::WordTableWidth::Twips(width) = width else {
+        panic!("fixed MIR table width was not in twips");
+    };
     assert_eq!(width.value(), 4_320);
     let (columns, row_count, occupancy) = grid.into_parts();
     assert_eq!(row_count, 2);
@@ -176,7 +185,12 @@ fn fixed_table_keeps_hir_semantics_and_builds_complete_mir_grid() {
     assert_eq!(
         columns
             .into_iter()
-            .map(super::Twips::value)
+            .map(|column| {
+                let super::WordTableWidth::Twips(width) = column else {
+                    panic!("fixed MIR grid column was not in twips");
+                };
+                width.value()
+            })
             .collect::<Vec<_>>(),
         [1_440, 1_440, 1_440]
     );
@@ -184,6 +198,9 @@ fn fixed_table_keeps_hir_semantics_and_builds_complete_mir_grid() {
     assert_eq!(header_cells.len(), 3);
     for cell in header_cells {
         let (width, grid_span, vertical_merge, paragraph, _) = cell.into_parts();
+        let Some(super::WordTableWidth::Twips(width)) = width else {
+            panic!("fixed MIR table cell width was not in twips");
+        };
         assert_eq!(width.value(), 1_440);
         assert_eq!(grid_span.get(), 1);
         assert_eq!(vertical_merge, super::WordVerticalMerge::None);
@@ -191,6 +208,82 @@ fn fixed_table_keeps_hir_semantics_and_builds_complete_mir_grid() {
     }
     assert_eq!(rows.len(), 1);
 }
+
+#[test]
+fn complex_table_width_intents_survive_hir_and_normalize_in_mir() {
+    let source = concat!(
+        "table(layout: autofit, width: 75%, columns: [auto, 1in, 25%], ",
+        "rows: [[(content: \"mixed\", column_span: 2), \"percent\"]])\n",
+    );
+
+    let hir = lower_hir(source);
+    let (sections, _, _, _, _, _, _) = hir.into_parts();
+    let (blocks, _, _, _, _) = sections
+        .into_iter()
+        .next()
+        .expect("one implicit HIR section")
+        .into_parts();
+    let Some(hir::Block::Table(table)) = blocks.into_iter().next() else {
+        panic!("HIR block was not a table");
+    };
+    let (layout, width, columns, _, _, _) = table.into_parts();
+    assert_eq!(layout, Some(hir::TableLayout::Autofit));
+    assert_eq!(
+        width,
+        Some(hir::TableWidth::Percent {
+            numerator: 75,
+            denominator: 1,
+        })
+    );
+    assert!(matches!(columns[0], hir::TableWidth::Auto));
+    let hir::TableWidth::Absolute(absolute) = columns[1] else {
+        panic!("second HIR column was not absolute");
+    };
+    assert_eq!(absolute.into_parts(), (1, 1, hir::LengthUnit::Inches));
+    assert_eq!(
+        columns[2],
+        hir::TableWidth::Percent {
+            numerator: 25,
+            denominator: 1,
+        }
+    );
+
+    let mir = lower_mir(source);
+    let (sections, _, _, _, _, _, _) = mir.into_parts();
+    let (story, _, _) = sections
+        .into_iter()
+        .next()
+        .expect("one implicit MIR section")
+        .into_parts();
+    let Some(MirBlock::Table(table)) = story.into_blocks().into_iter().next() else {
+        panic!("MIR block was not a table");
+    };
+    let (layout, width, grid, _, rows, _) = table.into_parts();
+    assert_eq!(layout, super::WordTableLayout::Autofit);
+    let super::WordTableWidth::Percent(width) = width else {
+        panic!("MIR table width was not a percentage");
+    };
+    assert_eq!(width.value(), 3_750);
+    let (columns, row_count, occupancy) = grid.into_parts();
+    assert_eq!(row_count, 1);
+    assert_eq!(occupancy.len(), 3);
+    assert!(matches!(columns[0], super::WordTableWidth::Auto));
+    let super::WordTableWidth::Twips(absolute) = columns[1] else {
+        panic!("second MIR column was not in twips");
+    };
+    assert_eq!(absolute.value(), 1_440);
+    let super::WordTableWidth::Percent(percent) = columns[2] else {
+        panic!("third MIR column was not a percentage");
+    };
+    assert_eq!(percent.value(), 1_250);
+
+    let (cells, _) = rows.into_iter().next().expect("one MIR row").into_parts();
+    assert_eq!(cells.len(), 2);
+    let (mixed_width, mixed_span, _, _, _) = cells.into_iter().next().unwrap().into_parts();
+    assert_eq!(mixed_width, None);
+    assert_eq!(mixed_span.get(), 2);
+}
+
 #[test]
 fn typed_fields_lower_without_fabricated_cached_results() {
     let source = concat!(

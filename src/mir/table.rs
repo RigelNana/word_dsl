@@ -25,15 +25,41 @@ pub(crate) enum CellOccupancy {
     BothContinuation(TableCellId),
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum WordTableLayout {
+    Fixed,
+    Autofit,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct PercentFiftieths(u32);
+
+impl PercentFiftieths {
+    pub(crate) const fn from_validated(value: u32) -> Self {
+        Self(value)
+    }
+
+    pub(crate) const fn value(self) -> u32 {
+        self.0
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum WordTableWidth {
+    Auto,
+    Twips(Twips),
+    Percent(PercentFiftieths),
+}
+
 pub(crate) struct TableGrid {
-    columns: Vec<Twips>,
+    columns: Vec<WordTableWidth>,
     row_count: usize,
     occupancy: Vec<CellOccupancy>,
 }
 
 impl TableGrid {
     pub(crate) const fn new(
-        columns: Vec<Twips>,
+        columns: Vec<WordTableWidth>,
         row_count: usize,
         occupancy: Vec<CellOccupancy>,
     ) -> Self {
@@ -44,13 +70,14 @@ impl TableGrid {
         }
     }
 
-    pub(crate) fn into_parts(self) -> (Vec<Twips>, usize, Vec<CellOccupancy>) {
+    pub(crate) fn into_parts(self) -> (Vec<WordTableWidth>, usize, Vec<CellOccupancy>) {
         (self.columns, self.row_count, self.occupancy)
     }
 }
 
 pub(crate) struct Table {
-    width: Twips,
+    layout: WordTableLayout,
+    width: WordTableWidth,
     grid: TableGrid,
     header: Option<TableRow>,
     rows: Vec<TableRow>,
@@ -59,13 +86,15 @@ pub(crate) struct Table {
 
 impl Table {
     pub(crate) const fn new(
-        width: Twips,
+        layout: WordTableLayout,
+        width: WordTableWidth,
         grid: TableGrid,
         header: Option<TableRow>,
         rows: Vec<TableRow>,
         origin: SourceSpan,
     ) -> Self {
         Self {
+            layout,
             width,
             grid,
             header,
@@ -77,13 +106,21 @@ impl Table {
     pub(crate) fn into_parts(
         self,
     ) -> (
-        Twips,
+        WordTableLayout,
+        WordTableWidth,
         TableGrid,
         Option<TableRow>,
         Vec<TableRow>,
         SourceSpan,
     ) {
-        (self.width, self.grid, self.header, self.rows, self.origin)
+        (
+            self.layout,
+            self.width,
+            self.grid,
+            self.header,
+            self.rows,
+            self.origin,
+        )
     }
 }
 
@@ -111,7 +148,7 @@ pub(crate) enum WordVerticalMerge {
 }
 
 pub(crate) struct TableCell {
-    width: Twips,
+    width: Option<WordTableWidth>,
     grid_span: NonZeroUsize,
     vertical_merge: WordVerticalMerge,
     paragraph: Paragraph,
@@ -120,7 +157,7 @@ pub(crate) struct TableCell {
 
 impl TableCell {
     pub(crate) const fn new(
-        width: Twips,
+        width: Option<WordTableWidth>,
         grid_span: NonZeroUsize,
         vertical_merge: WordVerticalMerge,
         paragraph: Paragraph,
@@ -138,7 +175,7 @@ impl TableCell {
     pub(crate) fn into_parts(
         self,
     ) -> (
-        Twips,
+        Option<WordTableWidth>,
         NonZeroUsize,
         WordVerticalMerge,
         Paragraph,

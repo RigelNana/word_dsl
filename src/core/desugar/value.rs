@@ -1,31 +1,6 @@
 use super::*;
 
 impl SurfaceDesugar {
-    pub(super) fn lower_length(expression: syntax::Expression) -> Result<Length, Diagnostic> {
-        let origin = expression.origin();
-        let Some(token) = expression.scalar_token() else {
-            return Err(Diagnostic::invalid_table_width("<non-scalar>", origin));
-        };
-        let raw = token.text();
-        if expression.is_negative() || token.kind() != syntax::SyntaxKind::LengthLiteral {
-            let found = if expression.is_negative() {
-                format!("-{raw}")
-            } else {
-                raw.to_owned()
-            };
-            return Err(Diagnostic::invalid_table_width(&found, origin));
-        }
-        let Some((number, unit)) = Self::split_absolute_length(raw) else {
-            return Err(Diagnostic::invalid_table_width(raw, origin));
-        };
-        let Some((numerator, denominator)) = Self::parse_positive_decimal(number) else {
-            return Err(Diagnostic::invalid_table_width(raw, origin));
-        };
-        if Self::length_to_twips(numerator, denominator, unit).is_none() {
-            return Err(Diagnostic::invalid_table_width(raw, origin));
-        }
-        Ok(Length::new(numerator, denominator, unit))
-    }
     pub(super) fn split_absolute_length(raw: &str) -> Option<(&str, LengthUnit)> {
         if let Some(number) = raw.strip_suffix("pt") {
             Some((number, LengthUnit::Points))

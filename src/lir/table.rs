@@ -16,27 +16,54 @@ impl Twips {
     }
 }
 
-/// A complete fixed-layout table grid.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum WordTableLayout {
+    Fixed,
+    Autofit,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct PercentFiftieths(u32);
+
+impl PercentFiftieths {
+    pub(crate) const fn from_validated(value: u32) -> Self {
+        Self(value)
+    }
+
+    pub(crate) const fn value(self) -> u32 {
+        self.0
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum WordTableWidth {
+    Auto,
+    Twips(Twips),
+    Percent(PercentFiftieths),
+}
+
+/// A schema-ready Word table grid.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TableGrid {
-    columns: Vec<Twips>,
+    columns: Vec<Option<Twips>>,
 }
 
 impl TableGrid {
-    pub(crate) const fn from_validated(columns: Vec<Twips>) -> Self {
+    pub(crate) const fn from_validated(columns: Vec<Option<Twips>>) -> Self {
         Self { columns }
     }
 
-    /// Returns all grid-column widths in order.
-    pub fn columns(&self) -> &[Twips] {
+    /// Returns optional grid-column widths in order.
+    pub fn columns(&self) -> &[Option<Twips>] {
         &self.columns
     }
 }
 
-/// A fixed-layout Word table.
+/// A schema-ready Word table.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Table {
-    width: Twips,
+    layout: WordTableLayout,
+    width: WordTableWidth,
     grid: TableGrid,
     header: Option<TableRow>,
     rows: Vec<TableRow>,
@@ -45,13 +72,15 @@ pub struct Table {
 
 impl Table {
     pub(crate) const fn from_source(
-        width: Twips,
+        layout: WordTableLayout,
+        width: WordTableWidth,
         grid: TableGrid,
         header: Option<TableRow>,
         rows: Vec<TableRow>,
         origin: SourceSpan,
     ) -> Self {
         Self {
+            layout,
             width,
             grid,
             header,
@@ -60,7 +89,11 @@ impl Table {
         }
     }
 
-    pub(crate) const fn width(&self) -> Twips {
+    pub(crate) const fn layout(&self) -> WordTableLayout {
+        self.layout
+    }
+
+    pub(crate) const fn width(&self) -> WordTableWidth {
         self.width
     }
 
@@ -99,10 +132,10 @@ impl TableRow {
     }
 }
 
-/// One fixed-table cell containing its required final paragraph.
+/// One Word table cell containing its required final paragraph.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TableCell {
-    width: Twips,
+    width: Option<WordTableWidth>,
     grid_span: NonZeroUsize,
     vertical_merge: WordVerticalMerge,
     paragraph: Paragraph,
@@ -111,7 +144,7 @@ pub struct TableCell {
 
 impl TableCell {
     pub(crate) const fn from_source(
-        width: Twips,
+        width: Option<WordTableWidth>,
         grid_span: NonZeroUsize,
         vertical_merge: WordVerticalMerge,
         paragraph: Paragraph,
@@ -126,7 +159,7 @@ impl TableCell {
         }
     }
 
-    pub(crate) const fn width(&self) -> Twips {
+    pub(crate) const fn width(&self) -> Option<WordTableWidth> {
         self.width
     }
 

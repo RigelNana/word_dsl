@@ -22,7 +22,7 @@ impl Diagnostic {
     pub(crate) fn unsupported_table_argument(name: &str, primary_span: SourceSpan) -> Self {
         Self {
             code: DiagnosticCode::UnsupportedTableArgument,
-            message: format!("table argument `{name}` is not supported by fixed-width tables"),
+            message: format!("table argument `{name}` is not supported"),
             primary_span,
         }
     }
@@ -39,12 +39,24 @@ impl Diagnostic {
         }
     }
 
-    pub(crate) fn invalid_table_width(found: &str, primary_span: SourceSpan) -> Self {
+    pub(crate) fn invalid_table_width_value(
+        name: &str,
+        found: &str,
+        primary_span: SourceSpan,
+    ) -> Self {
         Self {
             code: DiagnosticCode::InvalidTableWidth,
             message: format!(
-                "table column width must be a positive absolute `pt`, `mm`, `cm`, or `in` length representable in twips, found `{found}`"
+                "table width `{name}` must be `auto`, a positive absolute `pt`, `mm`, `cm`, or `in` length, or a percentage from 0% through 100%, found `{found}`"
             ),
+            primary_span,
+        }
+    }
+
+    pub(crate) fn invalid_table_width_combination(reason: &str, primary_span: SourceSpan) -> Self {
+        Self {
+            code: DiagnosticCode::InvalidTableWidth,
+            message: format!("table width configuration is invalid: {reason}"),
             primary_span,
         }
     }

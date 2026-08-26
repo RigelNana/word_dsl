@@ -588,7 +588,26 @@ table(
 - 每行 cell 从左到右放入下一个未占用逻辑列；上方纵向合并占用的列自动跳过，调用者不写 continuation placeholder。
 - HIR 只保存正的语义 span。HIR → MIR 建立完整矩形 occupancy grid，拒绝越界、交叉占用和未完整覆盖的行；任一错误都在 emission 前返回稳定诊断且输出为空。
 - LIR 才出现 horizontal grid span 与 vertical merge restart/continue；emitter 按 `w:tcW` → `w:gridSpan` → `w:vMerge` 顺序生成 `w:tcPr`。
-- 本切片仍只接受正的 `pt`/`mm`/`cm`/`in` 固定列宽和 string cell content；`auto`/百分比/autofit、嵌套 block、cell style、边框与底纹尚未开放。
+- v0.10 当时只接受正的 `pt`/`mm`/`cm`/`in` 固定列宽和 string cell content；v0.11 在不改变 span 语义的前提下开放复杂宽度。嵌套 block、cell style、边框与底纹仍未开放。
+
+当前 v0.11 complex-table-width 垂直切片开放 typed layout、table width 和 preferred column width：
+
+```text
+table(
+  layout: autofit,
+  width: 100%,
+  columns: [auto, 40mm, 25%],
+  rows: [["自适应", "绝对宽度", "百分比"]],
+)
+```
+
+- `layout` 可省略或取 `fixed|autofit`；全绝对列宽省略时推导为 `fixed`，含 `auto`/百分比列时推导为 `autofit`。
+- `width` 可省略或取 `auto`、正的 `pt`/`mm`/`cm`/`in` 绝对长度、`0% < value <= 100%` 百分比。省略时，全绝对列宽确定性求和为 table dxa width；其他组合使用 `auto`。
+- `columns` 接受上述三类 preferred width，允许 `auto`、绝对长度和百分比混合；显式 `layout: fixed` 不接受 `auto` column。百分比必须能表示为 Word 的 1/50 percent。
+- HIR 保留 `Auto|Absolute(Length)|Percent(Rational)`；MIR 合法化为 `Auto|Twips|PercentFiftieths`。百分比不会按猜测的页面宽度提前换算。
+- 同量纲的合并列确定性求和；跨 `auto`/absolute/percent 的 mixed-width merge 没有可精确相加的 preferred width，因此保留 grid span 而不伪造 `w:tcW`。
+- LIR/emitter 写 `w:tblW`、`w:tblLayout` 和可选 `w:tcW`；`w:gridCol/@w:w` 只接收合法 twips，auto/percent grid column 省略该属性。既有全绝对 fixed table 的 OOXML 结构保持不变。
+
 
 
 当前 v0.7 section 垂直切片采用严格窄面：

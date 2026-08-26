@@ -47,5 +47,8 @@ pub(crate) use style::{
     WordParagraphStyle, WordParagraphStyleId, WordParagraphStyleProperties, WordStyleFont,
     WordStyles, WordTheme, WordUnderlineStyle,
 };
-pub(crate) use table::{Table, TableCell, TableGrid, TableRow, Twips, WordVerticalMerge};
+pub(crate) use table::{
+    PercentFiftieths, Table, TableCell, TableGrid, TableRow, Twips, WordTableLayout,
+    WordTableWidth, WordVerticalMerge,
+};
 pub use text::{InvalidText, Text};

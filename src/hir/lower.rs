@@ -9,8 +9,8 @@ use super::{
     ParagraphAlignment, ParagraphFormat, ParagraphIndentation, ParagraphPagination, ParagraphRole,
     ParagraphSpacing, ParagraphStyle, ParagraphStyleBase, ParagraphStyleId,
     ParagraphStyleProperties, RgbColor, Section, StyleCatalog, TabAlignment, TabLeader, TabStop,
-    Table, TableCell, TableOfContentsIntent, TableRow, TextFragment, Theme, TocLevelRange,
-    UnderlineStyle,
+    Table, TableCell, TableLayout, TableOfContentsIntent, TableRow, TableWidth, TextFragment,
+    Theme, TocLevelRange, UnderlineStyle,
 };
 
 pub(crate) struct CoreLower {
@@ -109,9 +109,14 @@ impl CoreLower {
                     ))
                 }
                 core::Block::Table(table) => {
-                    let (columns, header, rows, origin) = table.into_parts();
+                    let (layout, width, columns, header, rows, origin) = table.into_parts();
                     Block::Table(Table::new(
-                        columns.into_iter().map(Self::lower_length).collect(),
+                        layout.map(|layout| match layout {
+                            core::TableLayout::Fixed => TableLayout::Fixed,
+                            core::TableLayout::Autofit => TableLayout::Autofit,
+                        }),
+                        width.map(Self::lower_table_width),
+                        columns.into_iter().map(Self::lower_table_width).collect(),
                         header.map(Self::lower_table_row),
                         rows.into_iter().map(Self::lower_table_row).collect(),
                         origin,
@@ -355,6 +360,20 @@ impl CoreLower {
             core::LengthUnit::Inches => LengthUnit::Inches,
         };
         Length::from_validated(numerator, denominator, unit)
+    }
+
+    fn lower_table_width(width: core::TableWidth) -> TableWidth {
+        match width {
+            core::TableWidth::Auto => TableWidth::Auto,
+            core::TableWidth::Absolute(length) => TableWidth::Absolute(Self::lower_length(length)),
+            core::TableWidth::Percent {
+                numerator,
+                denominator,
+            } => TableWidth::Percent {
+                numerator,
+                denominator,
+            },
+        }
     }
 
     fn lower_table_row(row: core::TableRow) -> TableRow {

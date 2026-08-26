@@ -125,6 +125,99 @@ fn merged_table_normalizes_rectangles_and_emits_schema_valid_word_xml() -> Resul
 }
 
 #[test]
+fn complex_table_widths_emit_typed_layouts_and_merge_plans() -> Result<(), Box<dyn Error>> {
+    let source = r#"document {
+table(
+  layout: autofit,
+  width: 100%,
+  columns: [auto, 1in, 25%],
+  rows: [
+    [(content: "Mixed", column_span: 2), "Percent"],
+    ["Auto", "Absolute", "Quarter"],
+  ],
+)
+table(
+  layout: fixed,
+  width: auto,
+  columns: [25%, 25%, 50%],
+  rows: [
+    [(content: "Half", row_span: 2, column_span: 2), "Top"],
+    ["Bottom"],
+  ],
+)
+table(
+  columns: [auto, auto],
+  rows: [["Left", "Right"]],
+)
+table(
+  layout: autofit,
+  width: 6in,
+  columns: [auto],
+  rows: [["Absolute table width"]],
+)
+}
+"#;
+    let compiler = Compiler::new();
+    let first_bytes = compiler
+        .build(source, Cursor::new(Vec::new()))?
+        .into_output()
+        .into_inner();
+    let repeated_bytes = compiler
+        .build(source, Cursor::new(Vec::new()))?
+        .into_output()
+        .into_inner();
+    assert_eq!(first_bytes, repeated_bytes);
+
+    let xml = zip_entry_text(&first_bytes, "word/document.xml")?;
+    assert_eq!(xml.matches("<w:tbl>").count(), 4);
+    assert!(xml.contains(
+        "<w:tblPr><w:tblW w:w=\"5000\" w:type=\"pct\"/><w:tblLayout w:type=\"autofit\"/></w:tblPr>"
+    ));
+    assert!(
+        xml.contains("<w:tblGrid><w:gridCol/><w:gridCol w:w=\"1440\"/><w:gridCol/></w:tblGrid>")
+    );
+    assert!(xml.contains("<w:tcPr><w:gridSpan w:val=\"2\"/></w:tcPr><w:p><w:r><w:t>Mixed</w:t>"));
+    assert_eq!(
+        xml.matches("<w:tcW w:w=\"1250\" w:type=\"pct\"/>").count(),
+        2
+    );
+    assert!(xml.contains("<w:tcW w:w=\"0\" w:type=\"auto\"/>"));
+    assert!(xml.contains("<w:tcW w:w=\"1440\" w:type=\"dxa\"/>"));
+
+    assert!(xml.contains(
+        "<w:tblPr><w:tblW w:w=\"0\" w:type=\"auto\"/><w:tblLayout w:type=\"fixed\"/></w:tblPr><w:tblGrid><w:gridCol/><w:gridCol/><w:gridCol/></w:tblGrid>"
+    ));
+    assert_eq!(
+        xml.matches("<w:tcW w:w=\"2500\" w:type=\"pct\"/>").count(),
+        4
+    );
+    assert!(xml.contains(
+        "<w:tcW w:w=\"2500\" w:type=\"pct\"/><w:gridSpan w:val=\"2\"/><w:vMerge w:val=\"restart\"/>"
+    ));
+    assert!(xml.contains(
+        "<w:tcW w:w=\"2500\" w:type=\"pct\"/><w:gridSpan w:val=\"2\"/><w:vMerge w:val=\"continue\"/>"
+    ));
+    assert_eq!(
+        xml.matches(
+            "<w:tblPr><w:tblW w:w=\"0\" w:type=\"auto\"/><w:tblLayout w:type=\"autofit\"/></w:tblPr><w:tblGrid><w:gridCol/><w:gridCol/></w:tblGrid>"
+        )
+        .count(),
+        1
+    );
+    assert!(xml.contains(
+        "<w:tblPr><w:tblW w:w=\"8640\" w:type=\"dxa\"/><w:tblLayout w:type=\"autofit\"/></w:tblPr><w:tblGrid><w:gridCol/></w:tblGrid>"
+    ));
+
+    let mut document = WordprocessingDocument::new(Cursor::new(first_bytes))?;
+    let validation_errors = document.validate()?;
+    assert!(
+        validation_errors.is_empty(),
+        "OOXML validation errors: {validation_errors:#?}"
+    );
+    Ok(())
+}
+
+#[test]
 fn invalid_tables_report_precise_diagnostics_without_writing() -> Result<(), Box<dyn Error>> {
     let cases = [
         (
@@ -137,14 +230,6 @@ fn invalid_tables_report_precise_diagnostics_without_writing() -> Result<(), Box
         ),
         (
             "table(columns: [-1pt], rows: [])\n",
-            DiagnosticCode::InvalidTableWidth,
-        ),
-        (
-            "table(columns: [50%], rows: [])\n",
-            DiagnosticCode::InvalidTableWidth,
-        ),
-        (
-            "table(columns: [auto], rows: [])\n",
             DiagnosticCode::InvalidTableWidth,
         ),
         (
@@ -220,6 +305,54 @@ fn invalid_tables_report_precise_diagnostics_without_writing() -> Result<(), Box
             "table(columns: [1in, 1in, 1in], rows: [[\"a\", (content: \"m\", row_span: 2), \"c\"], [(content: \"x\", column_span: 2)]])\n",
             DiagnosticCode::InvalidTableSpan,
         ),
+        (
+            "table(layout: future, columns: [1in], rows: [[\"x\"]])\n",
+            DiagnosticCode::InvalidTableArgument,
+        ),
+        (
+            "table(layout: fixed, layout: autofit, columns: [1in], rows: [[\"x\"]])\n",
+            DiagnosticCode::DuplicateTableArgument,
+        ),
+        (
+            "table(width: auto, width: 100%, columns: [1in], rows: [[\"x\"]])\n",
+            DiagnosticCode::DuplicateTableArgument,
+        ),
+        (
+            "table(layout: fixed, columns: [auto], rows: [[\"x\"]])\n",
+            DiagnosticCode::InvalidTableWidth,
+        ),
+        (
+            "table(columns: [0%], rows: [[\"x\"]])\n",
+            DiagnosticCode::InvalidTableWidth,
+        ),
+        (
+            "table(columns: [-1%], rows: [[\"x\"]])\n",
+            DiagnosticCode::InvalidTableWidth,
+        ),
+        (
+            "table(columns: [0.001%], rows: [[\"x\"]])\n",
+            DiagnosticCode::InvalidTableWidth,
+        ),
+        (
+            "table(columns: [100.01%], rows: [[\"x\"]])\n",
+            DiagnosticCode::InvalidTableWidth,
+        ),
+        (
+            "table(columns: [future], rows: [[\"x\"]])\n",
+            DiagnosticCode::InvalidTableWidth,
+        ),
+        (
+            "table(width: -1%, columns: [1in], rows: [[\"x\"]])\n",
+            DiagnosticCode::InvalidTableWidth,
+        ),
+        (
+            "table(width: 100.01%, columns: [1in], rows: [[\"x\"]])\n",
+            DiagnosticCode::InvalidTableWidth,
+        ),
+        (
+            "table(width: (kind: auto), columns: [1in], rows: [[\"x\"]])\n",
+            DiagnosticCode::InvalidTableWidth,
+        ),
     ];
 
     for (source, expected_code) in cases {
@@ -229,7 +362,7 @@ fn invalid_tables_report_precise_diagnostics_without_writing() -> Result<(), Box
             Err(BuildError::Emit(error)) => return Err(Box::new(error)),
             Ok(_) => {
                 return Err(io::Error::other(format!(
-                    "invalid fixed table compiled successfully: {source:?}"
+                    "invalid table compiled successfully: {source:?}"
                 ))
                 .into());
             }

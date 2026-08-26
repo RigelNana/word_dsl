@@ -5,6 +5,8 @@ use super::*;
 impl SurfaceDesugar {
     pub(super) fn lower_table(table: syntax::Table) -> Result<Table, Vec<Diagnostic>> {
         let origin = table.origin();
+        let mut layout = None;
+        let mut width = None;
         let mut columns = None;
         let mut header = None;
         let mut rows = None;
@@ -28,6 +30,8 @@ impl SurfaceDesugar {
                 continue;
             };
             let slot = match name {
+                "layout" => &mut layout,
+                "width" => &mut width,
                 "columns" => &mut columns,
                 "header" => &mut header,
                 "rows" => &mut rows,
@@ -49,6 +53,26 @@ impl SurfaceDesugar {
             }
         }
 
+        let parsed_layout = match layout {
+            Some(value) => match Self::lower_table_layout(value) {
+                Ok(layout) => Some(layout),
+                Err(error) => {
+                    diagnostics.push(error);
+                    None
+                }
+            },
+            None => None,
+        };
+        let parsed_width = match width {
+            Some(value) => match Self::lower_table_width(value, "width") {
+                Ok(width) => Some(width),
+                Err(error) => {
+                    diagnostics.push(error);
+                    None
+                }
+            },
+            None => None,
+        };
         let parsed_columns = match columns {
             Some(value) => match Self::lower_table_columns(value) {
                 Ok(columns) => Some(columns),
@@ -72,7 +96,6 @@ impl SurfaceDesugar {
             },
             None => None,
         };
-
         let parsed_rows = match rows {
             Some(value) => match Self::lower_table_rows(value) {
                 Ok(rows) => Some(rows),
@@ -87,48 +110,133 @@ impl SurfaceDesugar {
             }
         };
 
+        if matches!(parsed_layout, Some(TableLayout::Fixed))
+            && parsed_columns.as_ref().is_some_and(|columns| {
+                columns
+                    .iter()
+                    .any(|column| matches!(column, TableWidth::Auto))
+            })
+        {
+            diagnostics.push(Diagnostic::invalid_table_width_combination(
+                "`layout: fixed` cannot contain `auto` columns",
+                origin,
+            ));
+        }
+
         match (parsed_columns, parsed_rows, diagnostics.is_empty()) {
-            (Some(columns), Some(rows), true) => {
-                Ok(Table::new(columns, parsed_header, rows, origin))
-            }
+            (Some(columns), Some(rows), true) => Ok(Table::new(
+                parsed_layout,
+                parsed_width,
+                columns,
+                parsed_header,
+                rows,
+                origin,
+            )),
             _ => Err(diagnostics),
         }
     }
+
+    fn lower_table_layout(expression: syntax::Expression) -> Result<TableLayout, Diagnostic> {
+        let origin = expression.origin();
+        let value = expression
+            .scalar_token()
+            .filter(|token| {
+                !expression.is_negative() && token.kind() == syntax::SyntaxKind::Identifier
+            })
+            .map(|token| token.text().to_owned());
+        match value.as_deref() {
+            Some("fixed") => Ok(TableLayout::Fixed),
+            Some("autofit") => Ok(TableLayout::Autofit),
+            _ => Err(Diagnostic::invalid_table_argument(
+                "layout",
+                "`fixed` or `autofit`",
+                origin,
+            )),
+        }
+    }
+
+    fn lower_table_width(
+        expression: syntax::Expression,
+        name: &str,
+    ) -> Result<TableWidth, Diagnostic> {
+        let origin = expression.origin();
+        let Some(token) = expression.scalar_token() else {
+            return Err(Diagnostic::invalid_table_width_value(
+                name,
+                "<non-scalar>",
+                origin,
+            ));
+        };
+        let raw = token.text();
+        let found = if expression.is_negative() {
+            format!("-{raw}")
+        } else {
+            raw.to_owned()
+        };
+        if expression.is_negative() {
+            return Err(Diagnostic::invalid_table_width_value(name, &found, origin));
+        }
+        if token.kind() == syntax::SyntaxKind::Identifier && raw == "auto" {
+            return Ok(TableWidth::Auto);
+        }
+        if token.kind() != syntax::SyntaxKind::LengthLiteral {
+            return Err(Diagnostic::invalid_table_width_value(name, &found, origin));
+        }
+        if let Some(number) = raw.strip_suffix('%') {
+            let Some((numerator, denominator)) = Self::parse_positive_decimal(number) else {
+                return Err(Diagnostic::invalid_table_width_value(name, raw, origin));
+            };
+            let representable = denominator
+                .checked_mul(100)
+                .is_some_and(|maximum| numerator <= maximum)
+                && Self::round_scaled(numerator, denominator, 50, 1)
+                    .is_some_and(|value| (1..=5_000).contains(&value));
+            if !representable {
+                return Err(Diagnostic::invalid_table_width_value(name, raw, origin));
+            }
+            return Ok(TableWidth::Percent {
+                numerator,
+                denominator,
+            });
+        }
+        let Some((number, unit)) = Self::split_absolute_length(raw) else {
+            return Err(Diagnostic::invalid_table_width_value(name, raw, origin));
+        };
+        let Some((numerator, denominator)) = Self::parse_positive_decimal(number) else {
+            return Err(Diagnostic::invalid_table_width_value(name, raw, origin));
+        };
+        if Self::length_to_twips(numerator, denominator, unit).is_none() {
+            return Err(Diagnostic::invalid_table_width_value(name, raw, origin));
+        }
+        Ok(TableWidth::Absolute(Length::new(
+            numerator,
+            denominator,
+            unit,
+        )))
+    }
+
     pub(super) fn lower_table_columns(
         expression: syntax::Expression,
-    ) -> Result<Vec<Length>, Vec<Diagnostic>> {
+    ) -> Result<Vec<TableWidth>, Vec<Diagnostic>> {
         let origin = expression.origin();
         let Some(list) = expression.list() else {
             return Err(vec![Diagnostic::invalid_table_argument(
                 "columns",
-                "a list of absolute lengths",
+                "a list of `auto`, percentage, or absolute widths",
                 origin,
             )]);
         };
         let list_origin = list.origin();
         let mut columns = Vec::new();
         let mut diagnostics = Vec::new();
-        for item in list.items() {
-            match Self::lower_length(item) {
-                Ok(length) => columns.push(length),
+        for (index, item) in list.items().enumerate() {
+            match Self::lower_table_width(item, &format!("columns[{index}]")) {
+                Ok(width) => columns.push(width),
                 Err(diagnostic) => diagnostics.push(diagnostic),
             }
         }
         if columns.is_empty() && diagnostics.is_empty() {
             diagnostics.push(Diagnostic::empty_table_columns(list_origin));
-        }
-        if diagnostics.is_empty() {
-            let total = columns.iter().try_fold(0_u32, |total, length| {
-                let (numerator, denominator, unit) = (*length).into_parts();
-                let width = Self::length_to_twips(numerator, denominator, unit)?;
-                total.checked_add(width)
-            });
-            if total.is_none() {
-                diagnostics.push(Diagnostic::invalid_table_width(
-                    "combined column widths overflow the Word table width",
-                    list_origin,
-                ));
-            }
         }
         if diagnostics.is_empty() {
             Ok(columns)

@@ -319,6 +319,37 @@ impl<W: Write + Seek> Emitter<W> {
         xml.write_event(Event::End(BytesEnd::new("w:p")))?;
         Ok(())
     }
+    fn write_table_width<T: Write>(
+        xml: &mut Writer<T>,
+        name: &'static str,
+        width: WordTableWidth,
+    ) -> Result<(), EmitError> {
+        match width {
+            WordTableWidth::Auto => Self::write_table_width_attributes(xml, name, "0", "auto"),
+            WordTableWidth::Twips(width) => {
+                let value = width.value().to_string();
+                Self::write_table_width_attributes(xml, name, &value, "dxa")
+            }
+            WordTableWidth::Percent(width) => {
+                let value = width.value().to_string();
+                Self::write_table_width_attributes(xml, name, &value, "pct")
+            }
+        }
+    }
+
+    fn write_table_width_attributes<T: Write>(
+        xml: &mut Writer<T>,
+        name: &'static str,
+        value: &str,
+        kind: &'static str,
+    ) -> Result<(), EmitError> {
+        let mut element = BytesStart::new(name);
+        element.push_attribute(("w:w", value));
+        element.push_attribute(("w:type", kind));
+        xml.write_event(Event::Empty(element))?;
+        Ok(())
+    }
+
     pub(super) fn write_table<T: Write>(
         xml: &mut Writer<T>,
         table: &Table,
@@ -326,22 +357,26 @@ impl<W: Write + Seek> Emitter<W> {
         xml.write_event(Event::Start(BytesStart::new("w:tbl")))?;
 
         xml.write_event(Event::Start(BytesStart::new("w:tblPr")))?;
-        let width = table.width().value().to_string();
-        let mut table_width = BytesStart::new("w:tblW");
-        table_width.push_attribute(("w:w", width.as_str()));
-        table_width.push_attribute(("w:type", "dxa"));
-        xml.write_event(Event::Empty(table_width))?;
-        let mut layout = BytesStart::new("w:tblLayout");
-        layout.push_attribute(("w:type", "fixed"));
-        xml.write_event(Event::Empty(layout))?;
+        Self::write_table_width(xml, "w:tblW", table.width())?;
+        let layout = match table.layout() {
+            WordTableLayout::Fixed => "fixed",
+            WordTableLayout::Autofit => "autofit",
+        };
+        let mut layout_element = BytesStart::new("w:tblLayout");
+        layout_element.push_attribute(("w:type", layout));
+        xml.write_event(Event::Empty(layout_element))?;
         xml.write_event(Event::End(BytesEnd::new("w:tblPr")))?;
 
         xml.write_event(Event::Start(BytesStart::new("w:tblGrid")))?;
         for column in table.grid().columns() {
-            let width = column.value().to_string();
             let mut grid_column = BytesStart::new("w:gridCol");
-            grid_column.push_attribute(("w:w", width.as_str()));
-            xml.write_event(Event::Empty(grid_column))?;
+            if let Some(column) = column {
+                let width = column.value().to_string();
+                grid_column.push_attribute(("w:w", width.as_str()));
+                xml.write_event(Event::Empty(grid_column))?;
+            } else {
+                xml.write_event(Event::Empty(grid_column))?;
+            }
         }
         xml.write_event(Event::End(BytesEnd::new("w:tblGrid")))?;
 
@@ -368,11 +403,9 @@ impl<W: Write + Seek> Emitter<W> {
         for cell in row.cells() {
             xml.write_event(Event::Start(BytesStart::new("w:tc")))?;
             xml.write_event(Event::Start(BytesStart::new("w:tcPr")))?;
-            let width = cell.width().value().to_string();
-            let mut cell_width = BytesStart::new("w:tcW");
-            cell_width.push_attribute(("w:w", width.as_str()));
-            cell_width.push_attribute(("w:type", "dxa"));
-            xml.write_event(Event::Empty(cell_width))?;
+            if let Some(width) = cell.width() {
+                Self::write_table_width(xml, "w:tcW", width)?;
+            }
             if cell.grid_span().get() > 1 {
                 let span = cell.grid_span().get().to_string();
                 let mut grid_span = BytesStart::new("w:gridSpan");

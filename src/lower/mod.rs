@@ -4,14 +4,15 @@ use crate::lir::{
     EmuSize, FieldRepresentation, ImageFormat, ImageHandle, InlineImage,
     LanguageTag as LirLanguageTag, NumberId, NumberingInstance, NumberingKind, NumberingLevel,
     NumberingReference, PackagePlan, PageMargins, PageProperties, PageSize, Paragraph,
-    ParagraphProperties, ParagraphStyleReference, RgbColor, Run,
+    ParagraphProperties, ParagraphStyleReference, PercentFiftieths, RgbColor, Run,
     SectionBreakKind as LirSectionBreakKind, SectionColumns, SectionProperties, SourcePackageParts,
     Table, TableCell, TableGrid, TableRow, Text, Twips, WordBaselinePosition, WordColorIntent,
     WordDocument, WordEmphasisMark, WordField, WordFontFamilyIntent, WordFontSize, WordImage,
     WordLineSpacing, WordNumbering, WordOutlineLevel, WordParagraphAlignment, WordParagraphFormat,
     WordParagraphIndentation, WordParagraphPagination, WordParagraphSpacing, WordParagraphStyle,
     WordParagraphStyleId, WordParagraphStyleProperties, WordSettings, WordStyleFont, WordStyles,
-    WordTabAlignment, WordTabLeader, WordTabStop, WordTheme, WordUnderlineStyle, WordVerticalMerge,
+    WordTabAlignment, WordTabLeader, WordTabStop, WordTableLayout, WordTableWidth, WordTheme,
+    WordUnderlineStyle, WordVerticalMerge,
 };
 use crate::mir;
 use crate::source::{SourceSpan, TextProvenance};
@@ -363,26 +364,46 @@ impl MirLower {
     }
 
     fn lower_table(table: mir::Table, diagnostics: &mut Vec<Diagnostic>) -> Table {
-        let (width, grid, header, rows, origin) = table.into_parts();
+        let (layout, width, grid, header, rows, origin) = table.into_parts();
         let (columns, _row_count, _occupancy) = grid.into_parts();
         let grid = TableGrid::from_validated(
             columns
                 .into_iter()
-                .map(|column| Twips::from_validated(column.value()))
+                .map(|column| match column {
+                    mir::WordTableWidth::Twips(width) => Some(Twips::from_validated(width.value())),
+                    mir::WordTableWidth::Auto | mir::WordTableWidth::Percent(_) => None,
+                })
                 .collect(),
         );
+        let layout = match layout {
+            mir::WordTableLayout::Fixed => WordTableLayout::Fixed,
+            mir::WordTableLayout::Autofit => WordTableLayout::Autofit,
+        };
         let header = header.map(|row| Self::lower_table_row(row, diagnostics));
         let rows = rows
             .into_iter()
             .map(|row| Self::lower_table_row(row, diagnostics))
             .collect();
         Table::from_source(
-            Twips::from_validated(width.value()),
+            layout,
+            Self::lower_table_width(width),
             grid,
             header,
             rows,
             origin,
         )
+    }
+
+    fn lower_table_width(width: mir::WordTableWidth) -> WordTableWidth {
+        match width {
+            mir::WordTableWidth::Auto => WordTableWidth::Auto,
+            mir::WordTableWidth::Twips(width) => {
+                WordTableWidth::Twips(Twips::from_validated(width.value()))
+            }
+            mir::WordTableWidth::Percent(width) => {
+                WordTableWidth::Percent(PercentFiftieths::from_validated(width.value()))
+            }
+        }
     }
 
     fn lower_table_row(row: mir::TableRow, diagnostics: &mut Vec<Diagnostic>) -> TableRow {
@@ -399,7 +420,7 @@ impl MirLower {
                         mir::WordVerticalMerge::Continue => WordVerticalMerge::Continue,
                     };
                     TableCell::from_source(
-                        Twips::from_validated(width.value()),
+                        width.map(Self::lower_table_width),
                         grid_span,
                         vertical_merge,
                         Self::lower_paragraph(paragraph, diagnostics),

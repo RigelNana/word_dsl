@@ -22,7 +22,7 @@ use crate::lir::{
     Table, TableRow, Text, WordBaselinePosition, WordColorIntent, WordDocument, WordEmphasisMark,
     WordField, WordFontFamilyIntent, WordLineSpacing, WordNumbering, WordParagraphAlignment,
     WordParagraphStyle, WordSettings, WordStyles, WordTabAlignment, WordTabLeader, WordTheme,
-    WordUnderlineStyle,
+    WordUnderlineStyle, WordVerticalMerge,
 };
 
 const CONTENT_TYPES_ENTRY: &str = "[Content_Types].xml";

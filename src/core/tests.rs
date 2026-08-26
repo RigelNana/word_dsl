@@ -274,7 +274,7 @@ fn fixed_table_desugars_to_word_independent_core_values() {
 }
 
 fn cell_text(cell: super::TableCell) -> String {
-    let (content, _) = cell.into_parts();
+    let (content, _, _, _) = cell.into_parts();
     content
         .into_items()
         .into_iter()

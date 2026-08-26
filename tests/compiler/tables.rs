@@ -43,6 +43,8 @@ paragraph [After]
     assert_eq!(xml.matches("<w:tc>").count(), 9);
     assert_eq!(xml.matches("<w:tcPr><w:tcW ").count(), 9);
     assert_eq!(xml.matches("</w:p></w:tc>").count(), 9);
+    assert!(!xml.contains("<w:gridSpan"));
+    assert!(!xml.contains("<w:vMerge"));
     assert!(xml.contains("<w:t>金额 &amp; &lt;总计&gt;</w:t>"));
     assert!(xml.contains("<w:t>引号: &quot;</w:t>"));
     assert!(xml.contains("<w:t>line\nnext</w:t>"));
@@ -60,8 +62,70 @@ paragraph [After]
     );
     Ok(())
 }
+
 #[test]
-fn invalid_fixed_tables_report_precise_diagnostics_without_writing() -> Result<(), Box<dyn Error>> {
+fn merged_table_normalizes_rectangles_and_emits_schema_valid_word_xml() -> Result<(), Box<dyn Error>>
+{
+    let source = r#"table(
+  columns: [1in, 1in, 1in, 1in],
+  header: [
+    (content: "Head", column_span: 2),
+    "H3",
+    "H4",
+  ],
+  rows: [
+    [
+      (content: "A", row_span: 2, column_span: 2),
+      (content: "B", column_span: 2),
+    ],
+    [
+      (content: "C", column_span: 2),
+    ],
+    ["D1", "D2", "D3", "D4"],
+  ],
+)
+"#;
+    let compiler = Compiler::new();
+    let first = compiler.build(source, Cursor::new(Vec::new()))?;
+    let first_bytes = first.into_output().into_inner();
+    let repeated_bytes = compiler
+        .build(source, Cursor::new(Vec::new()))?
+        .into_output()
+        .into_inner();
+    assert_eq!(first_bytes, repeated_bytes);
+
+    let xml = zip_entry_text(&first_bytes, "word/document.xml")?;
+    assert_eq!(xml.matches("<w:tr>").count(), 4);
+    assert_eq!(xml.matches("<w:tblHeader/>").count(), 1);
+    assert_eq!(xml.matches("<w:tc>").count(), 11);
+    assert_eq!(xml.matches("<w:gridSpan w:val=\"2\"/>").count(), 5);
+    assert_eq!(xml.matches("<w:vMerge w:val=\"restart\"/>").count(), 1);
+    assert_eq!(xml.matches("<w:vMerge w:val=\"continue\"/>").count(), 1);
+    assert_eq!(
+        xml.matches("<w:tcW w:w=\"2880\" w:type=\"dxa\"/>").count(),
+        5
+    );
+    assert!(xml.contains(
+        "<w:tcPr><w:tcW w:w=\"2880\" w:type=\"dxa\"/><w:gridSpan w:val=\"2\"/><w:vMerge w:val=\"restart\"/></w:tcPr>"
+    ));
+    assert!(xml.contains(
+        "<w:tcPr><w:tcW w:w=\"2880\" w:type=\"dxa\"/><w:gridSpan w:val=\"2\"/><w:vMerge w:val=\"continue\"/></w:tcPr>"
+    ));
+    for text in ["Head", "A", "B", "C", "D1", "D2", "D3", "D4"] {
+        assert!(xml.contains(&format!("<w:t>{text}</w:t>")));
+    }
+
+    let mut document = WordprocessingDocument::new(Cursor::new(first_bytes))?;
+    let validation_errors = document.validate()?;
+    assert!(
+        validation_errors.is_empty(),
+        "OOXML validation errors: {validation_errors:#?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn invalid_tables_report_precise_diagnostics_without_writing() -> Result<(), Box<dyn Error>> {
     let cases = [
         (
             "table(columns: [], rows: [])\n",
@@ -119,6 +183,42 @@ fn invalid_fixed_tables_report_precise_diagnostics_without_writing() -> Result<(
         (
             "table(columns: [1in], rows: [[\"\\u{1}\"]])\n",
             DiagnosticCode::InvalidXmlCharacter,
+        ),
+        (
+            "table(columns: [1in], rows: [])\n",
+            DiagnosticCode::InvalidTableArgument,
+        ),
+        (
+            "table(columns: [1in], rows: [[(content: \"x\", row_span: 0)]])\n",
+            DiagnosticCode::InvalidTableArgument,
+        ),
+        (
+            "table(columns: [1in], rows: [[(content: \"x\", column_span: 0)]])\n",
+            DiagnosticCode::InvalidTableArgument,
+        ),
+        (
+            "table(columns: [1in], rows: [[(content: \"x\", content: \"y\")]])\n",
+            DiagnosticCode::DuplicateTableCellField,
+        ),
+        (
+            "table(columns: [1in], rows: [[(row_span: 1)]])\n",
+            DiagnosticCode::InvalidTableArgument,
+        ),
+        (
+            "table(columns: [1in], rows: [[(content: \"x\", future: 1)]])\n",
+            DiagnosticCode::InvalidTableArgument,
+        ),
+        (
+            "table(columns: [1in, 1in], rows: [[(content: \"x\", column_span: 3)]])\n",
+            DiagnosticCode::InvalidTableSpan,
+        ),
+        (
+            "table(columns: [1in], rows: [[(content: \"x\", row_span: 2)]])\n",
+            DiagnosticCode::InvalidTableSpan,
+        ),
+        (
+            "table(columns: [1in, 1in, 1in], rows: [[\"a\", (content: \"m\", row_span: 2), \"c\"], [(content: \"x\", column_span: 2)]])\n",
+            DiagnosticCode::InvalidTableSpan,
         ),
     ];
 

@@ -1,3 +1,5 @@
+use std::num::NonZeroUsize;
+
 use crate::source::{
     DocumentSyntaxOrigin, HeadingSyntaxOrigin, ListSyntaxOrigin, ParagraphSyntaxOrigin, SourceSpan,
 };
@@ -362,16 +364,28 @@ impl TableRow {
 
 pub(crate) struct TableCell {
     content: InlineSequence,
+    row_span: NonZeroUsize,
+    column_span: NonZeroUsize,
     origin: SourceSpan,
 }
 
 impl TableCell {
-    pub(crate) const fn new(content: InlineSequence, origin: SourceSpan) -> Self {
-        Self { content, origin }
+    pub(crate) const fn new(
+        content: InlineSequence,
+        row_span: NonZeroUsize,
+        column_span: NonZeroUsize,
+        origin: SourceSpan,
+    ) -> Self {
+        Self {
+            content,
+            row_span,
+            column_span,
+            origin,
+        }
     }
 
-    pub(crate) fn into_parts(self) -> (InlineSequence, SourceSpan) {
-        (self.content, self.origin)
+    pub(crate) fn into_parts(self) -> (InlineSequence, NonZeroUsize, NonZeroUsize, SourceSpan) {
+        (self.content, self.row_span, self.column_span, self.origin)
     }
 }
 

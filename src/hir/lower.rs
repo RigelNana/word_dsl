@@ -363,8 +363,13 @@ impl CoreLower {
             cells
                 .into_iter()
                 .map(|cell| {
-                    let (content, origin) = cell.into_parts();
-                    TableCell::new(Self::lower_inline_sequence(content), origin)
+                    let (content, row_span, column_span, origin) = cell.into_parts();
+                    TableCell::new(
+                        Self::lower_inline_sequence(content),
+                        row_span,
+                        column_span,
+                        origin,
+                    )
                 })
                 .collect(),
             origin,

@@ -373,6 +373,25 @@ impl<W: Write + Seek> Emitter<W> {
             cell_width.push_attribute(("w:w", width.as_str()));
             cell_width.push_attribute(("w:type", "dxa"));
             xml.write_event(Event::Empty(cell_width))?;
+            if cell.grid_span().get() > 1 {
+                let span = cell.grid_span().get().to_string();
+                let mut grid_span = BytesStart::new("w:gridSpan");
+                grid_span.push_attribute(("w:val", span.as_str()));
+                xml.write_event(Event::Empty(grid_span))?;
+            }
+            match cell.vertical_merge() {
+                WordVerticalMerge::None => {}
+                WordVerticalMerge::Restart => {
+                    let mut merge = BytesStart::new("w:vMerge");
+                    merge.push_attribute(("w:val", "restart"));
+                    xml.write_event(Event::Empty(merge))?;
+                }
+                WordVerticalMerge::Continue => {
+                    let mut merge = BytesStart::new("w:vMerge");
+                    merge.push_attribute(("w:val", "continue"));
+                    xml.write_event(Event::Empty(merge))?;
+                }
+            }
             xml.write_event(Event::End(BytesEnd::new("w:tcPr")))?;
             Self::write_paragraph(xml, cell.paragraph())?;
             xml.write_event(Event::End(BytesEnd::new("w:tc")))?;

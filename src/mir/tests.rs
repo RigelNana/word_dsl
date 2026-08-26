@@ -170,8 +170,11 @@ fn fixed_table_keeps_hir_semantics_and_builds_complete_mir_grid() {
 
     let (width, grid, header, rows, _) = table.into_parts();
     assert_eq!(width.value(), 4_320);
+    let (columns, row_count, occupancy) = grid.into_parts();
+    assert_eq!(row_count, 2);
+    assert_eq!(occupancy.len(), 6);
     assert_eq!(
-        grid.into_columns()
+        columns
             .into_iter()
             .map(super::Twips::value)
             .collect::<Vec<_>>(),
@@ -180,8 +183,10 @@ fn fixed_table_keeps_hir_semantics_and_builds_complete_mir_grid() {
     let (header_cells, _) = header.expect("MIR header row").into_parts();
     assert_eq!(header_cells.len(), 3);
     for cell in header_cells {
-        let (width, paragraph, _) = cell.into_parts();
+        let (width, grid_span, vertical_merge, paragraph, _) = cell.into_parts();
         assert_eq!(width.value(), 1_440);
+        assert_eq!(grid_span.get(), 1);
+        assert_eq!(vertical_merge, super::WordVerticalMerge::None);
         assert_eq!(paragraph.into_parts().3, ParagraphSyntaxOrigin::TableCell);
     }
     assert_eq!(rows.len(), 1);

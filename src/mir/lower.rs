@@ -5,6 +5,7 @@ use crate::source::{ParagraphSyntaxOrigin, SourceSpan};
 
 mod inline;
 mod paragraph;
+mod table;
 
 use super::{
     AlternativeText, Block, CorePropertiesPlan, Document, DrawingParagraph, Emu, EmuSize,
@@ -110,7 +111,9 @@ impl HirLower {
                         }
                     }
                     hir::Block::Table(table) => {
-                        blocks.push(Block::Table(Self::lower_table(table)));
+                        if let Some(table) = Self::lower_table(table, &mut diagnostics) {
+                            blocks.push(Block::Table(table));
+                        }
                     }
                     hir::Block::Figure(figure) => {
                         let (asset, width, height, alt_text, figure_origin) = figure.into_parts();
@@ -348,50 +351,6 @@ impl HirLower {
             Self::length_to_twips(numerator, denominator, unit)
                 .expect("Surface validation guarantees representable absolute lengths"),
         )
-    }
-
-    fn lower_table(table: hir::Table) -> Table {
-        let (columns, header, rows, origin) = table.into_parts();
-        let columns: Vec<_> = columns
-            .into_iter()
-            .map(|length| {
-                let (numerator, denominator, unit) = length.into_parts();
-                Twips::from_rounded(
-                    Self::length_to_twips(numerator, denominator, unit)
-                        .expect("Surface validation guarantees representable table widths"),
-                )
-            })
-            .collect();
-        let width = columns
-            .iter()
-            .try_fold(0_u32, |total, column| total.checked_add(column.value()))
-            .map(Twips::from_rounded)
-            .expect("Surface validation guarantees a representable total table width");
-        let header = header.map(|row| Self::lower_table_row(row, &columns));
-        let rows = rows
-            .into_iter()
-            .map(|row| Self::lower_table_row(row, &columns))
-            .collect();
-        Table::new(width, TableGrid::new(columns), header, rows, origin)
-    }
-
-    fn lower_table_row(row: hir::TableRow, columns: &[Twips]) -> TableRow {
-        let (cells, origin) = row.into_parts();
-        let cells = cells
-            .into_iter()
-            .zip(columns.iter().copied())
-            .map(|(cell, width)| {
-                let (content, cell_origin) = cell.into_parts();
-                let paragraph = Self::lower_paragraph(
-                    content,
-                    ParagraphProperties::default(),
-                    cell_origin,
-                    ParagraphSyntaxOrigin::TableCell,
-                );
-                TableCell::new(width, paragraph, cell_origin)
-            })
-            .collect();
-        TableRow::new(cells, origin)
     }
 
     fn length_to_twips(numerator: u128, denominator: u128, unit: hir::LengthUnit) -> Option<u32> {

@@ -11,7 +11,7 @@ use crate::lir::{
     WordLineSpacing, WordNumbering, WordOutlineLevel, WordParagraphAlignment, WordParagraphFormat,
     WordParagraphIndentation, WordParagraphPagination, WordParagraphSpacing, WordParagraphStyle,
     WordParagraphStyleId, WordParagraphStyleProperties, WordSettings, WordStyleFont, WordStyles,
-    WordTabAlignment, WordTabLeader, WordTabStop, WordTheme, WordUnderlineStyle,
+    WordTabAlignment, WordTabLeader, WordTabStop, WordTheme, WordUnderlineStyle, WordVerticalMerge,
 };
 use crate::mir;
 use crate::source::{SourceSpan, TextProvenance};
@@ -364,8 +364,9 @@ impl MirLower {
 
     fn lower_table(table: mir::Table, diagnostics: &mut Vec<Diagnostic>) -> Table {
         let (width, grid, header, rows, origin) = table.into_parts();
+        let (columns, _row_count, _occupancy) = grid.into_parts();
         let grid = TableGrid::from_validated(
-            grid.into_columns()
+            columns
                 .into_iter()
                 .map(|column| Twips::from_validated(column.value()))
                 .collect(),
@@ -390,9 +391,17 @@ impl MirLower {
             cells
                 .into_iter()
                 .map(|cell| {
-                    let (width, paragraph, cell_origin) = cell.into_parts();
+                    let (width, grid_span, vertical_merge, paragraph, cell_origin) =
+                        cell.into_parts();
+                    let vertical_merge = match vertical_merge {
+                        mir::WordVerticalMerge::None => WordVerticalMerge::None,
+                        mir::WordVerticalMerge::Restart => WordVerticalMerge::Restart,
+                        mir::WordVerticalMerge::Continue => WordVerticalMerge::Continue,
+                    };
                     TableCell::from_source(
                         Twips::from_validated(width.value()),
+                        grid_span,
+                        vertical_merge,
                         Self::lower_paragraph(paragraph, diagnostics),
                         cell_origin,
                     )

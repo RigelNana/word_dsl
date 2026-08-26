@@ -7,13 +7,14 @@ mod numbering;
 mod paragraph;
 mod run;
 mod style;
+mod table;
 #[cfg(test)]
 mod tests;
 
 pub(crate) use document::{
     Block, Document, Paragraph, ParagraphProperties, Section, SectionBreakKind,
-    SectionPropertiesPlan, Story, Table, TableCell, TableGrid, TableRow, Twips, WordColumnPlan,
-    WordPageMargins, WordPagePlan, WordPageSize,
+    SectionPropertiesPlan, Story, Twips, WordColumnPlan, WordPageMargins, WordPagePlan,
+    WordPageSize,
 };
 pub(crate) use field::{FieldInstruction, FieldRepresentation, TocOptions, WordFieldPlan};
 pub(crate) use image::{
@@ -32,4 +33,7 @@ pub(crate) use style::{
     WordColorIntent, WordEmphasisMark, WordFontFamilyIntent, WordFontSize, WordParagraphAlignment,
     WordParagraphStyle, WordParagraphStyleBase, WordParagraphStyleId, WordParagraphStyleProperties,
     WordStyleCatalog, WordStyleFont, WordTheme, WordUnderlineStyle,
+};
+pub(crate) use table::{
+    CellOccupancy, Table, TableCell, TableCellId, TableGrid, TableRow, WordVerticalMerge,
 };

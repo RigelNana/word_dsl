@@ -252,6 +252,9 @@ Cell {
 
 HIR 不出现 `w:gridSpan`、`w:vMerge` 或 Word 表格网格 continuation 节点。
 
+当前 v0.10 merged-table slice 已落实该 seam：Surface/Core/HIR 的 string shorthand 与 typed cell record 统一降级为 `content + NonZero row_span/column_span`；HIR → MIR 的私有 `NormalizeTables` 模块按行放置 cell、跳过既有纵向占用并构造完整 `CellOccupancy` matrix。越界、交叉占用和未覆盖逻辑列产生 emission 前诊断。MIR 同时生成物理 Word row/cell plan：水平 continuation 不生成独立 cell，纵向 continuation 生成带终止空段落的 cell；LIR 只接收已验证的 `grid_span`、合计 twips width 和 `None|Restart|Continue`。
+
+
 当前 v0.9 direct paragraph-formatting slice 在同一个 paragraph seam 上贯通：
 
 ```text
@@ -457,6 +460,9 @@ HIR → MIR 时：
 - 确保每个 Word 单元格末尾至少有一个段落；
 - 计算逻辑列宽和 Word table grid；
 - 在此阶段处理行属性、重复表头和分页约束。
+
+当前 v0.10 可执行子集已完成前六项中的 span/grid 主路径，但仍保持窄面：固定绝对列宽、可选单行 header、string cell content；不同时开放 auto/percent/autofit、嵌套 block、row properties 或 cell formatting。网格正规化集中在一个私有深模块，Surface 与 emitter 都不复制占用算法。
+
 
 ### 6.6 Section lowering
 
@@ -1071,6 +1077,9 @@ Expert Typed 和 Unchecked 入口放在独立命名空间，不混入普通 buil
 | MIR | 已验证的矩形 Word grid 与 continuation 计划 |
 | LIR | gridSpan、vertical merge restart/continue 和表格部件节点 |
 
+当前 v0.10 已贯通上述表示，并确定性生成 `w:tcW`、可选 `w:gridSpan` 与 `w:vMerge w:val="restart|continue"`。普通未合并表格不生成 merge 元素，保持原有输出结构。
+
+
 ### 15.3 图片
 
 | 层 | 完整目标表示 | 当前 v0.3 inline image 切片 |
@@ -1187,7 +1196,7 @@ Expert Typed 和 Unchecked 入口放在独立命名空间，不混入普通 buil
 3. paragraph、heading 和 text（当前 v0.9 narrow slice 已贯通显式 paragraph 的 alignment、逻辑缩进、段前段后与三种行距规则、四个分页开关和 typed tab stops；Core/HIR 保留语义意图，MIR 合法化 Word 单位，LIR 按 `CT_PPr` 顺序确定性生成，并保留显式 `false` 的级联覆盖）；
 4. paragraph style、theme 与字符格式（当前可执行 narrow slice 已贯通 top-level typed theme/custom paragraph style、`styles.<name>` 段落引用、Core/HIR/MIR symbolic theme intent、LIR theme/styles parts、relationships/content types 与确定性 emitter；段落 style font 支持字体、字号、粗斜体、完整下划线枚举、上下标、删除线和着重号；inline sugar 支持 `**`/`*`/`__`/`^`/`~`/`~~` 并生成直接 run properties；暂不开放 character style、自定义继承、`next`、`link`）；
 5. 简单列表；
-6. 无合并表格；
+6. 固定宽度表格（当前 v0.10 已在原有无合并表格上加入 typed cell record、row/column span、MIR occupancy grid 与 LIR/OOXML merge plan）；
 7. inline image；
 8. PAGE 与 TOC field plan；
 9. minimal Word Transitional package；
@@ -1195,7 +1204,7 @@ Expert Typed 和 Unchecked 入口放在独立命名空间，不混入普通 buil
 
 完成该切片后，再依次加入：
 
-1. 表格合并和复杂宽度；
+1. auto/percent/autofit 复杂宽度（表格合并主路径已由 v0.10 完成）；
 2. header/footer、脚注和尾注 story；
 3. bookmark、REF/PAGEREF 和 range 模型；
 4. 批注与修订；

@@ -220,7 +220,11 @@ pub(crate) struct Table {
 }
 impl Table {
     pub(crate) fn arguments(&self) -> impl Iterator<Item = NamedArgument> + '_ {
-        self.syntax.descendants().filter_map(NamedArgument::cast)
+        self.syntax
+            .children()
+            .find(|child| child.kind() == SyntaxKind::ArgumentList)
+            .into_iter()
+            .flat_map(|arguments| arguments.children().filter_map(NamedArgument::cast))
     }
 
     pub(crate) fn origin(&self) -> SourceSpan {

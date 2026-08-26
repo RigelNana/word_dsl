@@ -30,6 +30,10 @@ pub enum DiagnosticCode {
     EmptyTableColumns,
     /// A header or body row did not match the declared column count.
     TableColumnMismatch,
+    /// A table-cell record field appeared more than once.
+    DuplicateTableCellField,
+    /// Semantic table spans could not form a rectangular Word grid.
+    InvalidTableSpan,
     /// A string literal contained an invalid escape.
     InvalidStringEscape,
     /// A required inline-image argument was absent.
@@ -114,6 +118,8 @@ impl DiagnosticCode {
             Self::InvalidTableWidth => "WD1113",
             Self::EmptyTableColumns => "WD1114",
             Self::TableColumnMismatch => "WD1115",
+            Self::DuplicateTableCellField => "WD1116",
+            Self::InvalidTableSpan => "WD1117",
             Self::UnsupportedTableArgument => "WD4001",
             Self::MissingImageArgument => "WD1120",
             Self::DuplicateImageArgument => "WD1121",

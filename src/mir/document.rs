@@ -1,7 +1,7 @@
 use crate::source::{DocumentSyntaxOrigin, ParagraphSyntaxOrigin, SourceSpan};
 
 use super::{
-    CorePropertiesPlan, NumberingCatalog, NumberingReference, ParagraphStyleReference, Run,
+    CorePropertiesPlan, NumberingCatalog, NumberingReference, ParagraphStyleReference, Run, Table,
     WordParagraphFormat, WordStyleCatalog,
 };
 
@@ -345,92 +345,5 @@ impl Twips {
 
     pub(crate) const fn value(self) -> u32 {
         self.0
-    }
-}
-
-pub(crate) struct TableGrid {
-    columns: Vec<Twips>,
-}
-
-impl TableGrid {
-    pub(crate) const fn new(columns: Vec<Twips>) -> Self {
-        Self { columns }
-    }
-
-    pub(crate) fn into_columns(self) -> Vec<Twips> {
-        self.columns
-    }
-}
-
-pub(crate) struct Table {
-    width: Twips,
-    grid: TableGrid,
-    header: Option<TableRow>,
-    rows: Vec<TableRow>,
-    origin: SourceSpan,
-}
-
-impl Table {
-    pub(crate) const fn new(
-        width: Twips,
-        grid: TableGrid,
-        header: Option<TableRow>,
-        rows: Vec<TableRow>,
-        origin: SourceSpan,
-    ) -> Self {
-        Self {
-            width,
-            grid,
-            header,
-            rows,
-            origin,
-        }
-    }
-
-    pub(crate) fn into_parts(
-        self,
-    ) -> (
-        Twips,
-        TableGrid,
-        Option<TableRow>,
-        Vec<TableRow>,
-        SourceSpan,
-    ) {
-        (self.width, self.grid, self.header, self.rows, self.origin)
-    }
-}
-
-pub(crate) struct TableRow {
-    cells: Vec<TableCell>,
-    origin: SourceSpan,
-}
-
-impl TableRow {
-    pub(crate) const fn new(cells: Vec<TableCell>, origin: SourceSpan) -> Self {
-        Self { cells, origin }
-    }
-
-    pub(crate) fn into_parts(self) -> (Vec<TableCell>, SourceSpan) {
-        (self.cells, self.origin)
-    }
-}
-
-pub(crate) struct TableCell {
-    width: Twips,
-    paragraph: Paragraph,
-    origin: SourceSpan,
-}
-
-impl TableCell {
-    pub(crate) const fn new(width: Twips, paragraph: Paragraph, origin: SourceSpan) -> Self {
-        Self {
-            width,
-            paragraph,
-            origin,
-        }
-    }
-
-    pub(crate) fn into_parts(self) -> (Twips, Paragraph, SourceSpan) {
-        (self.width, self.paragraph, self.origin)
     }
 }

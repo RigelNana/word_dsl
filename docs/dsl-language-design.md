@@ -572,6 +572,25 @@ document(compatibility: word_365) {
 | `word.*` | typed field parameters | FieldIntent |
 | `unsafe.ooxml` | parent、reason、raw | UncheckedRequest |
 
+当前 v0.10 merged-table 垂直切片在固定绝对列宽表格上开放语义合并单元格：
+
+```text
+table(
+  columns: [30mm, 30mm, 30mm],
+  rows: [
+    [(content: "跨两行两列", row_span: 2, column_span: 2), "右上"],
+    ["右下"],
+  ],
+)
+```
+
+- 普通字符串 cell 等价于 `row_span: 1, column_span: 1`。结构化 cell 是 `(content: <string>, row_span: <positive integer>, column_span: <positive integer>)`；`content` 必填，两个 span 省略时均为 1。
+- 每行 cell 从左到右放入下一个未占用逻辑列；上方纵向合并占用的列自动跳过，调用者不写 continuation placeholder。
+- HIR 只保存正的语义 span。HIR → MIR 建立完整矩形 occupancy grid，拒绝越界、交叉占用和未完整覆盖的行；任一错误都在 emission 前返回稳定诊断且输出为空。
+- LIR 才出现 horizontal grid span 与 vertical merge restart/continue；emitter 按 `w:tcW` → `w:gridSpan` → `w:vMerge` 顺序生成 `w:tcPr`。
+- 本切片仍只接受正的 `pt`/`mm`/`cm`/`in` 固定列宽和 string cell content；`auto`/百分比/autofit、嵌套 block、cell style、边框与底纹尚未开放。
+
+
 当前 v0.7 section 垂直切片采用严格窄面：
 
 - 文件可直接包含一个或多个 `section { ... }`，也可把它们放在显式 `document { ... }` 中；同一 document 不允许同时出现 unscoped body block 和显式 section，避免隐式边界猜测。

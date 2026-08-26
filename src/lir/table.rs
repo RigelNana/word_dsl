@@ -1,3 +1,5 @@
+use std::num::NonZeroUsize;
+
 use super::*;
 /// A non-negative table measurement in twentieths of a point.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -101,6 +103,8 @@ impl TableRow {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TableCell {
     width: Twips,
+    grid_span: NonZeroUsize,
+    vertical_merge: WordVerticalMerge,
     paragraph: Paragraph,
     origin: SourceSpan,
 }
@@ -108,11 +112,15 @@ pub struct TableCell {
 impl TableCell {
     pub(crate) const fn from_source(
         width: Twips,
+        grid_span: NonZeroUsize,
+        vertical_merge: WordVerticalMerge,
         paragraph: Paragraph,
         origin: SourceSpan,
     ) -> Self {
         Self {
             width,
+            grid_span,
+            vertical_merge,
             paragraph,
             origin,
         }
@@ -122,7 +130,23 @@ impl TableCell {
         self.width
     }
 
+    pub(crate) const fn grid_span(&self) -> NonZeroUsize {
+        self.grid_span
+    }
+
+    pub(crate) const fn vertical_merge(&self) -> WordVerticalMerge {
+        self.vertical_merge
+    }
+
     pub(crate) const fn paragraph(&self) -> &Paragraph {
         &self.paragraph
     }
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) enum WordVerticalMerge {
+    #[default]
+    None,
+    Restart,
+    Continue,
 }

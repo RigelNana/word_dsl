@@ -1,4 +1,4 @@
-use super::{Block, Inline, Parse};
+use super::{Block, ComponentKind, Inline, ListComprehension, Parse, SyntaxKind};
 use crate::DiagnosticCode;
 
 #[test]
@@ -258,12 +258,19 @@ fn field_surface_is_lossless_and_exposes_typed_calls_and_ranges() {
         .filter_map(|inline| match inline {
             Inline::Field(field) => Some(field),
             Inline::Text(_)
+            | Inline::Value(_)
             | Inline::Strong(_)
             | Inline::Emphasis(_)
             | Inline::Underline(_)
             | Inline::Superscript(_)
             | Inline::Subscript(_)
-            | Inline::Strikethrough(_) => None,
+            | Inline::Strikethrough(_)
+            | Inline::Span(_)
+            | Inline::Bookmark(_)
+            | Inline::Comment(_)
+            | Inline::Revision(_)
+            | Inline::Note(_)
+            | Inline::ContentControl(_) => None,
         })
         .collect();
     assert_eq!(fields.len(), 2);
@@ -296,6 +303,303 @@ fn field_surface_is_lossless_and_exposes_typed_calls_and_ranges() {
         .bounds()
         .expect("range bounds");
     assert_eq!((bounds.0.text(), bounds.1.text()), ("1", "3"));
+}
+
+#[test]
+fn textbox_surface_is_lossless_and_exposes_typed_arguments_and_blocks() {
+    let source = concat!(
+        "document {\r\n",
+        "  textbox ( // floating note\r\n",
+        "    width : 100pt,\r\n",
+        "    height : 50pt,\r\n",
+        "    x : -10pt,\r\n",
+        "    wrap : tight,\r\n",
+        "    margins : (top: 1pt, right: 2pt, bottom: 1pt, left: 2pt,),\r\n",
+        "  ) {\r\n",
+        "    paragraph [Box **body**]\r\n",
+        "    table(columns: [1in], rows: [[\"Cell\"]])\r\n",
+        "  }\r\n",
+        "}\r\n",
+    );
+    let parse = Parse::new(source);
+
+    assert!(parse.diagnostics().is_empty(), "{:#?}", parse.diagnostics());
+    assert_eq!(parse.syntax().text().to_string(), source);
+    let document = parse.document().expect("valid source has a document");
+    let Some(Block::Textbox(textbox)) = document.blocks().next() else {
+        panic!("document block was not a textbox");
+    };
+    let arguments: Vec<_> = textbox.arguments().collect();
+    assert_eq!(
+        arguments
+            .iter()
+            .map(|argument| argument.name().expect("argument name").text().to_string())
+            .collect::<Vec<_>>(),
+        ["width", "height", "x", "wrap", "margins"]
+    );
+    let x_value = arguments[2].value().expect("x value");
+    let x_token = x_value.scalar_token().expect("x token");
+    assert_eq!(x_token.text(), "10pt");
+    assert!(x_value.is_negative());
+    let margins = arguments[4]
+        .value()
+        .expect("margins value")
+        .record()
+        .expect("margins record");
+    assert_eq!(margins.arguments().count(), 4);
+    let blocks: Vec<_> = textbox.blocks().collect();
+    assert_eq!(blocks.len(), 2);
+    assert!(matches!(blocks[0], Block::Paragraph(_)));
+    assert!(matches!(blocks[1], Block::Table(_)));
+}
+
+#[test]
+fn inline_note_surface_is_lossless_and_exposes_typed_arguments_and_blocks() {
+    let source = concat!(
+        "paragraph [Before note(kind: footnote) {\n",
+        "  paragraph [Rich **body**]\n",
+        "  list(kind: unordered) { item [one] }\n",
+        "} after]\n",
+    );
+    let parse = Parse::new(source);
+
+    assert!(parse.diagnostics().is_empty(), "{:#?}", parse.diagnostics());
+    assert_eq!(parse.syntax().text().to_string(), source);
+    let document = parse.document().expect("valid source has a document");
+    let Some(Block::Paragraph(paragraph)) = document.blocks().next() else {
+        panic!("note source did not parse as a paragraph");
+    };
+    let note = paragraph
+        .content()
+        .expect("paragraph content")
+        .items()
+        .find_map(|inline| match inline {
+            Inline::Note(note) => Some(note),
+            Inline::Text(_)
+            | Inline::Value(_)
+            | Inline::Strong(_)
+            | Inline::Emphasis(_)
+            | Inline::Field(_)
+            | Inline::Underline(_)
+            | Inline::Superscript(_)
+            | Inline::Subscript(_)
+            | Inline::Strikethrough(_)
+            | Inline::Span(_)
+            | Inline::Comment(_)
+            | Inline::Revision(_)
+            | Inline::Bookmark(_)
+            | Inline::ContentControl(_) => None,
+        })
+        .expect("paragraph contains a typed note");
+    let arguments: Vec<_> = note.arguments().collect();
+    assert_eq!(arguments.len(), 1);
+    assert_eq!(arguments[0].name().expect("argument name").text(), "kind");
+    assert_eq!(
+        arguments[0]
+            .value()
+            .expect("argument value")
+            .scalar_token()
+            .expect("kind token")
+            .text(),
+        "footnote"
+    );
+    let blocks: Vec<_> = note.blocks().collect();
+    assert_eq!(blocks.len(), 2);
+    assert!(matches!(blocks[0], Block::Paragraph(_)));
+    assert!(matches!(blocks[1], Block::List(_)));
+}
+
+#[test]
+fn inline_comment_surface_is_lossless_and_exposes_arguments_anchor_and_body() {
+    let source = concat!(
+        "paragraph [Before [[comment(author: \"Alice\", initials: \"AL\") [reviewed **text**] {\n",
+        "  paragraph [Please revise.]\n",
+        "  table(columns: [1in], rows: [[\"Cell\"]])\n",
+        "}] after]\n",
+    );
+    let parse = Parse::new(source);
+
+    assert!(parse.diagnostics().is_empty(), "{:#?}", parse.diagnostics());
+    assert_eq!(parse.syntax().text().to_string(), source);
+    let document = parse.document().expect("valid source has a document");
+    let Some(Block::Paragraph(paragraph)) = document.blocks().next() else {
+        panic!("comment source did not parse as a paragraph");
+    };
+    let comment = paragraph
+        .content()
+        .expect("paragraph content")
+        .items()
+        .find_map(|inline| match inline {
+            Inline::Comment(comment) => Some(comment),
+            Inline::Text(_)
+            | Inline::Value(_)
+            | Inline::Strong(_)
+            | Inline::Emphasis(_)
+            | Inline::Field(_)
+            | Inline::Underline(_)
+            | Inline::Superscript(_)
+            | Inline::Subscript(_)
+            | Inline::Strikethrough(_)
+            | Inline::Span(_)
+            | Inline::Bookmark(_)
+            | Inline::Revision(_)
+            | Inline::Note(_)
+            | Inline::ContentControl(_) => None,
+        })
+        .expect("paragraph contains a typed comment");
+    let arguments: Vec<_> = comment.arguments().collect();
+    assert_eq!(arguments.len(), 2);
+    assert_eq!(arguments[0].name().expect("author name").text(), "author");
+    assert_eq!(
+        arguments[0]
+            .value()
+            .expect("author value")
+            .scalar_token()
+            .expect("author token")
+            .text(),
+        "\"Alice\""
+    );
+    assert_eq!(
+        arguments[1].name().expect("initials name").text(),
+        "initials"
+    );
+    let anchor: Vec<_> = comment.content().expect("comment anchor").items().collect();
+    assert_eq!(anchor.len(), 2);
+    assert!(matches!(anchor[0], Inline::Text(_)));
+    assert!(matches!(anchor[1], Inline::Strong(_)));
+    let blocks: Vec<_> = comment.blocks().collect();
+    assert_eq!(blocks.len(), 2);
+    assert!(matches!(blocks[0], Block::Paragraph(_)));
+    assert!(matches!(blocks[1], Block::Table(_)));
+}
+
+#[test]
+fn inline_bookmark_surface_is_lossless_and_exposes_named_argument_and_content() {
+    let source = concat!(
+        "paragraph [Before [[bookmark(name: \"gross_margin\") [**Gross** __margin__]] after]\n",
+        "paragraph [{{ word.ref(name: \"gross_margin\") }}]\n",
+    );
+    let parse = Parse::new(source);
+
+    assert!(
+        parse.diagnostics().is_empty(),
+        "tokens: {:#?}\ndiagnostics: {:#?}",
+        super::lexer::Lexer::new(source).lex(),
+        parse.diagnostics()
+    );
+    assert_eq!(parse.syntax().text().to_string(), source);
+    let document = parse.document().expect("valid source has a document");
+    let Some(Block::Paragraph(paragraph)) = document.blocks().next() else {
+        panic!("bookmark source did not parse as a paragraph");
+    };
+    let bookmark = paragraph
+        .content()
+        .expect("paragraph content")
+        .items()
+        .find_map(|inline| match inline {
+            Inline::Bookmark(bookmark) => Some(bookmark),
+            _ => None,
+        })
+        .expect("paragraph contains a typed bookmark");
+    let arguments: Vec<_> = bookmark.arguments().collect();
+    assert_eq!(arguments.len(), 1);
+    assert_eq!(arguments[0].name().expect("argument name").text(), "name");
+    let content: Vec<_> = bookmark
+        .content()
+        .expect("bookmark content")
+        .items()
+        .collect();
+    assert!(
+        content
+            .iter()
+            .any(|inline| matches!(inline, Inline::Strong(_)))
+    );
+    assert!(
+        content
+            .iter()
+            .any(|inline| matches!(inline, Inline::Underline(_)))
+    );
+}
+#[test]
+fn inline_span_surface_is_lossless_and_exposes_typed_style_argument_and_content() {
+    let source = concat!(
+        "document {\r\n",
+        "  paragraph [Before span(style: styles.code_char) [typed **nested** content] after]\r\n",
+        "}\r\n",
+    );
+    let parse = Parse::new(source);
+
+    assert!(parse.diagnostics().is_empty(), "{:#?}", parse.diagnostics());
+    assert_eq!(parse.syntax().text().to_string(), source);
+    let document = parse.document().expect("valid source has a document");
+    let Some(Block::Paragraph(paragraph)) = document.blocks().next() else {
+        panic!("span source did not parse as a paragraph");
+    };
+    let items: Vec<_> = paragraph
+        .content()
+        .expect("paragraph content")
+        .items()
+        .collect();
+    assert!(matches!(items[0], Inline::Text(_)));
+    let Inline::Span(span) = &items[1] else {
+        panic!("second inline item was not a span");
+    };
+    let arguments: Vec<_> = span.arguments().collect();
+    assert_eq!(arguments.len(), 1);
+    assert_eq!(arguments[0].name().expect("argument name").text(), "style");
+    let style_tokens: Vec<_> = arguments[0]
+        .value()
+        .expect("argument value")
+        .qualified_name()
+        .expect("qualified style name")
+        .into_iter()
+        .map(|token| token.text().to_string())
+        .collect();
+    assert_eq!(style_tokens, ["styles", "code_char"]);
+    let content: Vec<_> = span.content().expect("span content").items().collect();
+    assert_eq!(content.len(), 3);
+    assert!(matches!(content[0], Inline::Text(_)));
+    assert!(matches!(content[1], Inline::Strong(_)));
+    assert!(matches!(content[2], Inline::Text(_)));
+    assert!(matches!(items[2], Inline::Text(_)));
+}
+
+#[test]
+fn inline_revision_surface_is_lossless_and_exposes_arguments_and_content() {
+    let source = concat!(
+        "paragraph [Before [[revision(kind: delete, author: \"Alice\", ",
+        "date: \"2026-08-25T10:30:00Z\") [old **text**]] after]\n",
+    );
+    let parse = Parse::new(source);
+
+    assert!(parse.diagnostics().is_empty(), "{:#?}", parse.diagnostics());
+    assert_eq!(parse.syntax().text().to_string(), source);
+    let document = parse.document().expect("valid source has a document");
+    let Some(Block::Paragraph(paragraph)) = document.blocks().next() else {
+        panic!("revision source did not parse as a paragraph");
+    };
+    let revision = paragraph
+        .content()
+        .expect("paragraph content")
+        .items()
+        .find_map(|inline| match inline {
+            Inline::Revision(revision) => Some(revision),
+            _ => None,
+        })
+        .expect("paragraph contains a typed revision");
+    let arguments: Vec<_> = revision.arguments().collect();
+    assert_eq!(arguments.len(), 3);
+    assert_eq!(arguments[0].name().expect("kind name").text(), "kind");
+    assert_eq!(arguments[1].name().expect("author name").text(), "author");
+    assert_eq!(arguments[2].name().expect("date name").text(), "date");
+    let content: Vec<_> = revision
+        .content()
+        .expect("revision content")
+        .items()
+        .collect();
+    assert_eq!(content.len(), 2);
+    assert!(matches!(content[0], Inline::Text(_)));
+    assert!(matches!(content[1], Inline::Strong(_)));
 }
 
 #[test]
@@ -432,4 +736,272 @@ impl UnicodeCorpus {
             .wrapping_add(1_442_695_040_888_963_407);
         self.state
     }
+}
+
+#[test]
+fn recursive_param_types_collection_literals_and_for_blocks_are_lossless_and_typed() {
+    let source = concat!(
+        "params {\n",
+        "  rows: list<{\n",
+        "    name: string,\n",
+        "    cells: list<decimal>,\n",
+        "  }>\n",
+        "}\n",
+        "let defaults = [(name: \"fallback\", cells: [1.25])]\n",
+        "document {\n",
+        "  for row in params.rows {\n",
+        "    for cell in row.cells {\n",
+        "      paragraph [{{ row.name }}: {{ cell }}]\n",
+        "    }\n",
+        "  }\n",
+        "}\n",
+    );
+    let parse = Parse::new(source);
+
+    assert!(parse.diagnostics().is_empty(), "{:#?}", parse.diagnostics());
+    assert_eq!(parse.syntax().text().to_string(), source);
+
+    let params = parse.params().next().expect("one params declaration");
+    let property = params.properties().next().expect("one parameter");
+    let rows_type = property.param_type().expect("rows has a type");
+    assert_eq!(rows_type.name().expect("list type name").text(), "list");
+    let row_type = rows_type.item_type().expect("list has an item type");
+    assert!(row_type.is_record());
+    assert_eq!(
+        row_type
+            .fields()
+            .map(|(name, _)| name.text().to_owned())
+            .collect::<Vec<_>>(),
+        ["name", "cells"]
+    );
+
+    let defaults = parse
+        .lets()
+        .next()
+        .and_then(|binding| binding.value())
+        .and_then(|value| value.list())
+        .expect("let value is a typed list expression");
+    assert_eq!(defaults.items().count(), 1);
+
+    let document = parse.document().expect("valid source has a document");
+    let Some(Block::For(rows)) = document.blocks().next() else {
+        panic!("document body did not expose the outer for block");
+    };
+    assert_eq!(rows.binding().expect("row binding").text(), "row");
+    assert_eq!(
+        rows.iterable()
+            .and_then(|iterable| iterable.qualified_name())
+            .expect("qualified iterable")
+            .iter()
+            .map(|token| token.text())
+            .collect::<Vec<_>>(),
+        ["params", "rows"]
+    );
+    let Some(Block::For(cells)) = rows.blocks().next() else {
+        panic!("outer for body did not expose the inner for block");
+    };
+    assert_eq!(cells.binding().expect("cell binding").text(), "cell");
+    assert!(matches!(cells.blocks().next(), Some(Block::Paragraph(_))));
+}
+
+#[test]
+fn malformed_recursive_types_and_for_heads_recover_without_losing_following_blocks() {
+    let cases = [
+        concat!(
+            "params { rows: list<> }\n",
+            "paragraph [after malformed type]\n",
+        ),
+        concat!(
+            "for row in params. { paragraph [inside] }\n",
+            "paragraph [after malformed for]\n",
+        ),
+    ];
+
+    for source in cases {
+        let parse = Parse::new(source);
+        assert_eq!(parse.syntax().text().to_string(), source);
+        assert!(
+            !parse.diagnostics().is_empty(),
+            "source unexpectedly parsed: {source}"
+        );
+        let document = parse
+            .document()
+            .expect("recovered source retains a document");
+        assert!(
+            document
+                .blocks()
+                .any(|block| matches!(block, Block::Paragraph(_))),
+            "following paragraph was lost: {source}"
+        );
+    }
+}
+
+#[test]
+fn callable_declarations_calls_and_expression_bodies_are_lossless_and_typed() {
+    let source = concat!(
+        "fn double(value: int) -> int = value * 2\n",
+        "fn quadruple(value: int) -> int = double(value) + double(value)\n",
+        "component badge(label: string) -> inline [**{{ label }}**]\n",
+        "component line(label: string, amount: int = 3) -> blocks {\n",
+        "  paragraph [{{ badge(label) }} {{ quadruple(amount) }}]\n",
+        "}\n",
+        "document {\n",
+        "  line(label: \"Total\")\n",
+        "}\n",
+    );
+    let parse = Parse::new(source);
+
+    assert!(parse.diagnostics().is_empty(), "{:?}", parse.diagnostics());
+    assert_eq!(parse.syntax().text().to_string(), source);
+    let functions = parse.functions().collect::<Vec<_>>();
+    assert_eq!(functions.len(), 2);
+    assert_eq!(functions[0].name().expect("function name").text(), "double");
+    assert_eq!(functions[0].parameters().count(), 1);
+    assert_eq!(
+        functions[1].body().expect("function body").calls().count(),
+        2
+    );
+
+    let components = parse.components().collect::<Vec<_>>();
+    assert_eq!(components.len(), 2);
+    assert_eq!(components[0].kind(), Some(ComponentKind::Inline));
+    assert!(components[0].inline_body().is_some());
+    assert_eq!(components[1].kind(), Some(ComponentKind::Blocks));
+    assert_eq!(components[1].parameters().count(), 2);
+
+    let document = parse.document().expect("document");
+    let Some(Block::Call(call)) = document.blocks().next() else {
+        panic!("document call was not exposed as a typed block");
+    };
+    assert_eq!(
+        call.call()
+            .and_then(|call| call.callee())
+            .expect("callee")
+            .text(),
+        "line"
+    );
+    assert!(
+        parse
+            .syntax()
+            .descendants()
+            .any(|node| node.kind() == SyntaxKind::CallExpression)
+    );
+}
+
+#[test]
+fn list_comprehension_is_lossless_and_exposes_typed_parts() {
+    let source = concat!(
+        "let active = [\n",
+        "  office.name\n",
+        "  for office in params.offices\n",
+        "  if office.active\n",
+        "]\n",
+        "paragraph [x]\n",
+    );
+    let parse = Parse::new(source);
+
+    assert!(parse.diagnostics().is_empty());
+    assert_eq!(parse.syntax().text().to_string(), source);
+    let comprehension = parse
+        .syntax()
+        .descendants()
+        .find_map(ListComprehension::cast)
+        .expect("one list comprehension");
+    assert_eq!(comprehension.binding().expect("binding").text(), "office");
+    let expression_text = |expression: super::Expression| {
+        let origin = expression.origin();
+        &source[origin.start() as usize..origin.end() as usize]
+    };
+    assert_eq!(
+        expression_text(comprehension.element().expect("element")),
+        "office.name"
+    );
+    assert_eq!(
+        expression_text(comprehension.iterable().expect("iterable")),
+        "params.offices"
+    );
+    assert_eq!(
+        expression_text(comprehension.filter().expect("filter")),
+        "office.active"
+    );
+}
+
+#[test]
+fn enum_option_and_match_forms_are_lossless_and_typed() {
+    let source = concat!(
+        "enum Trend { up, flat, down }\n",
+        "params { trend: Trend, nickname: option<string> }\n",
+        "let label = match params.trend {\n",
+        "  Trend.up => \"Rising\"\n",
+        "  Trend.flat => \"Steady\"\n",
+        "  Trend.down => \"Falling\"\n",
+        "}\n",
+        "document {\n",
+        "  match params.trend {\n",
+        "    Trend.up => { paragraph [{{ label }}] }\n",
+        "    _ => { paragraph [Other] }\n",
+        "  }\n",
+        "}\n",
+    );
+    let parse = Parse::new(source);
+
+    assert!(parse.diagnostics().is_empty(), "{:?}", parse.diagnostics());
+    assert_eq!(parse.syntax().text().to_string(), source);
+    assert_eq!(parse.enums().count(), 1);
+    assert_eq!(
+        parse
+            .syntax()
+            .descendants()
+            .filter(|node| node.kind() == SyntaxKind::MatchExpression)
+            .count(),
+        1
+    );
+    assert_eq!(
+        parse
+            .syntax()
+            .descendants()
+            .filter(|node| node.kind() == SyntaxKind::MatchBlock)
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn dynamic_table_row_and_cell_bodies_are_lossless_and_typed() {
+    let source = concat!(
+        "params { show: bool, rows: list<string> }\n",
+        "table(columns: [1in, 1in]) {\n",
+        "  header {\n",
+        "    cell [Name]\n",
+        "    if params.show { cell [Value] } else { cell [Hidden] }\n",
+        "  }\n",
+        "  for item in params.rows {\n",
+        "    row(content_control: (kind: rich_text)) {\n",
+        "      cell { paragraph [{{ item }}] }\n",
+        "      match params.show {\n",
+        "        true => { cell(column_span: 1) [Shown] }\n",
+        "        false => { cell [Hidden] }\n",
+        "      }\n",
+        "    }\n",
+        "  }\n",
+        "}\n",
+    );
+    let parse = Parse::new(source);
+
+    assert!(parse.diagnostics().is_empty(), "{:?}", parse.diagnostics());
+    assert_eq!(parse.syntax().text().to_string(), source);
+    let count = |kind| {
+        parse
+            .syntax()
+            .descendants()
+            .filter(|node| node.kind() == kind)
+            .count()
+    };
+    assert_eq!(count(SyntaxKind::Table), 1);
+    assert_eq!(count(SyntaxKind::TableHeader), 1);
+    assert_eq!(count(SyntaxKind::TableRow), 1);
+    assert_eq!(count(SyntaxKind::TableCell), 6);
+    assert_eq!(count(SyntaxKind::IfBlock), 1);
+    assert_eq!(count(SyntaxKind::ForBlock), 1);
+    assert_eq!(count(SyntaxKind::MatchBlock), 1);
 }

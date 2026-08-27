@@ -18,6 +18,7 @@ flowchart LR
     DSL[DSL Source]
     CST[Lossless CST]
     SURFACE[Surface AST]
+    FRONTEND[Pure Frontend: bind/type/evaluate/expand]
     CORE[Core AST]
     HIR[HIR: DocumentIntent]
     MIR[MIR: WordPlan]
@@ -26,7 +27,8 @@ flowchart LR
 
     DSL --> CST
     CST --> SURFACE
-    SURFACE --> CORE
+    SURFACE --> FRONTEND
+    FRONTEND --> CORE
     CORE --> HIR
     HIR --> MIR
     MIR --> LIR
@@ -199,6 +201,47 @@ AST 可以包含尚未解析的名称和模板表达式。AST 不负责：
 - Word 单位换算；
 - OOXML 顺序检查。
 
+### 4.3 v0.24 Pure Frontend、nominal type 与 context-aware 实例化计划
+
+参数语言、nominal enum、option、match、用户 callable、comprehension 和动态 table row/cell 都属于 `Surface AST -> Pure Frontend -> Core AST` seam，不属于任何文档 IR：
+
+```mermaid
+flowchart LR
+    S[Surface CST/AST] --> B[Schema and lexical binding]
+    I[Immutable InputValues] --> B
+    B --> T[TypeCatalog and host normalization]
+    T --> K[Callable signatures and DAG]
+    K --> P[Typed expression and match plans]
+    P --> E[Budgeted exact evaluator]
+    E --> X[Finite block/inline/table expansion plan]
+    X --> C[Typed Core construction]
+```
+
+当前实现按职责拆为八个前端模块：
+
+- `frontend/input.rs`：exact decimal、递归 `InputValue`、保留重复 key 的 JSON object/array 解码，以及 validated enum/option 实值；
+- `frontend/type_catalog.rs`：nominal enum catalog、递归参数/字段/callable 类型解析、host-value 与 default 归一化；
+- `frontend/match_plan.rs`：enum/option pattern resolve、重复/不可达/穷尽检查、arm-local binding type 与确定性 arm selection；
+- `frontend/expression.rs`：唯一的 expression lowering、`TypedExprPlan`、静态类型/运算规则、expression match、function call 与 comprehension 计划；
+- `frontend/callable.rs`：function/component catalog、参数 shape、静态 context/type 检查、调用图与无环校验；
+- `frontend/eval.rs`：无 I/O 的 typed-plan evaluator、plan cache、match、option sugar、record 成员访问、lexical local lookup、函数调用和共享 collection/iteration/call budget；
+- `frontend/expand.rs`：`if`/`match`/`for`/component 遍历、`ExpansionId`、block/inline/table-item/row-item context-aware 实例化结果和 output/expansion budget；
+- `frontend.rs`：参数 schema、递归 host value 校验、顺序 binding、catalog 建立/验证和进入 Core 的单一 façade。
+
+展开计划以 `(ExpansionId, SourceSpan)` 为 key 保存插值文本、已求值 constructor bool、`if`/`match`/`for` 选出的 context-aware syntax instance，以及 component 生成的 block/inline sequence。`ExpansionContext = Blocks | Table | TableRow` 约束每个控制流 body 能产出的节点种类；table 只接收 header/row/control，row/header 只接收 cell/control，普通 story 仍只接收 block。表达式先 lowering 为以 `SourceSpan` 缓存的 `TypedExprPlan`；循环与 component 的重复实例只执行该 plan，不重新解析 token。`SourceSpan` 负责回溯作者源码，`ExpansionId` 区分同一 CST 或 component body 的多次实例化；两者都不成为 Core/HIR/MIR/LIR 的文档身份。
+
+所有 block story 共用同一计划：section 正文、header/footer、note/endnote、comment body、textbox、block content control 与主文档不建立第二套 evaluator。table cell 的 block body 也回到这条 story-aware block lowering；table/row 两层只增加前端 grammar context，不增加文档 IR control-flow 节点。inline component 同样通过当前实例切换后进入既有 typed inline lowering，因此 bookmark、revision、note 与 style 语义不被压成字符串。当前硬边界为每个递归 host collection、generated collection item 与总循环/comprehension 步数 100,000、活动控制流展开深度 128、展开节点 50,000、scalar token expression 512 个节点、callable 1,024 个、单 callable 参数 64 个、调用图边 10,000 条、总调用 100,000 次和活动调用深度 128；越界在 Core 构造前产生稳定诊断。
+
+v0.24 的 table body 先被固化为有限 header/row/cell sequence，再由 Surface lowering 构造既有 Core `Table/TableRow/TableCell`。旧 `header:`/`rows:` 参数和新 body 互斥；header placement、空展开、span literal、row/cell content control 约束在 Core 边界闭合。后续 HIR → MIR 继续独占 occupancy/width 求解，并在分配扁平 matrix 前 checked `row_count × column_count` 且限制 1,000,000 slot。
+
+v0.25 的 table/row/cell 直接格式在同一 Surface → Core 边界闭合形状和值域：table format 保存 alignment/indent/direction/cell-spacing/default-margins/borders/shading，row format 保存 typed height 与三态 allow-split，cell format 保存 margins/borders/shading/vertical-alignment/text-direction/wrap/fit-text。它们与 table/row/cell 一同跨 Core/HIR/MIR 传播，不进入通用 property map；MIR 负责把绝对长度正规化为 twips，并让纵向 continuation cell 继承起始 cell 的格式。LIR 仅保留 schema-ready enum/twips/explicit-bool；emitter 只按 `CT_TblPr`、`CT_TrPr`、`CT_TcPr` 顺序序列化，不推导或修复上游格式。
+
+v0.26 的 page/section 标准版式继续遵守同一 per-layer typed seam：Surface/Core 把 preset/custom page size、可选 orientation、uniform/four-side margins、header/footer distance、gutter、mirror-margins、equal-column count/spacing/separator 闭合为 `SectionFormat`；HIR 只保留 Word-independent length 与 semantic enum；MIR 才把长度正规化为 twips、展开纸型并在 landscape preset 上交换宽高；LIR 只保存 `PageProperties`/`SectionColumns` 的 schema-ready 值。`Optional<bool>` 保留省略、显式 true、显式 false 三态；emitter 只按 `CT_SectPr` 顺序写 `pgSz/pgMar/mirrorMargins/lnNumType/cols`，不求解页面布局。
+
+`fn` 只返回 data，`component` 只返回 `blocks` 或 `inline`，三种调用 context 在 catalog 阶段区分。catalog 先建立声明签名供顺序 `let` 调用；binding 类型确定后再统一验证函数体、default、调用实参、context 与 DAG。`TypeCatalog` 是参数 schema、callable 和 expression lowering 共用的 nominal type seam；`TypedExprPlan` 是静态分析和运行求值之间的唯一表达式接口，实值与声明返回类型仍在执行边界复查。
+
+list comprehension 的 local 只进入 element/filter 的 evaluator scope；match present binding 只进入对应 expression/block arm。iterable 或 scrutinee 在外层 scope 求值，未选 arm 不执行；comprehension/range/binding/callable/enum/option/match/循环与 plan cache 均在 typed Core 前消失，Core lowering 只消费已实例化内容，不能看到或重新执行表达式。
+
 ## 5. 高层 IR：DocumentIntent
 
 ### 5.1 定位
@@ -221,6 +264,8 @@ DocumentIntent {
     policies: DocumentPolicies,
 }
 ```
+
+当前 v0.26 可执行 HIR 已把 section 正文与 header/footer region 都提升为 `FlowArena` 中的独立 `Flow`；`Section` 保存正文 `HirFlowId`、独立 typed `SectionFormat { page, columns, line_numbering }` 和六槽 `HeaderFooterBinding`，`RegionCatalog` 保存 `HeaderFooterKind × HeaderFooterSlot × Flow` 及 source origin。版式值不与 story ownership 混合；批注、脚注、文本框等 story 也不应重新引入直接嵌套的 block vector。
 
 ### 5.3 块级节点
 
@@ -256,24 +301,38 @@ HIR 不出现 `w:gridSpan`、`w:vMerge` 或 Word 表格网格 continuation 节�
 
 当前 v0.11 complex-width slice 在同一表格 seam 上加入独立的 width plan：Core/HIR 保存可选 `Fixed|Autofit` layout、可选 table preferred width 和 `Auto|Absolute|Percent` columns；MIR 才转换为 `Auto|Twips|PercentFiftieths`。全绝对列宽的默认 table width 仍为 twips 总和且默认 fixed；其他列宽组合默认 auto/autofit。mixed-width merged cell 不做跨量纲猜算，LIR 以缺省 `tcW` 表示没有精确 preferred width。
 
-
-
-当前 v0.9 direct paragraph-formatting slice 在同一个 paragraph seam 上贯通：
+当前 v0.17 floating-textbox slice 复用同一个 block/flow seam，而不是把 `w:txbxContent` 塞进 drawing node：
 
 ```text
-Surface paragraph arguments
-  -> Core ParagraphFormat<Length, Decimal, CascadeBool>
-  -> HIR Paragraph.direct
-  -> MIR WordParagraphFormat<Twips, Multiple240>
-  -> LIR WordParagraphFormat
-  -> ordered w:pPr children
+Surface textbox { blocks }
+  -> Core Textbox { semantic anchor/wrap/insets/locks, Vec<Block> }
+  -> HIR Textbox { content: HirFlowId }
+  -> MIR Textbox { content: StoryId<TextBox>, EMU geometry }
+  -> LIR WordTextbox { wp anchor + wps shape plan + DocumentBlocks }
+  -> ordered w:drawing/wp:anchor/a:graphic/wps:wsp
 ```
 
-- `style` reference、outline level、numbering reference 是 paragraph 的结构属性；alignment、indentation、spacing、pagination flags 与 tab stops 聚合在 `direct` 中。二者不得塞进无类型 property bag。
-- Core/HIR 保留 `start`/`end` 逻辑方向、绝对长度单位、line-spacing rule 与省略/真/假的级联区别。MIR 才合法化为 twips、`auto|exact|atLeast` 和 Word 枚举。
-- Heading 的 `keep_with_next`/`keep_together` 与普通段落的 pagination flags 复用同一个 typed format，不建立 heading-only 布尔字段。explicit paragraph 的 `false` 继续保留到 LIR，emitter 写 `w:val="0"`。
-- LIR emitter 遵守 `CT_PPrBase` 次序：style → keeps → page break → widow control → numbering → tabs → spacing → indentation → justification → outline；`sectPr` 仍由 `CT_PPr` 扩展位置最后写入。
-- 当前 Surface 只在显式 `paragraph(...)` 开放这些直接格式参数。prose、heading、list item 与 table-cell paragraph 仍使用各自的语义默认值；不得把未开放参数静默传播到错误节点。
+HIR `FlowArena` 消除递归尺寸问题；MIR 将 body 变成独立 `StoryKind::TextBox`，并在该层固定默认 body insets、换算 EMU。LIR 与 emitter 只接收已解析的 relativeFrom、signed posOffset、extent、wrap、z-order、visibility 和 locks。textbox 内 image 的 relationship 仍归所属 package story/part；textbox 与 inline image 在同一 part 内共用 source-order drawing-ID 分配器。
+
+
+
+当前 v0.17 paragraph-formatting slice 在同一个 paragraph seam 上贯通：
+
+```text
+Surface paragraph arguments / paragraph-style properties
+  -> Core ParagraphFormat<Length, CharacterIndent, Decimal, CascadeBool>
+  -> HIR Paragraph.direct / ParagraphStyleProperties.format
+  -> MIR WordParagraphFormat<Twips, HundredthCharacters, Multiple240>
+  -> LIR WordParagraphFormat
+  -> schema-ordered w:pPr children
+```
+
+- 结构 style/numbering 与 direct format 分离；`ParagraphFormat` 聚合 alignment、双向阅读 direction、六态 horizontal/vertical text direction、outline level、physical/character indentation、spacing、pagination、East-Asian typography toggles、borders、shading 与 tabs。paragraph 与 paragraph style 调用同一个 lowering，不建立第二套 property schema。
+- Core/HIR 保留 `start`/`end` 逻辑方向、绝对长度、百分之一字符、line-spacing rule 与省略/真/假的级联区别。MIR 才合法化为 twips、signed character-unit integer、`auto|exact|atLeast` 和 Word 枚举。
+- 同轴 physical/character indentation 互斥，所有 first-line 形式与 hanging 形式互斥；显式 `false` 一直保留到 LIR 并写为 `w:val="0"`。
+- LIR emitter 遵守 `CT_PPrBase` 次序：style → keeps/page/widow → numbering/line-number suppression → borders/shading/tabs → hyphenation/CJK typography/bidi → spacing/indentation/contextual spacing → justification/text-direction/text-alignment/outline；`sectPr` 仍在 `CT_PPr` 最后。
+- section-level line numbering 独立保存为 `WordLineNumberingPlan`，在 `sectPr` 中按 schema 顺序写 `w:lnNumType`；paragraph 的 `include|suppress` 只控制 `w:suppressLineNumbers`，两者不能混为一个字段。
+- prose、heading、list item 与 table-cell paragraph 仍只暴露其各自语法允许的直接参数；未开放参数不能静默传播到错误节点。
 
 
 ### 5.4 行内节点
@@ -283,8 +342,10 @@ Inline =
     Text
   | StyledSpan
   | Link
-  | CrossReference
   | Field
+  | BookmarkRange
+  | CommentRange
+  | RevisionRange
   | Footnote
   | Endnote
   | InlineImage
@@ -297,6 +358,14 @@ Inline =
 ```
 
 当前可执行 inline-formatting slice 在 Surface/Core/HIR 中还保留 `Strong`、`Emphasis`、`Underline`、`Superscript`、`Subscript`、`Strikethrough` 六种 typed wrapper；每个 wrapper 只持有嵌套 `InlineSequence` 和覆盖完整定界符的 source span。MIR lowering 将它们合并为 run properties：`bold`、`italic`、single underline、baseline position 和 single strikethrough；相邻文本只在 effective properties 完全相同时合并。它们是通往完整 `StyledSpan`/`CharacterProperties` 模型的窄实现，不把 Surface 定界符带入 HIR 之后的层。
+
+当前 v0.14 将 Surface 的 `[[bookmark(name:) [content]]` 降为 HIR `Bookmark { symbol: HirBookmarkId, content, origin }`，而不是伪装成 text/run。`word.ref` 与 `word.page_ref` 仍进入统一 `FieldIntent`，只把目标保存为同一 `HirBookmarkId`。正文与 header/footer 共用一个逻辑 symbol catalog；footnote/endnote 可以引用这些符号，但不能声明 bookmark。
+
+当前 v0.15 将 Surface 的 `[[comment(author:, initials:) [anchor] { body }]]` 降为 HIR inline `CommentRange { comment: HirCommentId, content, origin }`，对应 catalog entry 为 `Comment { author, content: HirFlowId, origin }`。anchor 与 body 保持不同语义：anchor 是 main story 中的非空同段 inline range，body 是 `FlowArena` 中独立、非空的 comment flow。当前 profile 不允许 header/footer/note story comment，也不允许 nested comment；这些限制在 Core/HIR 阶段诊断。
+
+当前 v0.16 将 Surface 的 `[[revision(kind:, author:, date:) [content]]` 降为 HIR inline `RevisionRange { revision: HirRevisionId, content, origin }`，catalog entry 保存 typed `Insert|Delete`、author、可选 RFC 3339 date 与 provenance。当前只允许 main story 中的非空同段 range；内容仅接受 text 与现有六种 inline-formatting wrapper，拒绝 field/bookmark/comment/note/nested revision 和其他 story。
+
+当前 v0.17 character-style slice 将 `style <name>: character` 注册到独立 typed catalog，并把 `span(style: styles.<name>) [content]` 降为 HIR `Inline::Span { CharacterStyleId, InlineSequence }`。MIR 把 style reference 折叠到每个 inner run 的 `RunProperties.character_style`，span 两端设置 merge barrier，嵌套时最内层 style 胜出；LIR 在 `w:rPr` 首位写 `w:rStyle`。paragraph/character style 名称可同名但按使用上下文解析，错误 kind 在 Core 阶段诊断。
 
 ### 5.5 安全域模型
 
@@ -353,7 +422,7 @@ SymbolKind =
   | Bookmark
 ```
 
-DSL 名称在 Core AST → HIR 时解析为 `SymbolId`。合法化为 Word 书签名称、处理长度限制和冲突属于 MIR 职责。
+DSL 逻辑名在 Core → HIR 时解析为 typed ID。v0.14 的 `SymbolCatalog` 先收集 main/header/footer 中的声明，再统一解析 pending REF/PAGEREF，因此前向和跨这些 story 的引用不依赖遍历顺序。合法化为 Word lexical bookmark name、处理长度限制和冲突属于 MIR/LIR 职责；源码逻辑名不得下沉到 field instruction。
 
 ### 5.8 Range 与重叠标记
 
@@ -373,6 +442,10 @@ Cursor {
 ```
 
 `TextOffset` 必须落在 UTF-8 字符边界。IR 冻结后 cursor 才稳定。lowering 收集同一段落中的全部范围边界，将文本切分为 Word run。range 不得跨 story；跨 story 必须产生语义错误。
+
+当前 v0.14 的可执行子集只允许同一 inline sequence 内的 bookmark range。MIR `Paragraph` 保存独立于 `Run` 的有序 `RangeEvent { run_boundary, kind: BookmarkStart|BookmarkEnd, origin }`；boundary 是 run 间隙而不是某个 `Run` 的可选字段。range 两端是 run-merge barrier，避免相同字符属性的相邻文本合并后越过书签边界。LIR 把事件降为同段 `BookmarkMarker` atom tape，并为声明按顺序分配 `w:id = 0..` 与 `DslBookmark1..`；REF/PAGEREF 从同一 typed bookmark plan 取得 lexical name。这样 marker、field target 与 ID 始终来自一个 catalog。
+
+v0.15 的 legacy comment 使用同一 seam：`CommentStart`/`CommentEnd` 与 bookmark events 共同保存于段落的有序 `RangeEvent` 列表，且两端同样阻止 run merge。comment ID 由 typed catalog 映射，不与 bookmark ID 复用；LIR 在 end marker 后立即插入同 ID 的 comment-reference atom。当前只开放 main story 的同段非空 anchor，不伪造跨段 cursor 能力。
 
 ### 5.9 HIR 不允许出现的内容
 
@@ -433,6 +506,10 @@ RelationshipHandle(u32)
 
 不能用一个通用整数表示所有 OOXML ID。
 
+当前 v0.12 以 `StoryArena` 分配稳定 typed `StoryId`。`Section` 保存正文 story 与六槽 `HeaderFooterReferences`；header/footer story 由唯一 section 槽位拥有，正文 story 可由多个 section slice 引用。MIR story 仍只保存内容与 origin，不包含 OPC part name、content type 或 relationship ID。
+
+当前 v0.15 进一步把每个 legacy comment body flow 分配为 `StoryKind::Comments` story，并由 typed comment plan 唯一拥有；main story 只保留 anchor range events。comment story 的 field 更新需求与图片资源会参与全局聚合及 part-local relationship 规划，但不会被拼入 main story。
+
 ### 6.3 样式 lowering
 
 HIR → MIR 时：
@@ -479,7 +556,40 @@ MIR → LIR 才负责：
 - 处理 first/even/default header/footer；
 - 处理页码重新起始和页面方向。
 
-### 6.7 Field lowering
+当前 v0.12 已贯通 header/footer 主路径：
+
+1. Surface/Core 验证 `kind: default|first|even`、非空 region 与同 section 同类同 kind 唯一性；
+2. Core → HIR 把正文和每个 region 分配为独立 flow，并记录 `Owned` binding；
+3. HIR → MIR 把每个 flow 恰好消费一次，建立 `StoryArena`；每个槽位保留 `Inherit | Owned(StoryId)`，不把 region 内容复制到 section；
+4. MIR → LIR 为每个实际 region story 建立 typed header/footer handle 和 part；section 只生成本地 `Owned` 槽位的 handle reference，省略槽位由 Word 按上一节同槽继承，同时 lowering 跟踪有效 first/even 槽位以生成 `titlePg` 和 document-level `evenAndOddHeaders`；
+5. `PackagePlan` 统一拥有 part graph 与 relationship graph：main document 指向 header/footer parts，region story 内图片只从所属 region part 指向 media part；
+6. emitter 只消费已解析 handle，按 XSD 次序在 `sectPr` 开头写 header/footer references，在 header/footer part 中复用 paragraph/table/image writer，不重新分配 relationship。
+
+继承以 header/footer × default/first/even 六个槽位分别进行；本地声明只覆盖同槽，其他槽继续继承，当前语法尚无显式清除槽位。header/footer part number 和 relationship ID 按 section 顺序、header 后 footer、default/first/even 槽位顺序确定性分配。
+
+v0.26 在该 story/placement 主路径上补齐标准页面版式：
+
+1. Surface/Core 验证纸型 preset 或 custom width/height、方向一致性、四边边距与 page-distance 范围、`1..=45` 等宽栏数、可选栏间距/分隔线，以及所有 nested record 的缺失/未知/重复字段；
+2. Core → HIR 逐字段重建独立 `SectionFormat`，保持 `pt|mm|cm|in` rational length 和 `Optional<bool>`，不引入 QName 或 Word 单位；
+3. HIR → MIR 是唯一 Word page normalization seam：预设纸型映射到 canonical twips，landscape preset 交换宽高，自定义尺寸保持作者宽高，所有 margin/distance/column spacing 转为 twips；
+4. MIR → LIR 只传播 `WordPagePlan`/`WordColumnPlan` 到 schema-ready `PageProperties`/`SectionColumns`，consumer-default 隐式 section 仍无 properties；
+5. emitter 在既有 header/footer references 与 section break 之后，严格按 `pgSz → pgMar → mirrorMargins → lnNumType → cols → titlePg` 写入；显式 false 使用 `w:val="0"` 或 `w:sep="0"`，省略值不生成节点；
+6. 当前栏模型只支持 equal-width `w:cols`，不开放逐栏 `w:col`；分页计算仍由 Word 完成。有效路径由 legacy XML regression、deterministic library/CLI bytes 和 OOXML SDK schema validation 约束，非法路径在 package emission 前 no-write。
+
+### 6.7 Note lowering
+
+当前 v0.13 已贯通 footnote/endnote 的完整 typed 路径：
+
+1. Surface/Core 把 `note(kind: footnote|endnote) { ... }` 解析为“行内引用 + 非空 block body”，拒绝缺失/重复/未知参数、非法 kind、header/footer 中的引用与递归嵌套；
+2. Core 的 `NoteCatalog` 按引用首次出现顺序分配不可伪造 handle；Core → HIR 为每个 note body 注册独立 `Flow`，正文 inline 只保留 typed reference；
+3. HIR → MIR 把每个 note flow 恰好消费为一个 `StoryKind::Footnotes|Endnotes` story，并用 `NotePlan` 保留 kind、story handle 与 source origin；main story 的 run 只引用 `MirNoteId`；
+4. MIR → LIR 按 kind 分组并分别从 1 开始分配 `WordNoteId`，把同一个 typed mapping 同时用于正文 reference run 和 note entry；每种存在的 note part 自动前置 `separator(-1)` 与 `continuationSeparator(0)`；
+5. `PackagePlan` 为存在的种类加入 `/word/footnotes.xml`、`/word/endnotes.xml`、main-document relationship 与 content-type override；note story 中的图片只从对应 note part 建立局部 image relationship；
+6. emitter 注入正文 `w:footnoteReference|w:endnoteReference` 和注释首段 marker，序列化 special entry 与普通 body blocks；注释 body 中的 dirty field 参与 document-level `updateFields` 聚合。
+
+ID 作用域按 footnote/endnote 两类独立；调用者和 emitter 都不能按文本或位置临时猜测 `w:id`。当前不开放自定义标记、编号/重启/位置策略、节级 `footnotePr/endnotePr` 与 continuation notice。
+
+### 6.8 Field lowering
 
 ```text
 WordFieldPlan {
@@ -504,7 +614,8 @@ WordFieldPlan {
 这条路径只生成持久化计划，不包含分页器或域 evaluator；因此 emitter 不生成伪页码/目录项，Word/WPS 等 consumer 才决定实际分页与域结果。不含 dirty field 的文档不新增 settings part，保持既有 package 字节路径不变。
 
 
-### 6.8 Range lowering
+
+### 6.9 Range lowering
 
 MIR 将嵌套 inline tree 正规化为段落内的有序 atom tape，并保存独立 range/event：
 
@@ -518,7 +629,9 @@ ParagraphPlan {
 
 所有 range 边界合并后统一切分 run，避免批注、书签、超链接和格式 span 各自重复切分文本。
 
-### 6.9 资源 lowering
+当前 v0.16 的 executable plan 把 revision、comment 与 bookmark range event 合并到同一个 run-boundary 排序域。每个 legacy comment 的 `Start`、`End` 与紧随 end 的 reference atom 仍从一个 typed `WordCommentId` 取得数值；每个 insertion/deletion revision 由同一个 typed `WordRevisionId` 和 metadata catalog 生成配对 `RevisionStart`/`RevisionEnd`。所有边界都是 run-merge barrier，正文 marker、独立部件和 emitter 不允许各自重新分配 ID。
+
+### 6.10 资源 lowering
 
 - 图片按内容、媒体类型和共享语义规划去重；
 - OLE、ActiveX 和嵌入包默认保持独立部件；
@@ -528,7 +641,7 @@ ParagraphPlan {
 - 保存外部链接意图，但不读取外部目标；
 - 使用 `ResourceHandle`，不分配最终媒体路径或 `rId`。
 
-### 6.10 Typed unit
+### 6.11 Typed unit
 
 HIR 可以保存毫米、英寸、磅、百分比和自动值。MIR 使用 Word 领域量纲：
 
@@ -542,7 +655,7 @@ AngleSixtiethDegrees(i32)
 
 单位转换集中在一个模块中。每次不可逆舍入都可产生诊断。禁止在 lowering 代码中散布裸乘法常量。
 
-### 6.11 MIR 不允许出现的内容
+### 6.12 MIR 不允许出现的内容
 
 - XML namespace prefix；
 - XML 子元素排序；
@@ -1094,15 +1207,31 @@ Expert Typed 和 Unchecked 入口放在独立命名空间，不混入普通 buil
 
 当前切片仅接受 PNG/JPEG、显式正数绝对宽高、block-level inline placement 和必填 alt text。float/anchor、crop、rotation、effects、caption、SVG/GIF/动画、外部 URL、自动 DPI/纵横比推导均返回稳定诊断，绝不静默降级。`Compiler::build_with_assets` 注入 `AssetStore`；无资产 seam 的 `build` 遇到图片时失败且不写输出。
 
-### 15.4 现代批注
+### 15.4 批注
 
-| 层 | 表示 |
-|---|---|
-| DSL/HIR | comment range、thread、author 和 reply |
-| MIR | story anchor、ID 作用域、作者表和 profile 选择 |
-| LIR | comments、commentsExtended、commentsIds、people 部件及关系和 MC 声明 |
+| 层 | 完整目标表示 | 当前 v0.15 legacy comment 切片 |
+|---|---|---|
+| DSL/Core | comment range、thread、author、reply、status | `[[comment(author:, initials:) [anchor] { body }]]`；main story、同段非空 anchor、非空 body；拒绝嵌套与其他 story |
+| HIR | comment annotation、author reference、body flow、parent/status/time | typed `HirCommentId`；author/initials；anchor inline content；独立 `HirFlowId` body |
+| MIR | story anchor、ID 作用域、作者表和 profile 选择 | typed `MirCommentId`；独立 comments story；`CommentStart`/`CommentEnd` run-boundary events |
+| LIR | comments、commentsExtended、commentsIds、people 部件及关系和 MC 声明 | `WordComments` + `WordComment`；稳定 `w:id = 0..`；仅 legacy `comments.xml`、main relationship、content type 和 body-local image relationships |
+| Emitter | profile 对应的 marker、reference、body 与扩展部件 | `w:commentRangeStart/End` + 紧随其后的 `w:commentReference`；`w:comment@author/@initials` 与 block body |
 
-### 15.5 Section
+当前切片不生成 `w:date`，不支持 reply/thread、resolved、people、commentsExtended、commentsIds、commentsExtensible、reaction 或 durable ID。现代批注仍是单独的 Word 365 profile 扩展，不从 legacy 数据伪造。
+
+### 15.5 插入与删除修订
+
+| 层 | 完整目标表示 | 当前 v0.16 insertion/deletion 切片 |
+|---|---|---|
+| DSL/Core | 内容、move、属性和表格修订；author/session/time | `[[revision(kind: insert\\|delete, author:, date:) [content]]`；main story、同段非空 range；拒绝 nested 与非文本 inline construct |
+| HIR | `RevisionMetadata` + typed content/property revision | `HirRevisionId` catalog 保存 kind/author/date；`RevisionRange` 保存 inline content |
+| MIR | containing story、wrapper/property plans、merge barrier | `MirRevisionId` catalog + `RevisionStart`/`RevisionEnd` run-boundary events |
+| LIR | schema-ready tracked-change wrappers 与合法 ID | `WordRevision`；源码顺序稳定分配 `w:id = 0..`；author/date 已做 XML 字符校验 |
+| Emitter | `w:ins`/`w:del`、move 与 property-change XML | insertion 内写 `w:t`；deletion 内写 `w:delText`；run properties 与 `xml:space` 保持不变 |
+
+该切片只持久化已有 insert/delete markup，不自动启用 `w:settings/w:trackRevisions`。后续编辑跟踪是独立 document policy。moveFrom/moveTo、`*PrChange`、`cellIns`/`cellDel`/`cellMerge`、rsid、接受/拒绝修订和现代协作 metadata 尚未开放。
+
+### 15.6 Section
 
 | 层 | 表示 |
 |---|---|
@@ -1110,7 +1239,7 @@ Expert Typed 和 Unchecked 入口放在独立命名空间，不混入普通 buil
 | MIR | section boundary、页面规格、页眉页脚引用计划 |
 | LIR | 段落 sectPr、body 最终 sectPr、header/footer relationships |
 
-### 15.6 交叉引用
+### 15.7 交叉引用
 
 | 层 | 表示 |
 |---|---|
@@ -1118,7 +1247,7 @@ Expert Typed 和 Unchecked 入口放在独立命名空间，不混入普通 buil
 | MIR | 合法化后的 bookmark 名与 REF/PAGEREF field plan |
 | LIR | bookmark markers 与 field XML |
 
-### 15.7 未知扩展
+### 15.8 未知扩展
 
 | 层 | 表示 |
 |---|---|
@@ -1127,7 +1256,7 @@ Expert Typed 和 Unchecked 入口放在独立命名空间，不混入普通 buil
 | LIR | raw subtree、属性或部件，以及明确的 relationship/content type |
 | Emit | 只有 `AllowUnchecked` 策略才允许输出 |
 
-### 15.8 Round-trip 未知节点
+### 15.9 Round-trip 未知节点
 
 | 阶段 | 行为 |
 |---|---|
@@ -1156,7 +1285,7 @@ Expert Typed 和 Unchecked 入口放在独立命名空间，不混入普通 buil
 - 每项功能已有 capability decision；
 - 不存在未处理的 unsupported；
 - fallback 均进入 manifest；
-- 表格已正规化为合法网格；
+- 表格已正规化为合法网格，且 occupancy slot 数不超过 1,000,000；
 - 每个单元格有终止段落；
 - story 间引用规则合法；
 - bookmark/comment/drawing/numbering ID 作用域正确；
@@ -1195,28 +1324,51 @@ Expert Typed 和 Unchecked 入口放在独立命名空间，不混入普通 buil
 建议首个切片包含：
 
 1. metadata（当前 v0.5 narrow slice 已贯通 typed Surface/HIR/MIR、package-root Core Properties relationship、`docProps/core.xml`、content type 与确定性 emitter）；
-2. typed section（当前 v0.7 narrow slice 已贯通多 section Surface/Core/HIR/MIR/LIR；支持 A4、统一绝对页边距、等宽栏数和 `nextPage` 边界，并按 OOXML 内容模型分别落到非末节段落 `w:pPr/w:sectPr` 与末节 `w:body/w:sectPr`）；
-3. paragraph、heading 和 text（当前 v0.9 narrow slice 已贯通显式 paragraph 的 alignment、逻辑缩进、段前段后与三种行距规则、四个分页开关和 typed tab stops；Core/HIR 保留语义意图，MIR 合法化 Word 单位，LIR 按 `CT_PPr` 顺序确定性生成，并保留显式 `false` 的级联覆盖）；
-4. paragraph style、theme 与字符格式（当前可执行 narrow slice 已贯通 top-level typed theme/custom paragraph style、`styles.<name>` 段落引用、Core/HIR/MIR symbolic theme intent、LIR theme/styles parts、relationships/content types 与确定性 emitter；段落 style font 支持字体、字号、粗斜体、完整下划线枚举、上下标、删除线和着重号；inline sugar 支持 `**`/`*`/`__`/`^`/`~`/`~~` 并生成直接 run properties；暂不开放 character style、自定义继承、`next`、`link`）；
+2. typed section（当前 v0.17 在 v0.7 多 section Surface/Core/HIR/MIR/LIR 基础上支持 A4、统一绝对页边距、等宽栏数、`nextPage` 边界和 typed section line-numbering plan，并按 OOXML 内容模型分别落到非末节段落 `w:pPr/w:sectPr` 与末节 `w:body/w:sectPr`）；
+3. paragraph、heading 和 text（当前 v0.17 已把 v0.9 基础扩展为 alignment/direction/outline、物理与字符单位缩进、段前段后与三种行距、分页、tabs、borders/shading、grid/line-number/hyphenation 和 CJK typography；Core/HIR 保留 typed 意图，MIR 合法化 Word 单位，paragraph style 复用相同 format，LIR 按 `CT_PPr` 次序确定性生成并保留 explicit false）；
+4. paragraph/character style、theme 与字符格式（当前 v0.17 已贯通 paragraph/character 两类 typed style catalog、`styles.<name>` 上下文解析与 `span(style:)`；font family 为 ascii/highAnsi/eastAsia/complexScript 四槽 literal/theme intent，覆盖中文字号、scale/spacing/position/kerning、underline color/highlight 与 Word Font 对话框标准 effects；paragraph style 复用完整 `ParagraphFormat`；LIR 按 `CT_RPr`/`CT_PPr` 次序确定性写 `styles.xml`/`document.xml`）；
 5. 简单列表；
-6. 表格（当前 v0.11 已贯通 fixed/autofit、auto/absolute/percent table/column widths、typed cell record、row/column span、MIR occupancy/width plan 与 LIR/OOXML table plan）；
+6. 表格（当前 v0.25 在 v0.24 lossless table/header/row/cell body grammar、有限控制流、rich block cell、row/cell SDT 与 occupancy 上限基础上，进一步贯通 table/row/cell typed 直接格式；Core/HIR/MIR/LIR 继续只保存静态表格，MIR 独占 width/occupancy/twips 正规化，LIR/emitter 按 schema 内容模型生成 `tblPr/trPr/tcPr`）；
 7. inline image；
 8. PAGE 与 TOC field plan；
-9. minimal Word Transitional package；
-10. schema、relationship、content type 和 ZIP 验证。
+9. header/footer story（当前 v0.12 已贯通六槽语法、独立 HIR flow/MIR story、跨节继承、first/even settings、局部图片关系和确定性 header/footer parts）；
+10. footnote/endnote story（当前 v0.13 已贯通 inline typed reference、独立 HIR flow/MIR story、分种类 ID、separator、parts/relationships/content types 与确定性 emitter）；
+11. minimal Word Transitional package；
+12. schema、relationship、content type 和 ZIP 验证。
 
 完成该切片后，再依次加入：
 
 1. auto/percent/autofit 复杂宽度（当前 v0.11 已完成）；
-2. header/footer、脚注和尾注 story；
-3. bookmark、REF/PAGEREF 和 range 模型；
-4. 批注与修订；
-5. SDT 和 custom XML；
-6. floating drawing；
-7. Word 365 扩展；
-8. round-trip preserve；
-9. Expert Typed 接口；
-10. Unchecked 接口。
+2. header/footer story（当前 v0.12 已完成）；
+3. footnote/endnote story（当前 v0.13 已完成）；
+4. bookmark、REF/PAGEREF 和 range 模型（当前 v0.14 已完成）；
+5. legacy comment range/body/part（当前 v0.15 已完成）；
+6. insertion/deletion revision range（当前 v0.16 已完成）；
+7. typed floating textbox、anchor/wrap/locks 与独立 textbox story（当前 v0.17 已完成；其他 floating shape/drawing 仍待实现）；
+8. SDT 和 custom XML（当前 v0.18 已贯通 inline/block/table-row/table-cell 四种 placement、14 种 typed kind、确定性 ID、全部既有 story、Custom XML store parts/relationships/content types，以及按需 `w14`/`w15` MCE；round-trip preserve 与任意低层扩展仍待实现）；
+9. 参数化文档纯前端（当前 v0.22 已贯通 typed callable、统一 `TypedExprPlan` lowering/cache、闭区间整数 range、单名有界 list comprehension、词法 shadow、顶层 binding 内函数调用，以及共享 collection/iteration/call budget）；
+10. v0.23 `enum`/`option` 与静态穷尽 `match`（当前已贯通 nominal type、JSON string/null/missing/default 归一化、expression/block match、`??`/`?.`、全部既有 story 的 selected-arm expansion，并保持所有临时前端状态在 Core 前消失）；
+    - 私有 `TypeCatalog` 封装 nominal enum/option 解析与 host/default 归一化；私有 `ResolvedMatchPlan` 统一 expression/block match 的 pattern resolve、穷尽性、不可达检查、arm binding 类型和运行期 arm 选择。
+    - `ResolvedMatchPlan` 的 interface 只暴露已解析 arm、arm-local binding type 与确定性 `select(value)`；expression evaluator 和 block expansion planner 不各自实现第二套 matcher。
+    - JSON enum string/null/missing/default 规则在 host validation seam 闭合；进入 expansion 后只存在 validated enum/none value。未选 arm 不执行且不消耗 expansion/call/collection budget。
+11. v0.24 动态 table row/cell grammar（当前已完成）；
+    - table body 与 legacy `header:`/`rows:` 参数互斥；body 中 header 最多一个且必须位于所有实际展开 row 之前。table context 接受 header/row/control，row context 接受 cell/control，cell 可用 inline shorthand 或 rich block body。
+    - `ExpansionContext`、`ExpandedSyntaxNode` 和 `(ExpansionId, SourceSpan)` 统一复用 typed evaluator、match selection、词法 shadow 与预算；选定 table-item/row-item 在 Surface lowering 消费后不进入 Core。
+    - 结果汇入既有 Core/HIR/MIR table 类型、row/cell content-control 链和 `NormalizeTables` occupancy/width planner；matrix 分配前 checked 乘法并限制 1,000,000 slot。header-only 空循环合法，无 header 的零语义行和所有非法 placement/span/grid 均保持 no-write。
+12. v0.25 table/row/cell 标准直接格式（当前已完成）；
+    - table 支持 alignment、indent、direction、cell spacing、default margins、六边 borders 与 shading；row 支持 exact/at-least height 和 allow-split，header placement 固有地生成 repeat-header；cell 支持 margins、含对角线的 borders、shading、vertical alignment、六值 text direction、wrap 与 fit-text。
+    - Core/HIR/MIR/LIR 使用各层独立 typed format；共享 paragraph border/shading/text-direction 值域而不共享节点类型。MIR 把长度正规化为 twips并把起始 cell format 传播到 vertical continuation；`allow_split`/`wrap` 只在 LIR emission seam 反向映射为 `cantSplit`/`noWrap`。
+    - emitter 按 `CT_TblPr`/`CT_TrPr`/`CT_TcPr` 次序确定性生成，保留 explicit false；非法枚举、长度、空/未知/重复字段保持 no-write，有效输出通过 CLI generation、deterministic bytes 与 OOXML schema validation。
+13. v0.26 page/section 标准版式（当前已完成）；
+    - `page` 支持 A3/A4/A5/Letter/Legal/Tabloid、自定义宽高、portrait/landscape、uniform/four-side margins、header/footer distance、gutter 与 mirror margins；`columns` 同时支持旧整数简写和 count/spacing/separator record，栏数上限按 Word 为 45。
+    - Core/HIR/MIR/LIR 各自拥有 typed `SectionFormat`/page/column 值；MIR 独占 twips 与 landscape preset 正规化，LIR/emitter 按 `CT_SectPr` schema 顺序保留 explicit false。legacy XML、custom/preset page、invalid no-write、deterministic CLI 和 OOXML validation 均有覆盖。
+14. 多级 numbering/list 与编号格式；
+15. 自定义 style 继承、table/numbering style 与完整 theme；
+16. image/figure crop、rotation、effects、caption 与浮动放置；
+17. Word 365 扩展；
+18. round-trip preserve；
+19. Expert Typed 接口；
+20. Unchecked 接口。
 
 该顺序的目的不是限制最终能力，而是尽早验证三层 IR、PartGraph、RelationshipGraph、typed XML 和 Emitter 的接口是否足够深。
 
@@ -1238,3 +1390,4 @@ Expert Typed 和 Unchecked 入口放在独立命名空间，不混入普通 buil
 14. 未知 XML 不在序列化后通过字符串补丁插入。
 15. 没有第二个真实 adapter 时不创建公共 trait seam。
 16. create-new 与 round-trip-preserve 的入口和保证必须分离。
+17. evaluator 必须保持无 I/O、无环境读取和有界求值；`params`、host values、`let`、callable 参数、函数/组件声明与调用、临时 enum/option value、match binding、表达式、插值、条件、match、循环和 `ExpansionId` 不得进入 typed Core/HIR/MIR/LIR。

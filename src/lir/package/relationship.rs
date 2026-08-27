@@ -9,8 +9,22 @@ const NUMBERING_RELATIONSHIP_TYPE: &str =
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering";
 const SETTINGS_RELATIONSHIP_TYPE: &str =
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings";
+const HEADER_RELATIONSHIP_TYPE: &str =
+    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/header";
+const FOOTER_RELATIONSHIP_TYPE: &str =
+    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer";
+const FOOTNOTES_RELATIONSHIP_TYPE: &str =
+    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/footnotes";
+const ENDNOTES_RELATIONSHIP_TYPE: &str =
+    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/endnotes";
+const COMMENTS_RELATIONSHIP_TYPE: &str =
+    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments";
 const IMAGE_RELATIONSHIP_TYPE: &str =
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image";
+const CUSTOM_XML_RELATIONSHIP_TYPE: &str =
+    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/customXml";
+const CUSTOM_XML_PROPERTIES_RELATIONSHIP_TYPE: &str =
+    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/customXmlProps";
 const CORE_PROPERTIES_RELATIONSHIP_TYPE: &str =
     "http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties";
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -24,9 +38,16 @@ pub(crate) enum RelationshipKind {
     Styles,
     Theme,
     Numbering,
+    Header,
+    Footer,
+    Footnotes,
+    Endnotes,
+    Comments,
     Image,
     Settings,
     CoreProperties,
+    CustomXml,
+    CustomXmlProperties,
 }
 impl RelationshipKind {
     pub(crate) const fn type_uri(self) -> &'static str {
@@ -35,9 +56,16 @@ impl RelationshipKind {
             Self::Styles => STYLES_RELATIONSHIP_TYPE,
             Self::Theme => THEME_RELATIONSHIP_TYPE,
             Self::Numbering => NUMBERING_RELATIONSHIP_TYPE,
+            Self::Header => HEADER_RELATIONSHIP_TYPE,
+            Self::Footer => FOOTER_RELATIONSHIP_TYPE,
+            Self::Footnotes => FOOTNOTES_RELATIONSHIP_TYPE,
+            Self::Endnotes => ENDNOTES_RELATIONSHIP_TYPE,
+            Self::Comments => COMMENTS_RELATIONSHIP_TYPE,
             Self::Image => IMAGE_RELATIONSHIP_TYPE,
             Self::Settings => SETTINGS_RELATIONSHIP_TYPE,
             Self::CoreProperties => CORE_PROPERTIES_RELATIONSHIP_TYPE,
+            Self::CustomXml => CUSTOM_XML_RELATIONSHIP_TYPE,
+            Self::CustomXmlProperties => CUSTOM_XML_PROPERTIES_RELATIONSHIP_TYPE,
         }
     }
 }
@@ -97,12 +125,66 @@ impl Relationship {
             target: RelationshipTarget::Internal(settings),
         }
     }
-
-    pub(super) const fn image(document: PartId, image: PartId) -> Self {
+    pub(super) const fn header(document: PartId, header: PartId) -> Self {
         Self {
             source: RelationshipSource::Part(document),
+            kind: RelationshipKind::Header,
+            target: RelationshipTarget::Internal(header),
+        }
+    }
+
+    pub(super) const fn footer(document: PartId, footer: PartId) -> Self {
+        Self {
+            source: RelationshipSource::Part(document),
+            kind: RelationshipKind::Footer,
+            target: RelationshipTarget::Internal(footer),
+        }
+    }
+
+    pub(super) const fn image(source: PartId, image: PartId) -> Self {
+        Self {
+            source: RelationshipSource::Part(source),
             kind: RelationshipKind::Image,
             target: RelationshipTarget::Internal(image),
+        }
+    }
+
+    pub(super) const fn footnotes(document: PartId, footnotes: PartId) -> Self {
+        Self {
+            source: RelationshipSource::Part(document),
+            kind: RelationshipKind::Footnotes,
+            target: RelationshipTarget::Internal(footnotes),
+        }
+    }
+
+    pub(super) const fn endnotes(document: PartId, endnotes: PartId) -> Self {
+        Self {
+            source: RelationshipSource::Part(document),
+            kind: RelationshipKind::Endnotes,
+            target: RelationshipTarget::Internal(endnotes),
+        }
+    }
+    pub(super) const fn comments(document: PartId, comments: PartId) -> Self {
+        Self {
+            source: RelationshipSource::Part(document),
+            kind: RelationshipKind::Comments,
+            target: RelationshipTarget::Internal(comments),
+        }
+    }
+
+    pub(super) const fn custom_xml(document: PartId, item: PartId) -> Self {
+        Self {
+            source: RelationshipSource::Part(document),
+            kind: RelationshipKind::CustomXml,
+            target: RelationshipTarget::Internal(item),
+        }
+    }
+
+    pub(super) const fn custom_xml_properties(item: PartId, properties: PartId) -> Self {
+        Self {
+            source: RelationshipSource::Part(item),
+            kind: RelationshipKind::CustomXmlProperties,
+            target: RelationshipTarget::Internal(properties),
         }
     }
 

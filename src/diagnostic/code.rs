@@ -98,6 +98,230 @@ pub enum DiagnosticCode {
     UnsupportedSectionArgument,
     /// Explicit sections and unscoped document blocks were mixed.
     MixedSectionContent,
+    /// A header/footer region omitted its required kind selector.
+    MissingHeaderFooterArgument,
+    /// A header/footer region argument appeared more than once.
+    DuplicateHeaderFooterArgument,
+    /// A header/footer region kind had the wrong value.
+    InvalidHeaderFooterArgument,
+    /// A section defined the same header/footer slot more than once.
+    DuplicateHeaderFooter,
+    /// A header/footer region contained no block content.
+    EmptyHeaderFooter,
+    /// A header/footer argument belongs to a later capability slice.
+    UnsupportedHeaderFooterArgument,
+    /// A note omitted its required kind selector.
+    MissingNoteArgument,
+    /// A note argument appeared more than once.
+    DuplicateNoteArgument,
+    /// A note argument had the wrong value.
+    InvalidNoteArgument,
+    /// A note body contained no block content.
+    EmptyNote,
+    /// A note argument is not supported by the current note contract.
+    UnsupportedNoteArgument,
+    /// A note reference appeared in a story where Word forbids notes.
+    NoteInUnsupportedStory,
+    /// A note body contained another note reference.
+    NestedNote,
+    /// A bookmark omitted its required logical name.
+    MissingBookmarkArgument,
+    /// A bookmark argument appeared more than once.
+    DuplicateBookmarkArgument,
+    /// A bookmark argument had the wrong value shape or value.
+    InvalidBookmarkArgument,
+    /// A bookmark range contained no inline content.
+    EmptyBookmark,
+    /// Two bookmark ranges declared the same logical name.
+    DuplicateBookmark,
+    /// A reference field named no declared bookmark.
+    UndefinedBookmark,
+    /// A bookmark argument is not supported by the current contract.
+    UnsupportedBookmarkArgument,
+    /// A bookmark range appeared in a footnote or endnote story.
+    BookmarkInUnsupportedStory,
+    /// A comment omitted a required author.
+    MissingCommentArgument,
+    /// A comment argument appeared more than once.
+    DuplicateCommentArgument,
+    /// A comment argument had the wrong value shape or value.
+    InvalidCommentArgument,
+    /// A comment anchor contained no inline content.
+    EmptyCommentAnchor,
+    /// A comment body contained no block content.
+    EmptyCommentBody,
+    /// A comment argument is not supported by the current contract.
+    UnsupportedCommentArgument,
+    /// A comment range appeared outside the main story.
+    CommentInUnsupportedStory,
+    /// A comment anchor or body contained another comment range.
+    NestedComment,
+    /// A revision omitted a required kind or author.
+    MissingRevisionArgument,
+    /// A revision argument appeared more than once.
+    DuplicateRevisionArgument,
+    /// A revision argument had the wrong value shape or value.
+    InvalidRevisionArgument,
+    /// A revision range contained no inline content.
+    EmptyRevision,
+    /// A revision argument is not supported by the current contract.
+    UnsupportedRevisionArgument,
+    /// A revision range appeared outside the main story.
+    RevisionInUnsupportedStory,
+    /// A revision contained another revision range.
+    NestedRevision,
+    /// A revision contained an inline construct outside the v0.16 contract.
+    UnsupportedRevisionContent,
+    /// A span omitted its required `style` argument.
+    MissingSpanStyleArgument,
+    /// A span argument appeared more than once.
+    DuplicateSpanArgument,
+    /// A span argument had the wrong value shape or value.
+    InvalidSpanArgument,
+    /// A span argument is not supported by the span contract.
+    UnsupportedSpanArgument,
+    /// A span range contained no inline content.
+    EmptySpan,
+    /// A span named a style that is not declared as a character style.
+    UnknownCharacterStyle,
+    /// A style reference named a style of the wrong kind.
+    WrongStyleKind,
+    /// A text box omitted a required argument.
+    MissingTextboxArgument,
+    /// A text box argument appeared more than once.
+    DuplicateTextboxArgument,
+    /// A text box argument had the wrong value shape or value.
+    InvalidTextboxArgument,
+    /// A text box argument is not supported by the current contract.
+    UnsupportedTextboxArgument,
+    /// A text box body contained no block content.
+    EmptyTextboxBody,
+    /// A text box appeared inside another text box body.
+    NestedTextbox,
+    /// A content control kind was not one of the supported kinds.
+    InvalidContentControlKind,
+    /// A content control property appeared more than once.
+    DuplicateContentControlProperty,
+    /// A content control property had the wrong value shape or value.
+    InvalidContentControlProperty,
+    /// A content control property is not supported by the selected kind.
+    UnsupportedContentControlProperty,
+    /// A content control omitted a required property.
+    MissingContentControlArgument,
+    /// Two content controls declared the same explicit id.
+    DuplicateContentControlId,
+    /// A content control binding named no declared data store.
+    UnknownDataStore,
+    /// A content control binding provided `store` without `xpath` or vice versa.
+    MissingDataStoreBinding,
+    /// A data store omitted a required argument.
+    MissingDataStoreArgument,
+    /// A data store argument appeared more than once.
+    DuplicateDataStoreArgument,
+    /// A data store argument had the wrong value shape or value.
+    InvalidDataStoreArgument,
+    /// A data store argument is not supported by the data store contract.
+    UnsupportedDataStoreArgument,
+    /// Two data stores declared the same name.
+    DuplicateDataStore,
+    /// Two data stores declared the same item id GUID.
+    DuplicateDataStoreItemId,
+    /// A custom XML payload was not a well-formed XML document.
+    InvalidCustomXml,
+    /// More than one top-level parameter declaration was provided.
+    DuplicateParams,
+    /// A parameter declaration used an unsupported or malformed type.
+    InvalidParameter,
+    /// Two parameters declared the same name.
+    DuplicateParameter,
+    /// A required host parameter was absent.
+    MissingInput,
+    /// The host supplied an undeclared parameter.
+    UnknownInput,
+    /// The host supplied the same parameter more than once.
+    DuplicateInput,
+    /// A host parameter value did not match its declared type.
+    InputTypeMismatch,
+    /// A parameter default did not match its declared type.
+    DefaultTypeMismatch,
+    /// A parameter default referenced runtime data.
+    RuntimeDefaultReference,
+    /// Two immutable bindings declared the same name.
+    DuplicateBinding,
+    /// An expression referenced no visible immutable binding.
+    UndefinedName,
+    /// A qualified expression used an unsupported member.
+    UnknownMember,
+    /// An operator received operands of the wrong type.
+    InvalidExpressionType,
+    /// Exact integer or decimal evaluation overflowed.
+    ExpressionOverflow,
+    /// A block condition did not evaluate to a boolean.
+    NonBooleanCondition,
+    /// An inline interpolation produced a non-textual value.
+    InvalidInterpolationType,
+    /// A runtime expression appeared in a constructor position not yet supported.
+    UnsupportedRuntimeExpression,
+    /// An expression exceeded the deterministic evaluation budget.
+    ExpressionBudgetExceeded,
+    /// A finite loop received a value that was not a list.
+    NonIterableExpression,
+    /// Host or evaluated collection data exceeded the deterministic item budget.
+    CollectionBudgetExceeded,
+    /// Front-end block expansion exceeded the deterministic output-node budget.
+    ExpansionBudgetExceeded,
+    /// A supplied record omitted one declared field.
+    MissingInputField,
+    /// A supplied record contained one undeclared field.
+    UnknownInputField,
+    /// A supplied record contained the same field more than once.
+    DuplicateInputField,
+    /// Two callable declarations used the same name.
+    DuplicateCallable,
+    /// A callable declared the same parameter more than once.
+    DuplicateCallableParameter,
+    /// A call referenced no declared function or component.
+    UnknownCallable,
+    /// A call omitted a required argument.
+    MissingCallableArgument,
+    /// A call supplied an undeclared named argument.
+    UnknownCallableArgument,
+    /// A call supplied one parameter more than once.
+    DuplicateCallableArgument,
+    /// A positional argument followed a named argument.
+    InvalidCallableArgumentOrder,
+    /// A call argument did not match its parameter type.
+    CallableArgumentTypeMismatch,
+    /// A function result did not match its declared return type.
+    CallableReturnTypeMismatch,
+    /// A function or component was called in the wrong content context.
+    CallableKindMismatch,
+    /// The static callable graph contained a cycle.
+    RecursiveCallable,
+    /// Callable analysis or execution exceeded a deterministic budget.
+    CallableBudgetExceeded,
+    /// A callable declaration was malformed or used an unsupported type.
+    InvalidCallable,
+    /// Two enum declarations used the same nominal type name.
+    DuplicateEnum,
+    /// An enum declaration repeated a variant.
+    DuplicateEnumVariant,
+    /// A type expression referenced no declared built-in or nominal type.
+    UnknownType,
+    /// A host string was not a variant of its declared enum type.
+    InvalidEnumValue,
+    /// A match scrutinee was neither an enum nor an option.
+    InvalidMatchType,
+    /// An enum match pattern referenced no variant of its scrutinee type.
+    UnknownMatchVariant,
+    /// A match repeated a semantic pattern.
+    DuplicateMatchPattern,
+    /// A match omitted one or more cases without a fallback.
+    NonExhaustiveMatch,
+    /// A match arm could never be selected because of an earlier fallback.
+    UnreachableMatchPattern,
+    /// A match pattern did not fit the scrutinee's nominal shape.
+    InvalidMatchPattern,
     /// A compiler invariant failed without writing output.
     InternalInvariant,
 }
@@ -152,6 +376,118 @@ impl DiagnosticCode {
             Self::InvalidSectionArgument => "WD1151",
             Self::MixedSectionContent => "WD1152",
             Self::UnsupportedSectionArgument => "WD4007",
+            Self::MissingHeaderFooterArgument => "WD1190",
+            Self::DuplicateHeaderFooterArgument => "WD1191",
+            Self::InvalidHeaderFooterArgument => "WD1192",
+            Self::DuplicateHeaderFooter => "WD1193",
+            Self::EmptyHeaderFooter => "WD1194",
+            Self::UnsupportedHeaderFooterArgument => "WD4010",
+            Self::MissingNoteArgument => "WD1195",
+            Self::DuplicateNoteArgument => "WD1196",
+            Self::InvalidNoteArgument => "WD1197",
+            Self::EmptyNote => "WD1198",
+            Self::UnsupportedNoteArgument => "WD4011",
+            Self::NoteInUnsupportedStory => "WD4012",
+            Self::NestedNote => "WD4013",
+            Self::MissingBookmarkArgument => "WD1200",
+            Self::DuplicateBookmarkArgument => "WD1201",
+            Self::InvalidBookmarkArgument => "WD1202",
+            Self::EmptyBookmark => "WD1203",
+            Self::DuplicateBookmark => "WD1204",
+            Self::UndefinedBookmark => "WD1205",
+            Self::UnsupportedBookmarkArgument => "WD4014",
+            Self::BookmarkInUnsupportedStory => "WD4015",
+            Self::MissingCommentArgument => "WD1210",
+            Self::DuplicateCommentArgument => "WD1211",
+            Self::InvalidCommentArgument => "WD1212",
+            Self::EmptyCommentAnchor => "WD1213",
+            Self::EmptyCommentBody => "WD1214",
+            Self::UnsupportedCommentArgument => "WD4016",
+            Self::CommentInUnsupportedStory => "WD4017",
+            Self::NestedComment => "WD4018",
+            Self::MissingRevisionArgument => "WD1220",
+            Self::DuplicateRevisionArgument => "WD1221",
+            Self::InvalidRevisionArgument => "WD1222",
+            Self::EmptyRevision => "WD1223",
+            Self::UnsupportedRevisionArgument => "WD4019",
+            Self::RevisionInUnsupportedStory => "WD4020",
+            Self::NestedRevision => "WD4021",
+            Self::UnsupportedRevisionContent => "WD4022",
+            Self::MissingSpanStyleArgument => "WD1230",
+            Self::DuplicateSpanArgument => "WD1231",
+            Self::InvalidSpanArgument => "WD1232",
+            Self::UnsupportedSpanArgument => "WD1233",
+            Self::EmptySpan => "WD1234",
+            Self::UnknownCharacterStyle => "WD1235",
+            Self::WrongStyleKind => "WD1236",
+            Self::MissingTextboxArgument => "WD1240",
+            Self::DuplicateTextboxArgument => "WD1241",
+            Self::InvalidTextboxArgument => "WD1242",
+            Self::UnsupportedTextboxArgument => "WD1243",
+            Self::EmptyTextboxBody => "WD1244",
+            Self::NestedTextbox => "WD1245",
+            Self::InvalidContentControlKind => "WD1250",
+            Self::DuplicateContentControlProperty => "WD1251",
+            Self::InvalidContentControlProperty => "WD1252",
+            Self::UnsupportedContentControlProperty => "WD1253",
+            Self::MissingContentControlArgument => "WD1254",
+            Self::DuplicateContentControlId => "WD1255",
+            Self::UnknownDataStore => "WD1256",
+            Self::MissingDataStoreBinding => "WD1257",
+            Self::MissingDataStoreArgument => "WD1258",
+            Self::DuplicateDataStoreArgument => "WD1259",
+            Self::InvalidDataStoreArgument => "WD1260",
+            Self::UnsupportedDataStoreArgument => "WD1264",
+            Self::DuplicateDataStore => "WD1261",
+            Self::DuplicateDataStoreItemId => "WD1262",
+            Self::InvalidCustomXml => "WD1263",
+            Self::DuplicateParams => "WD1270",
+            Self::InvalidParameter => "WD1271",
+            Self::DuplicateParameter => "WD1272",
+            Self::MissingInput => "WD1273",
+            Self::UnknownInput => "WD1274",
+            Self::DuplicateInput => "WD1275",
+            Self::InputTypeMismatch => "WD1276",
+            Self::DefaultTypeMismatch => "WD1277",
+            Self::RuntimeDefaultReference => "WD1278",
+            Self::DuplicateBinding => "WD1279",
+            Self::UndefinedName => "WD1280",
+            Self::UnknownMember => "WD1281",
+            Self::InvalidExpressionType => "WD1282",
+            Self::ExpressionOverflow => "WD1283",
+            Self::NonBooleanCondition => "WD1284",
+            Self::InvalidInterpolationType => "WD1285",
+            Self::UnsupportedRuntimeExpression => "WD4023",
+            Self::ExpressionBudgetExceeded => "WD1286",
+            Self::NonIterableExpression => "WD1287",
+            Self::CollectionBudgetExceeded => "WD1288",
+            Self::ExpansionBudgetExceeded => "WD1289",
+            Self::MissingInputField => "WD1290",
+            Self::UnknownInputField => "WD1291",
+            Self::DuplicateInputField => "WD1292",
+            Self::DuplicateCallable => "WD1293",
+            Self::DuplicateCallableParameter => "WD1294",
+            Self::UnknownCallable => "WD1295",
+            Self::MissingCallableArgument => "WD1296",
+            Self::UnknownCallableArgument => "WD1297",
+            Self::DuplicateCallableArgument => "WD1298",
+            Self::InvalidCallableArgumentOrder => "WD1299",
+            Self::CallableArgumentTypeMismatch => "WD1300",
+            Self::CallableReturnTypeMismatch => "WD1301",
+            Self::CallableKindMismatch => "WD1302",
+            Self::RecursiveCallable => "WD1303",
+            Self::CallableBudgetExceeded => "WD1304",
+            Self::InvalidCallable => "WD1305",
+            Self::DuplicateEnum => "WD1306",
+            Self::DuplicateEnumVariant => "WD1307",
+            Self::UnknownType => "WD1308",
+            Self::InvalidEnumValue => "WD1309",
+            Self::InvalidMatchType => "WD1310",
+            Self::UnknownMatchVariant => "WD1311",
+            Self::DuplicateMatchPattern => "WD1312",
+            Self::NonExhaustiveMatch => "WD1313",
+            Self::UnreachableMatchPattern => "WD1314",
+            Self::InvalidMatchPattern => "WD1315",
             Self::InvalidXmlCharacter => "WD5001",
             Self::InternalInvariant => "WD6001",
         }

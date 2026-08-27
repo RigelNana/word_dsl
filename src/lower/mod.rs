@@ -1,23 +1,38 @@
 use crate::diagnostic::Diagnostic;
 use crate::lir::{
     AbstractNumberId, AbstractNumbering, BuiltinParagraphStyle, CoreProperties, DocumentBlock, Emu,
-    EmuSize, FieldRepresentation, ImageFormat, ImageHandle, InlineImage,
-    LanguageTag as LirLanguageTag, NumberId, NumberingInstance, NumberingKind, NumberingLevel,
-    NumberingReference, PackagePlan, PageMargins, PageProperties, PageSize, Paragraph,
-    ParagraphProperties, ParagraphStyleReference, PercentFiftieths, RgbColor, Run,
-    SectionBreakKind as LirSectionBreakKind, SectionColumns, SectionProperties, SourcePackageParts,
-    Table, TableCell, TableGrid, TableRow, Text, Twips, WordBaselinePosition, WordColorIntent,
-    WordDocument, WordEmphasisMark, WordField, WordFontFamilyIntent, WordFontSize, WordImage,
-    WordLineSpacing, WordNumbering, WordOutlineLevel, WordParagraphAlignment, WordParagraphFormat,
-    WordParagraphIndentation, WordParagraphPagination, WordParagraphSpacing, WordParagraphStyle,
-    WordParagraphStyleId, WordParagraphStyleProperties, WordSettings, WordStyleFont, WordStyles,
-    WordTabAlignment, WordTabLeader, WordTabStop, WordTableLayout, WordTableWidth, WordTheme,
-    WordUnderlineStyle, WordVerticalMerge,
+    EmuSize, FieldRepresentation, HeaderFooterHandle, HeaderFooterKind, HeaderFooterPart,
+    HeaderFooterReference, ImageFormat, ImageHandle, InlineImage, LanguageTag as LirLanguageTag,
+    LineNumberRestart, LineNumbering, NoteReference, NumberId, NumberingInstance, NumberingKind,
+    NumberingLevel, NumberingReference, PackagePlan, PageMargins, PageOrientation, PageProperties,
+    PageSize, Paragraph, ParagraphProperties, ParagraphStyleReference, PercentFiftieths,
+    RangeMarker, RgbColor, Run, SectionBreakKind as LirSectionBreakKind, SectionColumns,
+    SectionProperties, SourcePackageParts, Table, TableCell, TableGrid, TableRow, Text, Twips,
+    WordBaselineOffset, WordBaselinePosition, WordBookmark, WordBorderSize, WordBorderSpace,
+    WordBorderStyle, WordCharSpacing, WordCharacterStyle, WordCharacterStyleId,
+    WordCharacterStyleProperties, WordChoiceItem, WordColorIntent, WordComment, WordCommentId,
+    WordComments, WordContentControlAppearance, WordContentControlKind, WordContentControlLock,
+    WordContentControlProperties, WordCustomXmlStore, WordCustomXmlStoreHandle, WordDataBinding,
+    WordDocument, WordEmphasisMark, WordField, WordFontFamilyIntent, WordFontFamilyPlan,
+    WordFontScalePercent, WordFontSize, WordHighlightColor, WordHyphenation, WordImage,
+    WordKerning, WordLineNumbering, WordLineSpacing, WordNote, WordNoteId, WordNoteKind, WordNotes,
+    WordNumbering, WordOutlineLevel, WordParagraphAlignment, WordParagraphBorder,
+    WordParagraphBorders, WordParagraphColor, WordParagraphDirection, WordParagraphFormat,
+    WordParagraphIndentation, WordParagraphPagination, WordParagraphShading, WordParagraphSpacing,
+    WordParagraphStyle, WordParagraphStyleId, WordParagraphStyleProperties,
+    WordParagraphTypography, WordRevision, WordRevisionId, WordRevisionKind, WordSettings,
+    WordShadingPattern, WordStyleFont, WordStyles, WordTabAlignment, WordTabLeader, WordTabStop,
+    WordTableAlignment, WordTableBorders, WordTableCellBorders, WordTableCellFormat,
+    WordTableCellMargins, WordTableCellVerticalAlignment, WordTableDirection, WordTableFormat,
+    WordTableLayout, WordTableRowFormat, WordTableRowHeight, WordTableWidth, WordTextAlignment,
+    WordTextDirection, WordTheme, WordUnderlineColor, WordUnderlineStyle, WordVerticalMerge,
 };
 use crate::mir;
 use crate::source::{SourceSpan, TextProvenance};
 
 mod paragraph;
+mod sdt;
+mod story;
 mod text;
 
 pub(crate) struct MirLower {
@@ -30,63 +45,249 @@ impl MirLower {
     }
 
     pub(crate) fn lower(self) -> Result<PackagePlan, Vec<Diagnostic>> {
-        let (
+        let mir::DocumentParts {
             sections,
+            stories: story_arena,
             core_properties,
-            style_catalog,
-            numbering_catalog,
-            image_catalog,
-            document_origin,
-            document_syntax,
-        ) = self.document.into_parts();
+            styles: style_catalog,
+            numbering: numbering_catalog,
+            images: image_catalog,
+            notes: note_catalog,
+            bookmarks: bookmark_catalog,
+            comments: comment_catalog,
+            revisions: revision_catalog,
+            custom_xml: custom_xml_catalog,
+            origin: document_origin,
+            syntax: document_syntax,
+        } = self.document.into_parts();
         let mut diagnostics = Vec::new();
         let core_properties = core_properties
             .and_then(|properties| Self::lower_core_properties(properties, &mut diagnostics));
-        let (includes_headings, theme, paragraph_styles) = style_catalog.into_parts();
+        let (includes_headings, theme, paragraph_styles, character_styles) =
+            style_catalog.into_parts();
         let theme = theme.and_then(|theme| Self::lower_theme(theme, &mut diagnostics));
         let paragraph_styles = paragraph_styles
             .into_iter()
             .filter_map(|style| Self::lower_style(style, &mut diagnostics))
             .collect::<Vec<_>>();
-        let styles = (includes_headings || !paragraph_styles.is_empty())
-            .then(|| WordStyles::new(includes_headings, paragraph_styles));
+        let character_styles = character_styles
+            .into_iter()
+            .filter_map(|style| Self::lower_character_style(style, &mut diagnostics))
+            .collect::<Vec<_>>();
+        let styles =
+            (includes_headings || !paragraph_styles.is_empty() || !character_styles.is_empty())
+                .then(|| WordStyles::new(includes_headings, paragraph_styles, character_styles));
+
+        let bookmarks: Vec<_> = bookmark_catalog
+            .into_bookmarks()
+            .into_iter()
+            .enumerate()
+            .map(|(index, bookmark)| WordBookmark::generated(index, bookmark.origin()))
+            .collect();
+        let revisions: Vec<_> = revision_catalog
+            .into_revisions()
+            .into_iter()
+            .enumerate()
+            .map(|(index, revision)| {
+                let (kind, author, date, revision_origin) = revision.into_parts();
+                let author = Self::lower_property_text(author, revision_origin, &mut diagnostics)
+                    .unwrap_or_else(Text::empty);
+                let date = date.and_then(|date| {
+                    Self::lower_property_text(date, revision_origin, &mut diagnostics)
+                });
+                WordRevision::new(
+                    WordRevisionId::from_index(index),
+                    match kind {
+                        mir::RevisionKind::Insert => WordRevisionKind::Insert,
+                        mir::RevisionKind::Delete => WordRevisionKind::Delete,
+                    },
+                    author,
+                    date,
+                )
+            })
+            .collect();
+        let (main_story_id, stories) = story_arena.into_stories();
+        let mut stories: Vec<_> = stories.into_iter().map(Some).collect();
+        let mut next_drawing_id = 1_u32;
+        let source_comments: Vec<_> = comment_catalog
+            .into_comments()
+            .into_iter()
+            .map(mir::Comment::into_parts)
+            .collect();
+        let comment_ids: Vec<_> = (0..source_comments.len())
+            .map(WordCommentId::from_index)
+            .collect();
+        let source_notes: Vec<_> = note_catalog
+            .into_notes()
+            .into_iter()
+            .map(mir::Note::into_parts)
+            .collect();
+        let mut footnote_index = 0_usize;
+        let mut endnote_index = 0_usize;
+        let note_references: Vec<_> = source_notes
+            .iter()
+            .map(|(kind, _, _)| {
+                let (kind, index) = match kind {
+                    mir::NoteKind::Footnote => {
+                        let index = footnote_index;
+                        footnote_index += 1;
+                        (WordNoteKind::Footnote, index)
+                    }
+                    mir::NoteKind::Endnote => {
+                        let index = endnote_index;
+                        endnote_index += 1;
+                        (WordNoteKind::Endnote, index)
+                    }
+                };
+                NoteReference::new(kind, WordNoteId::from_user_index(index))
+            })
+            .collect();
+        let mut footnote_entries = Vec::with_capacity(footnote_index);
+        let mut endnote_entries = Vec::with_capacity(endnote_index);
+        for ((kind, story_id, _), reference) in source_notes
+            .into_iter()
+            .zip(note_references.iter().copied())
+        {
+            let (story_kind, blocks, _) = stories[story_id.index()]
+                .take()
+                .expect("each MIR note story must have exactly one owner")
+                .into_parts();
+            debug_assert!(matches!(
+                (kind, story_kind),
+                (mir::NoteKind::Footnote, mir::StoryKind::Footnotes)
+                    | (mir::NoteKind::Endnote, mir::StoryKind::Endnotes)
+            ));
+            let blocks = Self::lower_story_blocks(
+                blocks,
+                &note_references,
+                &bookmarks,
+                &comment_ids,
+                &revisions,
+                &mut stories,
+                &mut next_drawing_id,
+                &mut diagnostics,
+            );
+            let entry = WordNote::content(reference.note(), blocks);
+            match kind {
+                mir::NoteKind::Footnote => footnote_entries.push(entry),
+                mir::NoteKind::Endnote => endnote_entries.push(entry),
+            }
+        }
+        let footnotes = (!footnote_entries.is_empty())
+            .then(|| WordNotes::new(WordNoteKind::Footnote, footnote_entries));
+        let endnotes = (!endnote_entries.is_empty())
+            .then(|| WordNotes::new(WordNoteKind::Endnote, endnote_entries));
+        let mut comment_entries = Vec::with_capacity(source_comments.len());
+        for ((author, story_id, comment_origin), id) in
+            source_comments.into_iter().zip(comment_ids.iter().copied())
+        {
+            let (story_kind, blocks, _) = stories[story_id.index()]
+                .take()
+                .expect("each MIR comment story must have exactly one owner")
+                .into_parts();
+            debug_assert_eq!(story_kind, mir::StoryKind::Comments);
+            let blocks = Self::lower_story_blocks(
+                blocks,
+                &note_references,
+                &bookmarks,
+                &comment_ids,
+                &revisions,
+                &mut stories,
+                &mut next_drawing_id,
+                &mut diagnostics,
+            );
+            let (author, initials) = author.into_parts();
+            let author = Self::lower_property_text(author, comment_origin, &mut diagnostics)
+                .unwrap_or_else(Text::empty);
+            let initials = initials.and_then(|initials| {
+                Self::lower_property_text(initials, comment_origin, &mut diagnostics)
+            });
+            comment_entries.push(WordComment::new(id, author, initials, blocks));
+        }
+        let comments = (!comment_entries.is_empty()).then(|| WordComments::new(comment_entries));
+        let (main_kind, main_blocks, _) = stories[main_story_id.index()]
+            .take()
+            .expect("StoryArena must contain its main story")
+            .into_parts();
+        debug_assert_eq!(main_kind, mir::StoryKind::Main);
+
+        let mut header_footers = Vec::new();
+        let mut header_footer_by_story = vec![None; stories.len()];
+        for index in 0..stories.len() {
+            let Some(story) = stories[index].as_ref() else {
+                continue;
+            };
+            let kind = story.kind();
+            if !matches!(kind, mir::StoryKind::Header(_) | mir::StoryKind::Footer(_)) {
+                continue;
+            }
+            let story = stories[index]
+                .take()
+                .expect("peeked header/footer story above");
+            let (kind, blocks, _) = story.into_parts();
+            let kind = match kind {
+                mir::StoryKind::Header(_) => HeaderFooterKind::Header,
+                mir::StoryKind::Footer(_) => HeaderFooterKind::Footer,
+                mir::StoryKind::Main
+                | mir::StoryKind::Footnotes
+                | mir::StoryKind::Endnotes
+                | mir::StoryKind::Comments
+                | mir::StoryKind::TextBox => {
+                    unreachable!("peeked header/footer story has a different kind")
+                }
+            };
+            let blocks = Self::lower_story_blocks(
+                blocks,
+                &note_references,
+                &bookmarks,
+                &comment_ids,
+                &revisions,
+                &mut stories,
+                &mut next_drawing_id,
+                &mut diagnostics,
+            );
+            let handle = HeaderFooterHandle::from_index(header_footers.len());
+            header_footer_by_story[index] = Some(handle);
+            header_footers.push(HeaderFooterPart::new(kind, blocks));
+        }
+
         let section_count = sections.len();
+        let mut main_blocks = main_blocks.into_iter();
         let mut blocks = Vec::new();
         let mut final_section = None;
-        let mut next_drawing_id = 1_u32;
-
+        let mut even_and_odd_headers = false;
+        let mut effective_headers = [false; 3];
+        let mut effective_footers = [false; 3];
         for (section_index, section) in sections.into_iter().enumerate() {
             let is_final = section_index + 1 == section_count;
-            let (story, properties, _section_origin) = section.into_parts();
-            let mut section_blocks = Vec::new();
-            for block in story.into_blocks() {
-                match block {
-                    mir::Block::Paragraph(paragraph) => {
-                        section_blocks.push(DocumentBlock::Paragraph(Self::lower_paragraph(
-                            paragraph,
-                            &mut diagnostics,
-                        )));
-                    }
-                    mir::Block::Table(table) => {
-                        section_blocks.push(DocumentBlock::Table(Self::lower_table(
-                            table,
-                            &mut diagnostics,
-                        )));
-                    }
-                    mir::Block::Drawing(drawing) => {
-                        if let Some(image) =
-                            Self::lower_inline_image(drawing, next_drawing_id, &mut diagnostics)
-                        {
-                            section_blocks.push(DocumentBlock::InlineImage(image));
-                            next_drawing_id = next_drawing_id
-                                .checked_add(1)
-                                .expect("a Vec cannot contain more than u32::MAX drawings");
-                        }
-                    }
-                }
+            let (story, block_count, properties, references, _section_origin) =
+                section.into_parts();
+            debug_assert_eq!(story, main_story_id);
+            let source_blocks: Vec<_> = main_blocks.by_ref().take(block_count).collect();
+            debug_assert_eq!(source_blocks.len(), block_count);
+            let mut section_blocks = Self::lower_story_blocks(
+                source_blocks,
+                &note_references,
+                &bookmarks,
+                &comment_ids,
+                &revisions,
+                &mut stories,
+                &mut next_drawing_id,
+                &mut diagnostics,
+            );
+            even_and_odd_headers |= references.has_even();
+            let (headers, footers) = references.into_parts();
+            let headers = Self::lower_header_footer_references(headers, &header_footer_by_story);
+            let footers = Self::lower_header_footer_references(footers, &header_footer_by_story);
+            for index in 0..3 {
+                effective_headers[index] |= headers[index].is_some();
+                effective_footers[index] |= footers[index].is_some();
             }
+            let title_page = effective_headers[1] || effective_footers[1];
             if let Some(properties) = properties {
-                let properties = Self::lower_section_properties(properties, !is_final);
+                let properties = Self::lower_section_properties(
+                    properties, headers, footers, title_page, !is_final,
+                );
                 if is_final {
                     final_section = Some(properties);
                 } else {
@@ -107,9 +308,14 @@ impl MirLower {
                         )),
                     }
                 }
+            } else {
+                debug_assert!(headers.iter().all(Option::is_none));
+                debug_assert!(footers.iter().all(Option::is_none));
             }
             blocks.extend(section_blocks);
         }
+        debug_assert!(main_blocks.next().is_none());
+
         let (definitions, instances) = numbering_catalog.into_parts();
         let numbering = if definitions.is_empty() {
             None
@@ -150,11 +356,31 @@ impl MirLower {
                 WordImage::new(format, bytes)
             })
             .collect();
+        let custom_xml = custom_xml_catalog
+            .into_stores()
+            .into_iter()
+            .map(|store| {
+                let (item_id, xml, schemas, origin) = store.into_parts();
+                WordCustomXmlStore::from_source(item_id, xml, schemas, origin)
+            })
+            .collect();
         if diagnostics.is_empty() {
             let document = WordDocument::from_blocks(blocks, final_section);
-            let settings = document
-                .requires_field_update()
-                .then_some(WordSettings::update_fields_on_open());
+            let update_fields = document.requires_field_update()
+                || header_footers
+                    .iter()
+                    .any(HeaderFooterPart::requires_field_update)
+                || footnotes
+                    .as_ref()
+                    .is_some_and(WordNotes::requires_field_update)
+                || endnotes
+                    .as_ref()
+                    .is_some_and(WordNotes::requires_field_update)
+                || comments
+                    .as_ref()
+                    .is_some_and(WordComments::requires_field_update);
+            let settings = (update_fields || even_and_odd_headers)
+                .then(|| WordSettings::new(update_fields, even_and_odd_headers));
             Ok(PackagePlan::from_source(
                 SourcePackageParts {
                     document,
@@ -163,7 +389,12 @@ impl MirLower {
                     numbering,
                     settings,
                     core_properties,
+                    footnotes,
+                    endnotes,
+                    comments,
+                    header_footers,
                     images,
+                    custom_xml,
                 },
                 document_origin,
                 document_syntax,
@@ -175,17 +406,24 @@ impl MirLower {
 
     fn lower_section_properties(
         properties: mir::SectionPropertiesPlan,
+        headers: [Option<HeaderFooterReference>; 3],
+        footers: [Option<HeaderFooterReference>; 3],
+        title_page: bool,
         include_break: bool,
     ) -> SectionProperties {
-        let (page, columns, break_kind) = properties.into_parts();
+        let (page, columns, line_numbering, break_kind) = properties.into_parts();
         let page = page.map(|page| {
-            let (size, margins) = page.into_parts();
-            let (width, height) = size.into_parts();
+            let (size, margins, mirror_margins) = page.into_parts();
+            let (width, height, orientation) = size.into_parts();
             let (top, right, bottom, left, header, footer, gutter) = margins.into_parts();
             PageProperties::new(
                 PageSize::new(
                     Twips::from_validated(width.value()),
                     Twips::from_validated(height.value()),
+                    orientation.map(|value| match value {
+                        mir::WordPageOrientation::Portrait => PageOrientation::Portrait,
+                        mir::WordPageOrientation::Landscape => PageOrientation::Landscape,
+                    }),
                 ),
                 PageMargins::new(
                     Twips::from_validated(top.value()),
@@ -196,13 +434,42 @@ impl MirLower {
                     Twips::from_validated(footer.value()),
                     Twips::from_validated(gutter.value()),
                 ),
+                mirror_margins,
             )
         });
-        let columns = columns.map(|columns| SectionColumns::from_validated(columns.count()));
+        let columns = columns.map(|columns| {
+            let (count, spacing, separator) = columns.into_parts();
+            SectionColumns::from_validated(
+                count,
+                spacing.map(|value| Twips::from_validated(value.value())),
+                separator,
+            )
+        });
+        let line_numbering = line_numbering.map(|line_numbering| {
+            let (count_by, start, restart, distance) = line_numbering.into_parts();
+            LineNumbering::from_validated(
+                count_by.value(),
+                start.value(),
+                match restart {
+                    mir::WordLineNumberRestart::Continuous => LineNumberRestart::Continuous,
+                    mir::WordLineNumberRestart::Page => LineNumberRestart::Page,
+                    mir::WordLineNumberRestart::Section => LineNumberRestart::Section,
+                },
+                distance.map(|value| Twips::from_validated(value.value())),
+            )
+        });
         let break_kind = include_break.then_some(match break_kind {
             mir::SectionBreakKind::NextPage => LirSectionBreakKind::NextPage,
         });
-        SectionProperties::new(page, columns, break_kind)
+        SectionProperties::new(
+            headers,
+            footers,
+            page,
+            columns,
+            line_numbering,
+            break_kind,
+            title_page,
+        )
     }
 
     fn lower_theme(theme: mir::WordTheme, diagnostics: &mut Vec<Diagnostic>) -> Option<WordTheme> {
@@ -234,21 +501,100 @@ impl MirLower {
         })
     }
 
+    fn lower_character_style(
+        style: mir::WordCharacterStyle,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) -> Option<WordCharacterStyle> {
+        let (id, name, properties, origin) = style.into_parts();
+        Self::lower_character_style_properties(properties, origin, diagnostics).map(|properties| {
+            WordCharacterStyle::new(
+                WordCharacterStyleId::from_validated(id.value()),
+                name,
+                properties,
+            )
+        })
+    }
+
+    fn lower_character_style_properties(
+        properties: mir::WordCharacterStyleProperties,
+        origin: SourceSpan,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) -> Option<WordCharacterStyleProperties> {
+        let (font, color) = properties.into_parts();
+        let font = Self::lower_style_font(font, origin, diagnostics)?;
+        let color = color.map(|color| match color {
+            mir::WordColorIntent::Rgb(value) => {
+                WordColorIntent::Rgb(RgbColor::from_validated(value.value()))
+            }
+            mir::WordColorIntent::ThemePrimary => WordColorIntent::ThemePrimary,
+        });
+        Some(WordCharacterStyleProperties::new(font, color))
+    }
+
     fn lower_style_properties(
         properties: mir::WordParagraphStyleProperties,
         origin: SourceSpan,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Option<WordParagraphStyleProperties> {
-        let (font, color, alignment, before, after, keep_next, keep_together) =
-            properties.into_parts();
-        let (family, size, bold, italic, underline, baseline, strikethrough, emphasis_mark) =
-            font.into_parts();
+        let (font, color, paragraph) = properties.into_parts();
+        let font = Self::lower_style_font(font, origin, diagnostics)?;
+        let color = color.map(|color| match color {
+            mir::WordColorIntent::Rgb(value) => {
+                WordColorIntent::Rgb(RgbColor::from_validated(value.value()))
+            }
+            mir::WordColorIntent::ThemePrimary => WordColorIntent::ThemePrimary,
+        });
+        Some(WordParagraphStyleProperties::new(
+            font,
+            color,
+            Self::lower_paragraph_format(paragraph),
+        ))
+    }
+
+    fn lower_style_font(
+        font: mir::WordStyleFont,
+        origin: SourceSpan,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) -> Option<WordStyleFont> {
+        let (
+            family,
+            size,
+            bold,
+            italic,
+            underline,
+            baseline,
+            strikethrough,
+            emphasis_mark,
+            scale,
+            spacing,
+            position,
+            double_strikethrough,
+            all_caps,
+            small_caps,
+            outline,
+            shadow,
+            emboss,
+            imprint,
+            hidden,
+            kerning,
+            underline_color,
+            highlight,
+        ) = font.into_parts();
         let family = match family {
-            Some(mir::WordFontFamilyIntent::Literal(value)) => Some(WordFontFamilyIntent::Literal(
-                Self::lower_property_text(value, origin, diagnostics)?,
-            )),
-            Some(mir::WordFontFamilyIntent::ThemeMajor) => Some(WordFontFamilyIntent::ThemeMajor),
-            Some(mir::WordFontFamilyIntent::ThemeMinor) => Some(WordFontFamilyIntent::ThemeMinor),
+            Some(plan) => {
+                let (ascii, high_ansi, east_asia, complex_script) = plan.into_parts();
+                let ascii = Self::lower_family_intent(ascii, origin, diagnostics)?;
+                let high_ansi = Self::lower_family_intent(high_ansi, origin, diagnostics)?;
+                let east_asia = Self::lower_family_intent(east_asia, origin, diagnostics)?;
+                let complex_script =
+                    Self::lower_family_intent(complex_script, origin, diagnostics)?;
+                Some(WordFontFamilyPlan::new((
+                    ascii,
+                    high_ansi,
+                    east_asia,
+                    complex_script,
+                )))
+            }
             None => None,
         };
         let underline = underline.map(|value| match value {
@@ -283,7 +629,32 @@ impl MirLower {
             mir::WordEmphasisMark::Circle => WordEmphasisMark::Circle,
             mir::WordEmphasisMark::UnderDot => WordEmphasisMark::UnderDot,
         });
-        let font = WordStyleFont::new((
+        let underline_color = underline_color.map(|value| match value {
+            mir::WordUnderlineColor::Auto => WordUnderlineColor::Auto,
+            mir::WordUnderlineColor::Rgb(value) => {
+                WordUnderlineColor::Rgb(RgbColor::from_validated(value.value()))
+            }
+        });
+        let highlight = highlight.map(|value| match value {
+            mir::WordHighlightColor::None => WordHighlightColor::None,
+            mir::WordHighlightColor::Black => WordHighlightColor::Black,
+            mir::WordHighlightColor::Blue => WordHighlightColor::Blue,
+            mir::WordHighlightColor::Cyan => WordHighlightColor::Cyan,
+            mir::WordHighlightColor::Green => WordHighlightColor::Green,
+            mir::WordHighlightColor::Magenta => WordHighlightColor::Magenta,
+            mir::WordHighlightColor::Red => WordHighlightColor::Red,
+            mir::WordHighlightColor::Yellow => WordHighlightColor::Yellow,
+            mir::WordHighlightColor::White => WordHighlightColor::White,
+            mir::WordHighlightColor::DarkBlue => WordHighlightColor::DarkBlue,
+            mir::WordHighlightColor::DarkCyan => WordHighlightColor::DarkCyan,
+            mir::WordHighlightColor::DarkGreen => WordHighlightColor::DarkGreen,
+            mir::WordHighlightColor::DarkMagenta => WordHighlightColor::DarkMagenta,
+            mir::WordHighlightColor::DarkRed => WordHighlightColor::DarkRed,
+            mir::WordHighlightColor::DarkYellow => WordHighlightColor::DarkYellow,
+            mir::WordHighlightColor::DarkGray => WordHighlightColor::DarkGray,
+            mir::WordHighlightColor::LightGray => WordHighlightColor::LightGray,
+        });
+        Some(WordStyleFont::new((
             family,
             size.map(|value| WordFontSize::from_validated(value.half_points())),
             bold,
@@ -292,28 +663,42 @@ impl MirLower {
             baseline,
             strikethrough,
             emphasis_mark,
-        ));
-        let color = color.map(|color| match color {
-            mir::WordColorIntent::Rgb(value) => {
-                WordColorIntent::Rgb(RgbColor::from_validated(value.value()))
+            scale.map(|value| WordFontScalePercent::from_validated(value.percent())),
+            spacing.map(|value| WordCharSpacing::from_validated(value.twips())),
+            position.map(|value| WordBaselineOffset::from_validated(value.half_points())),
+            double_strikethrough,
+            all_caps,
+            small_caps,
+            outline,
+            shadow,
+            emboss,
+            imprint,
+            hidden,
+            kerning.map(|value| WordKerning::from_validated(value.half_points())),
+            underline_color,
+            highlight,
+        )))
+    }
+
+    fn lower_family_intent(
+        intent: Option<mir::WordFontFamilyIntent>,
+        origin: SourceSpan,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) -> Option<Option<WordFontFamilyIntent>> {
+        match intent {
+            Some(mir::WordFontFamilyIntent::Literal(value)) => {
+                Some(Some(WordFontFamilyIntent::Literal(
+                    Self::lower_property_text(value, origin, diagnostics)?,
+                )))
             }
-            mir::WordColorIntent::ThemePrimary => WordColorIntent::ThemePrimary,
-        });
-        let alignment = alignment.map(|alignment| match alignment {
-            mir::WordParagraphAlignment::Left => WordParagraphAlignment::Left,
-            mir::WordParagraphAlignment::Center => WordParagraphAlignment::Center,
-            mir::WordParagraphAlignment::Right => WordParagraphAlignment::Right,
-            mir::WordParagraphAlignment::Justified => WordParagraphAlignment::Justified,
-        });
-        Some(WordParagraphStyleProperties::new(
-            font,
-            color,
-            alignment,
-            before.map(|value| Twips::from_validated(value.value())),
-            after.map(|value| Twips::from_validated(value.value())),
-            keep_next,
-            keep_together,
-        ))
+            Some(mir::WordFontFamilyIntent::ThemeMajor) => {
+                Some(Some(WordFontFamilyIntent::ThemeMajor))
+            }
+            Some(mir::WordFontFamilyIntent::ThemeMinor) => {
+                Some(Some(WordFontFamilyIntent::ThemeMinor))
+            }
+            None => Some(None),
+        }
     }
 
     fn lower_core_properties(
@@ -363,8 +748,18 @@ impl MirLower {
         ))
     }
 
-    fn lower_table(table: mir::Table, diagnostics: &mut Vec<Diagnostic>) -> Table {
-        let (layout, width, grid, header, rows, origin) = table.into_parts();
+    #[allow(clippy::too_many_arguments)]
+    fn lower_table(
+        table: mir::Table,
+        note_references: &[NoteReference],
+        bookmarks: &[WordBookmark],
+        comments: &[WordCommentId],
+        revisions: &[WordRevision],
+        stories: &mut [Option<mir::Story>],
+        next_drawing_id: &mut u32,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) -> Table {
+        let (layout, width, grid, format, header, rows, origin) = table.into_parts();
         let (columns, _row_count, _occupancy) = grid.into_parts();
         let grid = TableGrid::from_validated(
             columns
@@ -379,15 +774,38 @@ impl MirLower {
             mir::WordTableLayout::Fixed => WordTableLayout::Fixed,
             mir::WordTableLayout::Autofit => WordTableLayout::Autofit,
         };
-        let header = header.map(|row| Self::lower_table_row(row, diagnostics));
+        let header = header.map(|row| {
+            Self::lower_table_row(
+                row,
+                note_references,
+                bookmarks,
+                comments,
+                revisions,
+                stories,
+                next_drawing_id,
+                diagnostics,
+            )
+        });
         let rows = rows
             .into_iter()
-            .map(|row| Self::lower_table_row(row, diagnostics))
+            .map(|row| {
+                Self::lower_table_row(
+                    row,
+                    note_references,
+                    bookmarks,
+                    comments,
+                    revisions,
+                    stories,
+                    next_drawing_id,
+                    diagnostics,
+                )
+            })
             .collect();
         Table::from_source(
             layout,
             Self::lower_table_width(width),
             grid,
+            Self::lower_table_format(format),
             header,
             rows,
             origin,
@@ -406,14 +824,143 @@ impl MirLower {
         }
     }
 
-    fn lower_table_row(row: mir::TableRow, diagnostics: &mut Vec<Diagnostic>) -> TableRow {
-        let (cells, origin) = row.into_parts();
+    fn lower_table_cell_margins(margins: mir::WordTableCellMargins) -> WordTableCellMargins {
+        let (top, right, bottom, left) = margins.into_parts();
+        WordTableCellMargins::new(
+            top.map(|value| Twips::from_validated(value.value())),
+            right.map(|value| Twips::from_validated(value.value())),
+            bottom.map(|value| Twips::from_validated(value.value())),
+            left.map(|value| Twips::from_validated(value.value())),
+        )
+    }
+
+    fn lower_table_borders(borders: mir::WordTableBorders) -> WordTableBorders {
+        let (top, left, bottom, right, inside_horizontal, inside_vertical) = borders.into_parts();
+        WordTableBorders::new(
+            top.map(Self::lower_paragraph_border),
+            left.map(Self::lower_paragraph_border),
+            bottom.map(Self::lower_paragraph_border),
+            right.map(Self::lower_paragraph_border),
+            inside_horizontal.map(Self::lower_paragraph_border),
+            inside_vertical.map(Self::lower_paragraph_border),
+        )
+    }
+
+    fn lower_table_cell_borders(borders: mir::WordTableCellBorders) -> WordTableCellBorders {
+        let (
+            top,
+            left,
+            bottom,
+            right,
+            inside_horizontal,
+            inside_vertical,
+            diagonal_down,
+            diagonal_up,
+        ) = borders.into_parts();
+        WordTableCellBorders::new(
+            top.map(Self::lower_paragraph_border),
+            left.map(Self::lower_paragraph_border),
+            bottom.map(Self::lower_paragraph_border),
+            right.map(Self::lower_paragraph_border),
+            inside_horizontal.map(Self::lower_paragraph_border),
+            inside_vertical.map(Self::lower_paragraph_border),
+            diagonal_down.map(Self::lower_paragraph_border),
+            diagonal_up.map(Self::lower_paragraph_border),
+        )
+    }
+
+    fn lower_table_format(format: mir::WordTableFormat) -> WordTableFormat {
+        let (alignment, indent, direction, cell_spacing, cell_margins, borders, shading) =
+            format.into_parts();
+        WordTableFormat::new(
+            alignment.map(|value| match value {
+                mir::WordTableAlignment::Start => WordTableAlignment::Start,
+                mir::WordTableAlignment::Center => WordTableAlignment::Center,
+                mir::WordTableAlignment::End => WordTableAlignment::End,
+            }),
+            indent.map(|value| Twips::from_validated(value.value())),
+            direction.map(|value| match value {
+                mir::WordTableDirection::Ltr => WordTableDirection::Ltr,
+                mir::WordTableDirection::Rtl => WordTableDirection::Rtl,
+            }),
+            cell_spacing.map(|value| Twips::from_validated(value.value())),
+            cell_margins.map(Self::lower_table_cell_margins),
+            Self::lower_table_borders(borders),
+            shading.map(Self::lower_paragraph_shading),
+        )
+    }
+
+    fn lower_table_row_format(format: mir::WordTableRowFormat) -> WordTableRowFormat {
+        let (height, allow_split) = format.into_parts();
+        WordTableRowFormat::new(
+            height.map(|height| match height {
+                mir::WordTableRowHeight::AtLeast(value) => {
+                    WordTableRowHeight::AtLeast(Twips::from_validated(value.value()))
+                }
+                mir::WordTableRowHeight::Exact(value) => {
+                    WordTableRowHeight::Exact(Twips::from_validated(value.value()))
+                }
+            }),
+            allow_split,
+        )
+    }
+
+    fn lower_table_cell_format(format: mir::WordTableCellFormat) -> WordTableCellFormat {
+        let (margins, borders, shading, vertical_alignment, text_direction, wrap, fit_text) =
+            format.into_parts();
+        WordTableCellFormat::new(
+            margins.map(Self::lower_table_cell_margins),
+            Self::lower_table_cell_borders(borders),
+            shading.map(Self::lower_paragraph_shading),
+            vertical_alignment.map(|value| match value {
+                mir::WordTableCellVerticalAlignment::Top => WordTableCellVerticalAlignment::Top,
+                mir::WordTableCellVerticalAlignment::Center => {
+                    WordTableCellVerticalAlignment::Center
+                }
+                mir::WordTableCellVerticalAlignment::Bottom => {
+                    WordTableCellVerticalAlignment::Bottom
+                }
+            }),
+            text_direction.map(|value| match value {
+                mir::WordTextDirection::Horizontal => WordTextDirection::Horizontal,
+                mir::WordTextDirection::Vertical => WordTextDirection::Vertical,
+                mir::WordTextDirection::BottomToTop => WordTextDirection::BottomToTop,
+                mir::WordTextDirection::HorizontalRotated => WordTextDirection::HorizontalRotated,
+                mir::WordTextDirection::VerticalRotated => WordTextDirection::VerticalRotated,
+                mir::WordTextDirection::VerticalLeftToRightRotated => {
+                    WordTextDirection::VerticalLeftToRightRotated
+                }
+            }),
+            wrap,
+            fit_text,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn lower_table_row(
+        row: mir::TableRow,
+        note_references: &[NoteReference],
+        bookmarks: &[WordBookmark],
+        comments: &[WordCommentId],
+        revisions: &[WordRevision],
+        stories: &mut [Option<mir::Story>],
+        next_drawing_id: &mut u32,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) -> TableRow {
+        let (cells, format, control, origin) = row.into_parts();
         TableRow::from_source(
             cells
                 .into_iter()
                 .map(|cell| {
-                    let (width, grid_span, vertical_merge, paragraph, cell_origin) =
-                        cell.into_parts();
+                    let (
+                        width,
+                        grid_span,
+                        vertical_merge,
+                        format,
+                        cell_control,
+                        blocks,
+                        cell_origin,
+                    ) = cell.into_parts();
                     let vertical_merge = match vertical_merge {
                         mir::WordVerticalMerge::None => WordVerticalMerge::None,
                         mir::WordVerticalMerge::Restart => WordVerticalMerge::Restart,
@@ -423,11 +970,24 @@ impl MirLower {
                         width.map(Self::lower_table_width),
                         grid_span,
                         vertical_merge,
-                        Self::lower_paragraph(paragraph, diagnostics),
+                        Self::lower_table_cell_format(format),
+                        cell_control.map(Self::lower_content_control_properties),
+                        Self::lower_story_blocks(
+                            blocks,
+                            note_references,
+                            bookmarks,
+                            comments,
+                            revisions,
+                            stories,
+                            next_drawing_id,
+                            diagnostics,
+                        ),
                         cell_origin,
                     )
                 })
                 .collect(),
+            Self::lower_table_row_format(format),
+            control.map(Self::lower_content_control_properties),
             origin,
         )
     }

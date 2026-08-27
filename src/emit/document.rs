@@ -4,6 +4,7 @@ impl<W: Write + Seek> Emitter<W> {
     pub(super) fn write_word_document(
         archive: &mut ZipWriter<W>,
         package: &PackagePlan,
+        source: PartId,
         document: &WordDocument,
     ) -> Result<(), EmitError> {
         let mut xml = Writer::new(archive);
@@ -11,44 +12,178 @@ impl<W: Write + Seek> Emitter<W> {
 
         let mut root = BytesStart::new("w:document");
         root.push_attribute(("xmlns:w", WORDPROCESSINGML_NAMESPACE));
-        if document
-            .blocks()
-            .iter()
-            .any(|block| matches!(block, DocumentBlock::InlineImage(_)))
-        {
+        let mce = blocks_mce_namespaces(document.blocks());
+        let has_images = document.blocks().iter().any(Self::block_has_images);
+        let has_textboxes = document.blocks().iter().any(Self::block_has_textbox);
+        let has_header_footer_references = document
+            .final_section()
+            .is_some_and(Self::section_has_header_footer_references)
+            || document.blocks().iter().any(|block| match block {
+                DocumentBlock::Paragraph(paragraph) => paragraph
+                    .properties()
+                    .section()
+                    .is_some_and(Self::section_has_header_footer_references),
+                DocumentBlock::Table(_)
+                | DocumentBlock::InlineImage(_)
+                | DocumentBlock::Textbox(_)
+                | DocumentBlock::ContentControl(_) => false,
+            });
+        if has_images || has_header_footer_references {
             root.push_attribute(("xmlns:r", OFFICE_DOCUMENT_RELATIONSHIPS_NAMESPACE));
-            root.push_attribute(("xmlns:wp", WORDPROCESSING_DRAWING_NAMESPACE));
-            root.push_attribute(("xmlns:a", DRAWINGML_NAMESPACE));
-            root.push_attribute(("xmlns:pic", DRAWINGML_PICTURE_NAMESPACE));
         }
+        if has_images {
+            Self::write_drawing_namespaces(&mut root);
+        } else if has_textboxes {
+            Self::write_wordprocessing_drawing_namespaces(&mut root);
+        }
+        if has_textboxes {
+            root.push_attribute(("xmlns:wps", WORDPROCESSING_SHAPE_NAMESPACE));
+        }
+        Self::write_mce_namespaces(&mut root, mce);
         root.push_attribute(("w:conformance", "transitional"));
         xml.write_event(Event::Start(root))?;
         xml.write_event(Event::Start(BytesStart::new("w:body")))?;
 
-        for block in document.blocks() {
-            match block {
-                DocumentBlock::Paragraph(paragraph) => {
-                    Self::write_paragraph(&mut xml, paragraph)?;
-                }
-                DocumentBlock::Table(table) => Self::write_table(&mut xml, table)?,
-                DocumentBlock::InlineImage(image) => {
-                    Self::write_inline_image(&mut xml, package, image)?;
-                }
-            }
-        }
+        Self::write_document_blocks(&mut xml, package, source, document.blocks())?;
         if let Some(section) = document.final_section() {
-            Self::write_section_properties(&mut xml, section)?;
+            Self::write_section_properties(&mut xml, package, section)?;
         }
 
         xml.write_event(Event::End(BytesEnd::new("w:body")))?;
         xml.write_event(Event::End(BytesEnd::new("w:document")))?;
         Ok(())
     }
+
+    pub(super) fn write_header_footer(
+        archive: &mut ZipWriter<W>,
+        package: &PackagePlan,
+        source: PartId,
+        part: &HeaderFooterPart,
+    ) -> Result<(), EmitError> {
+        let mut xml = Writer::new(archive);
+        Self::write_declaration(&mut xml)?;
+        let root_name = match part.kind() {
+            HeaderFooterKind::Header => "w:hdr",
+            HeaderFooterKind::Footer => "w:ftr",
+        };
+        let mut root = BytesStart::new(root_name);
+        root.push_attribute(("xmlns:w", WORDPROCESSINGML_NAMESPACE));
+        let mce = blocks_mce_namespaces(part.blocks());
+        let has_images = part.blocks().iter().any(Self::block_has_images);
+        let has_textboxes = part.blocks().iter().any(Self::block_has_textbox);
+        if has_images {
+            root.push_attribute(("xmlns:r", OFFICE_DOCUMENT_RELATIONSHIPS_NAMESPACE));
+            Self::write_drawing_namespaces(&mut root);
+        } else if has_textboxes {
+            Self::write_wordprocessing_drawing_namespaces(&mut root);
+        }
+        if has_textboxes {
+            root.push_attribute(("xmlns:wps", WORDPROCESSING_SHAPE_NAMESPACE));
+        }
+        Self::write_mce_namespaces(&mut root, mce);
+        xml.write_event(Event::Start(root))?;
+        Self::write_document_blocks(&mut xml, package, source, part.blocks())?;
+        xml.write_event(Event::End(BytesEnd::new(root_name)))?;
+        Ok(())
+    }
+
+    pub(super) fn write_wordprocessing_drawing_namespaces(root: &mut BytesStart<'_>) {
+        root.push_attribute(("xmlns:wp", WORDPROCESSING_DRAWING_NAMESPACE));
+        root.push_attribute(("xmlns:a", DRAWINGML_NAMESPACE));
+    }
+
+    pub(super) fn write_drawing_namespaces(root: &mut BytesStart<'_>) {
+        Self::write_wordprocessing_drawing_namespaces(root);
+        root.push_attribute(("xmlns:pic", DRAWINGML_PICTURE_NAMESPACE));
+    }
+
+    pub(super) fn write_document_blocks<T: Write>(
+        xml: &mut Writer<T>,
+        package: &PackagePlan,
+        source: PartId,
+        blocks: &[DocumentBlock],
+    ) -> Result<(), EmitError> {
+        for block in blocks {
+            match block {
+                DocumentBlock::Paragraph(paragraph) => {
+                    Self::write_paragraph(xml, package, source, paragraph)?;
+                }
+                DocumentBlock::Table(table) => {
+                    Self::write_table(xml, package, source, table)?;
+                }
+                DocumentBlock::InlineImage(image) => {
+                    Self::write_inline_image(xml, package, source, image)?;
+                }
+                DocumentBlock::Textbox(textbox) => {
+                    Self::write_textbox(xml, package, source, textbox)?;
+                }
+                DocumentBlock::ContentControl(control) => {
+                    Self::write_content_control(xml, package, source, control)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn block_has_images(block: &DocumentBlock) -> bool {
+        match block {
+            DocumentBlock::InlineImage(_) => true,
+            DocumentBlock::Table(table) => table
+                .header()
+                .into_iter()
+                .chain(table.rows())
+                .flat_map(TableRow::cells)
+                .flat_map(TableCell::blocks)
+                .any(Self::block_has_images),
+            DocumentBlock::Textbox(textbox) => textbox.blocks().iter().any(Self::block_has_images),
+            DocumentBlock::ContentControl(control) => {
+                control.blocks().iter().any(Self::block_has_images)
+            }
+            DocumentBlock::Paragraph(_) => false,
+        }
+    }
+
+    pub(super) fn block_has_textbox(block: &DocumentBlock) -> bool {
+        match block {
+            DocumentBlock::Textbox(_) => true,
+            DocumentBlock::Table(table) => table
+                .header()
+                .into_iter()
+                .chain(table.rows())
+                .flat_map(TableRow::cells)
+                .flat_map(TableCell::blocks)
+                .any(Self::block_has_textbox),
+            DocumentBlock::ContentControl(control) => {
+                control.blocks().iter().any(Self::block_has_textbox)
+            }
+            DocumentBlock::Paragraph(_) | DocumentBlock::InlineImage(_) => false,
+        }
+    }
+    fn section_has_header_footer_references(properties: SectionProperties) -> bool {
+        properties.headers().iter().any(Option::is_some)
+            || properties.footers().iter().any(Option::is_some)
+    }
     pub(super) fn write_section_properties<T: Write>(
         xml: &mut Writer<T>,
+        package: &PackagePlan,
         properties: SectionProperties,
     ) -> io::Result<()> {
         xml.write_event(Event::Start(BytesStart::new("w:sectPr")))?;
+        for (references, name) in [
+            (properties.headers(), "w:headerReference"),
+            (properties.footers(), "w:footerReference"),
+        ] {
+            for reference in references.iter().flatten() {
+                let relationship_id = format!(
+                    "rId{}",
+                    package.header_footer_relationship_id(reference.handle())
+                );
+                let mut element = BytesStart::new(name);
+                element.push_attribute(("w:type", reference.slot().as_ooxml()));
+                element.push_attribute(("r:id", relationship_id.as_str()));
+                xml.write_event(Event::Empty(element))?;
+            }
+        }
         if let Some(SectionBreakKind::NextPage) = properties.break_kind() {
             Self::write_empty_value(xml, "w:type", "nextPage")?;
         }
@@ -59,6 +194,15 @@ impl<W: Write + Seek> Emitter<W> {
             let mut element = BytesStart::new("w:pgSz");
             element.push_attribute(("w:w", width.as_str()));
             element.push_attribute(("w:h", height.as_str()));
+            if let Some(orientation) = size.orientation() {
+                element.push_attribute((
+                    "w:orient",
+                    match orientation {
+                        PageOrientation::Portrait => "portrait",
+                        PageOrientation::Landscape => "landscape",
+                    },
+                ));
+            }
             xml.write_event(Event::Empty(element))?;
 
             let margins = page.margins();
@@ -78,34 +222,79 @@ impl<W: Write + Seek> Emitter<W> {
             element.push_attribute(("w:footer", footer.as_str()));
             element.push_attribute(("w:gutter", gutter.as_str()));
             xml.write_event(Event::Empty(element))?;
+            if let Some(mirror_margins) = page.mirror_margins() {
+                Self::write_on_off(xml, "w:mirrorMargins", mirror_margins)?;
+            }
+        }
+        if let Some(line_numbering) = properties.line_numbering() {
+            let count_by = line_numbering.count_by().to_string();
+            let start = line_numbering.start().to_string();
+            let restart = match line_numbering.restart() {
+                LineNumberRestart::Continuous => "continuous",
+                LineNumberRestart::Page => "newPage",
+                LineNumberRestart::Section => "newSection",
+            };
+            let distance = line_numbering
+                .distance()
+                .map(|value| value.value().to_string());
+            let mut element = BytesStart::new("w:lnNumType");
+            element.push_attribute(("w:countBy", count_by.as_str()));
+            element.push_attribute(("w:start", start.as_str()));
+            element.push_attribute(("w:restart", restart));
+            if let Some(value) = distance.as_deref() {
+                element.push_attribute(("w:distance", value));
+            }
+            xml.write_event(Event::Empty(element))?;
         }
         if let Some(columns) = properties.columns() {
             let count = columns.count().to_string();
+            let spacing = columns.spacing().map(|value| value.value().to_string());
             let mut element = BytesStart::new("w:cols");
             element.push_attribute(("w:num", count.as_str()));
+            if let Some(value) = spacing.as_deref() {
+                element.push_attribute(("w:space", value));
+            }
+            if let Some(separator) = columns.separator() {
+                element.push_attribute(("w:sep", if separator { "1" } else { "0" }));
+            }
             xml.write_event(Event::Empty(element))?;
+        }
+        if properties.title_page() {
+            xml.write_event(Event::Empty(BytesStart::new("w:titlePg")))?;
         }
         xml.write_event(Event::End(BytesEnd::new("w:sectPr")))
     }
     pub(super) fn write_run<T: Write>(xml: &mut Writer<T>, run: &Run) -> Result<(), EmitError> {
-        if let Some(field) = run.field() {
-            return Self::write_field(xml, field, run);
-        }
-        Self::write_text_run(xml, run)
+        Self::write_run_with_text_element(xml, run, "w:t")
     }
-    pub(super) fn write_text_run<T: Write>(
+
+    pub(super) fn write_deleted_run<T: Write>(
         xml: &mut Writer<T>,
         run: &Run,
     ) -> Result<(), EmitError> {
+        Self::write_run_with_text_element(xml, run, "w:delText")
+    }
+
+    fn write_run_with_text_element<T: Write>(
+        xml: &mut Writer<T>,
+        run: &Run,
+        text_element: &'static str,
+    ) -> Result<(), EmitError> {
+        if let Some(field) = run.field() {
+            return Self::write_field(xml, field, run);
+        }
+        if let Some(reference) = run.note_reference() {
+            return Self::write_note_reference_run(xml, reference, run);
+        }
         xml.write_event(Event::Start(BytesStart::new("w:r")))?;
         Self::write_run_properties(xml, run)?;
-        let mut text = BytesStart::new("w:t");
+        let mut text = BytesStart::new(text_element);
         if run.text().preserves_space() {
             text.push_attribute(("xml:space", "preserve"));
         }
         xml.write_event(Event::Start(text))?;
         xml.write_event(Event::Text(BytesText::new(run.text().as_str())))?;
-        xml.write_event(Event::End(BytesEnd::new("w:t")))?;
+        xml.write_event(Event::End(BytesEnd::new(text_element)))?;
         xml.write_event(Event::End(BytesEnd::new("w:r")))?;
         Ok(())
     }
@@ -113,7 +302,8 @@ impl<W: Write + Seek> Emitter<W> {
         xml: &mut Writer<T>,
         run: &Run,
     ) -> Result<(), EmitError> {
-        if run.is_bold()
+        if run.character_style().is_some()
+            || run.is_bold()
             || run.is_italic()
             || run.is_underlined()
             || run.is_superscript()
@@ -121,6 +311,10 @@ impl<W: Write + Seek> Emitter<W> {
             || run.is_strikethrough()
         {
             xml.write_event(Event::Start(BytesStart::new("w:rPr")))?;
+            if let Some(style) = run.character_style() {
+                let style_id = Self::custom_character_style_id(style.value());
+                Self::write_empty_value(xml, "w:rStyle", style_id.as_str())?;
+            }
             if run.is_bold() {
                 xml.write_event(Event::Empty(BytesStart::new("w:b")))?;
             }
@@ -226,18 +420,26 @@ impl<W: Write + Seek> Emitter<W> {
         if settings.updates_fields_on_open() {
             Self::write_empty_value(&mut xml, "w:updateFields", "true")?;
         }
+        if settings.uses_even_and_odd_headers() {
+            xml.write_event(Event::Empty(BytesStart::new("w:evenAndOddHeaders")))?;
+        }
         xml.write_event(Event::End(BytesEnd::new("w:settings")))?;
         Ok(())
     }
+
     pub(super) fn write_inline_image<T: Write>(
         xml: &mut Writer<T>,
         package: &PackagePlan,
+        source: PartId,
         image: &InlineImage,
     ) -> Result<(), EmitError> {
         let width = image.extent().width().value().to_string();
         let height = image.extent().height().value().to_string();
         let document_property_id = image.document_property_id().to_string();
-        let relationship_id = format!("rId{}", package.image_relationship_id(image.image()));
+        let relationship_id = format!(
+            "rId{}",
+            package.image_relationship_id(source, image.image())
+        );
         let picture_name = format!("Picture {}", image.document_property_id());
 
         xml.write_event(Event::Start(BytesStart::new("w:p")))?;
@@ -319,117 +521,213 @@ impl<W: Write + Seek> Emitter<W> {
         xml.write_event(Event::End(BytesEnd::new("w:p")))?;
         Ok(())
     }
-    fn write_table_width<T: Write>(
-        xml: &mut Writer<T>,
-        name: &'static str,
-        width: WordTableWidth,
-    ) -> Result<(), EmitError> {
-        match width {
-            WordTableWidth::Auto => Self::write_table_width_attributes(xml, name, "0", "auto"),
-            WordTableWidth::Twips(width) => {
-                let value = width.value().to_string();
-                Self::write_table_width_attributes(xml, name, &value, "dxa")
-            }
-            WordTableWidth::Percent(width) => {
-                let value = width.value().to_string();
-                Self::write_table_width_attributes(xml, name, &value, "pct")
-            }
-        }
-    }
 
-    fn write_table_width_attributes<T: Write>(
+    pub(super) fn write_textbox<T: Write>(
         xml: &mut Writer<T>,
-        name: &'static str,
-        value: &str,
-        kind: &'static str,
+        package: &PackagePlan,
+        source: PartId,
+        textbox: &crate::lir::WordTextbox,
     ) -> Result<(), EmitError> {
-        let mut element = BytesStart::new(name);
-        element.push_attribute(("w:w", value));
-        element.push_attribute(("w:type", kind));
-        xml.write_event(Event::Empty(element))?;
+        let document_property_id = textbox.document_property_id().to_string();
+        let name = textbox.name();
+        let relative_height = textbox.relative_height().to_string();
+        let behind_doc = if textbox.behind_doc() { "1" } else { "0" };
+        let locked = if textbox.locked() { "1" } else { "0" };
+        let allow_overlap = if textbox.allow_overlap() { "1" } else { "0" };
+        let width = textbox.extent().width().value().to_string();
+        let height = textbox.extent().height().value().to_string();
+        let x = textbox.x().value().to_string();
+        let y = textbox.y().value().to_string();
+        let (wrap_top, wrap_right, wrap_bottom, wrap_left) = textbox.wrap_margins().into_parts();
+        let dist_t = wrap_top.value().to_string();
+        let dist_r = wrap_right.value().to_string();
+        let dist_b = wrap_bottom.value().to_string();
+        let dist_l = wrap_left.value().to_string();
+        let (body_top, body_right, body_bottom, body_left) = textbox.body_margins().into_parts();
+        let t_ins = body_top.value().to_string();
+        let r_ins = body_right.value().to_string();
+        let b_ins = body_bottom.value().to_string();
+        let l_ins = body_left.value().to_string();
+
+        xml.write_event(Event::Start(BytesStart::new("w:p")))?;
+        xml.write_event(Event::Start(BytesStart::new("w:r")))?;
+        xml.write_event(Event::Start(BytesStart::new("w:drawing")))?;
+
+        let mut anchor = BytesStart::new("wp:anchor");
+        anchor.push_attribute(("distT", dist_t.as_str()));
+        anchor.push_attribute(("distB", dist_b.as_str()));
+        anchor.push_attribute(("distL", dist_l.as_str()));
+        anchor.push_attribute(("distR", dist_r.as_str()));
+        anchor.push_attribute(("simplePos", "0"));
+        anchor.push_attribute(("relativeHeight", relative_height.as_str()));
+        anchor.push_attribute(("behindDoc", behind_doc));
+        anchor.push_attribute(("locked", locked));
+        anchor.push_attribute(("layoutInCell", "1"));
+        if !textbox.visible() {
+            anchor.push_attribute(("hidden", "1"));
+        }
+        anchor.push_attribute(("allowOverlap", allow_overlap));
+        xml.write_event(Event::Start(anchor))?;
+
+        let mut simple_position = BytesStart::new("wp:simplePos");
+        simple_position.push_attribute(("x", "0"));
+        simple_position.push_attribute(("y", "0"));
+        xml.write_event(Event::Empty(simple_position))?;
+
+        let mut horizontal = BytesStart::new("wp:positionH");
+        horizontal.push_attribute(("relativeFrom", textbox.horizontal_relative_to().as_ooxml()));
+        xml.write_event(Event::Start(horizontal))?;
+        xml.write_event(Event::Start(BytesStart::new("wp:posOffset")))?;
+        xml.write_event(Event::Text(BytesText::new(x.as_str())))?;
+        xml.write_event(Event::End(BytesEnd::new("wp:posOffset")))?;
+        xml.write_event(Event::End(BytesEnd::new("wp:positionH")))?;
+
+        let mut vertical = BytesStart::new("wp:positionV");
+        vertical.push_attribute(("relativeFrom", textbox.vertical_relative_to().as_ooxml()));
+        xml.write_event(Event::Start(vertical))?;
+        xml.write_event(Event::Start(BytesStart::new("wp:posOffset")))?;
+        xml.write_event(Event::Text(BytesText::new(y.as_str())))?;
+        xml.write_event(Event::End(BytesEnd::new("wp:posOffset")))?;
+        xml.write_event(Event::End(BytesEnd::new("wp:positionV")))?;
+
+        let mut extent = BytesStart::new("wp:extent");
+        extent.push_attribute(("cx", width.as_str()));
+        extent.push_attribute(("cy", height.as_str()));
+        xml.write_event(Event::Empty(extent))?;
+
+        Self::write_anchor_wrap(xml, textbox)?;
+
+        let mut properties = BytesStart::new("wp:docPr");
+        properties.push_attribute(("id", document_property_id.as_str()));
+        properties.push_attribute(("name", name));
+        if !textbox.visible() {
+            properties.push_attribute(("hidden", "1"));
+        }
+        xml.write_event(Event::Empty(properties))?;
+
+        xml.write_event(Event::Start(BytesStart::new("a:graphic")))?;
+        let mut graphic_data = BytesStart::new("a:graphicData");
+        graphic_data.push_attribute(("uri", WORDPROCESSING_SHAPE_NAMESPACE));
+        xml.write_event(Event::Start(graphic_data))?;
+        xml.write_event(Event::Start(BytesStart::new("wps:wsp")))?;
+
+        let mut non_visual = BytesStart::new("wps:cNvPr");
+        non_visual.push_attribute(("id", document_property_id.as_str()));
+        non_visual.push_attribute(("name", name));
+        if !textbox.visible() {
+            non_visual.push_attribute(("hidden", "1"));
+        }
+        xml.write_event(Event::Empty(non_visual))?;
+
+        let mut shape_properties = BytesStart::new("wps:cNvSpPr");
+        shape_properties.push_attribute(("txBox", "1"));
+        if textbox.lock_position() || textbox.lock_size() {
+            xml.write_event(Event::Start(shape_properties))?;
+            let mut locks = BytesStart::new("a:spLocks");
+            if textbox.lock_position() {
+                locks.push_attribute(("noMove", "1"));
+            }
+            if textbox.lock_size() {
+                locks.push_attribute(("noResize", "1"));
+            }
+            xml.write_event(Event::Empty(locks))?;
+            xml.write_event(Event::End(BytesEnd::new("wps:cNvSpPr")))?;
+        } else {
+            xml.write_event(Event::Empty(shape_properties))?;
+        }
+
+        xml.write_event(Event::Start(BytesStart::new("wps:spPr")))?;
+        xml.write_event(Event::Start(BytesStart::new("a:xfrm")))?;
+        let mut offset = BytesStart::new("a:off");
+        offset.push_attribute(("x", "0"));
+        offset.push_attribute(("y", "0"));
+        xml.write_event(Event::Empty(offset))?;
+        let mut transform_extent = BytesStart::new("a:ext");
+        transform_extent.push_attribute(("cx", width.as_str()));
+        transform_extent.push_attribute(("cy", height.as_str()));
+        xml.write_event(Event::Empty(transform_extent))?;
+        xml.write_event(Event::End(BytesEnd::new("a:xfrm")))?;
+        let mut geometry = BytesStart::new("a:prstGeom");
+        geometry.push_attribute(("prst", "rect"));
+        xml.write_event(Event::Start(geometry))?;
+        xml.write_event(Event::Empty(BytesStart::new("a:avLst")))?;
+        xml.write_event(Event::End(BytesEnd::new("a:prstGeom")))?;
+        xml.write_event(Event::Empty(BytesStart::new("a:noFill")))?;
+        xml.write_event(Event::Start(BytesStart::new("a:ln")))?;
+        xml.write_event(Event::Empty(BytesStart::new("a:noFill")))?;
+        xml.write_event(Event::End(BytesEnd::new("a:ln")))?;
+        xml.write_event(Event::End(BytesEnd::new("wps:spPr")))?;
+
+        xml.write_event(Event::Start(BytesStart::new("wps:txbx")))?;
+        xml.write_event(Event::Start(BytesStart::new("w:txbxContent")))?;
+        Self::write_document_blocks(xml, package, source, textbox.blocks())?;
+        xml.write_event(Event::End(BytesEnd::new("w:txbxContent")))?;
+        xml.write_event(Event::End(BytesEnd::new("wps:txbx")))?;
+
+        let mut body = BytesStart::new("wps:bodyPr");
+        body.push_attribute(("lIns", l_ins.as_str()));
+        body.push_attribute(("tIns", t_ins.as_str()));
+        body.push_attribute(("rIns", r_ins.as_str()));
+        body.push_attribute(("bIns", b_ins.as_str()));
+        xml.write_event(Event::Empty(body))?;
+
+        xml.write_event(Event::End(BytesEnd::new("wps:wsp")))?;
+        xml.write_event(Event::End(BytesEnd::new("a:graphicData")))?;
+        xml.write_event(Event::End(BytesEnd::new("a:graphic")))?;
+        xml.write_event(Event::End(BytesEnd::new("wp:anchor")))?;
+        xml.write_event(Event::End(BytesEnd::new("w:drawing")))?;
+        xml.write_event(Event::End(BytesEnd::new("w:r")))?;
+        xml.write_event(Event::End(BytesEnd::new("w:p")))?;
         Ok(())
     }
 
-    pub(super) fn write_table<T: Write>(
+    fn write_anchor_wrap<T: Write>(
         xml: &mut Writer<T>,
-        table: &Table,
+        textbox: &crate::lir::WordTextbox,
     ) -> Result<(), EmitError> {
-        xml.write_event(Event::Start(BytesStart::new("w:tbl")))?;
-
-        xml.write_event(Event::Start(BytesStart::new("w:tblPr")))?;
-        Self::write_table_width(xml, "w:tblW", table.width())?;
-        let layout = match table.layout() {
-            WordTableLayout::Fixed => "fixed",
-            WordTableLayout::Autofit => "autofit",
-        };
-        let mut layout_element = BytesStart::new("w:tblLayout");
-        layout_element.push_attribute(("w:type", layout));
-        xml.write_event(Event::Empty(layout_element))?;
-        xml.write_event(Event::End(BytesEnd::new("w:tblPr")))?;
-
-        xml.write_event(Event::Start(BytesStart::new("w:tblGrid")))?;
-        for column in table.grid().columns() {
-            let mut grid_column = BytesStart::new("w:gridCol");
-            if let Some(column) = column {
-                let width = column.value().to_string();
-                grid_column.push_attribute(("w:w", width.as_str()));
-                xml.write_event(Event::Empty(grid_column))?;
-            } else {
-                xml.write_event(Event::Empty(grid_column))?;
+        let width = textbox.extent().width().value().to_string();
+        let height = textbox.extent().height().value().to_string();
+        match textbox.wrap() {
+            crate::lir::WordTextboxWrap::None => {
+                xml.write_event(Event::Empty(BytesStart::new("wp:wrapNone")))?;
             }
-        }
-        xml.write_event(Event::End(BytesEnd::new("w:tblGrid")))?;
-
-        if let Some(header) = table.header() {
-            Self::write_table_row(xml, header, true)?;
-        }
-        for row in table.rows() {
-            Self::write_table_row(xml, row, false)?;
-        }
-        xml.write_event(Event::End(BytesEnd::new("w:tbl")))?;
-        Ok(())
-    }
-    pub(super) fn write_table_row<T: Write>(
-        xml: &mut Writer<T>,
-        row: &TableRow,
-        is_header: bool,
-    ) -> Result<(), EmitError> {
-        xml.write_event(Event::Start(BytesStart::new("w:tr")))?;
-        if is_header {
-            xml.write_event(Event::Start(BytesStart::new("w:trPr")))?;
-            xml.write_event(Event::Empty(BytesStart::new("w:tblHeader")))?;
-            xml.write_event(Event::End(BytesEnd::new("w:trPr")))?;
-        }
-        for cell in row.cells() {
-            xml.write_event(Event::Start(BytesStart::new("w:tc")))?;
-            xml.write_event(Event::Start(BytesStart::new("w:tcPr")))?;
-            if let Some(width) = cell.width() {
-                Self::write_table_width(xml, "w:tcW", width)?;
+            crate::lir::WordTextboxWrap::Square => {
+                let mut wrap = BytesStart::new("wp:wrapSquare");
+                wrap.push_attribute(("wrapText", "bothSides"));
+                xml.write_event(Event::Empty(wrap))?;
             }
-            if cell.grid_span().get() > 1 {
-                let span = cell.grid_span().get().to_string();
-                let mut grid_span = BytesStart::new("w:gridSpan");
-                grid_span.push_attribute(("w:val", span.as_str()));
-                xml.write_event(Event::Empty(grid_span))?;
+            crate::lir::WordTextboxWrap::TopAndBottom => {
+                xml.write_event(Event::Empty(BytesStart::new("wp:wrapTopAndBottom")))?;
             }
-            match cell.vertical_merge() {
-                WordVerticalMerge::None => {}
-                WordVerticalMerge::Restart => {
-                    let mut merge = BytesStart::new("w:vMerge");
-                    merge.push_attribute(("w:val", "restart"));
-                    xml.write_event(Event::Empty(merge))?;
+            crate::lir::WordTextboxWrap::Tight | crate::lir::WordTextboxWrap::Through => {
+                let element = match textbox.wrap() {
+                    crate::lir::WordTextboxWrap::Tight => "wp:wrapTight",
+                    _ => "wp:wrapThrough",
+                };
+                let mut wrap = BytesStart::new(element);
+                wrap.push_attribute(("wrapText", "bothSides"));
+                xml.write_event(Event::Start(wrap))?;
+                xml.write_event(Event::Start(BytesStart::new("wp:wrapPolygon")))?;
+                let mut start = BytesStart::new("wp:start");
+                start.push_attribute(("x", "0"));
+                start.push_attribute(("y", "0"));
+                xml.write_event(Event::Empty(start))?;
+                let points = [
+                    (width.as_str(), "0"),
+                    (width.as_str(), height.as_str()),
+                    ("0", height.as_str()),
+                    ("0", "0"),
+                ];
+                for (x, y) in points {
+                    let mut line = BytesStart::new("wp:lineTo");
+                    line.push_attribute(("x", x));
+                    line.push_attribute(("y", y));
+                    xml.write_event(Event::Empty(line))?;
                 }
-                WordVerticalMerge::Continue => {
-                    let mut merge = BytesStart::new("w:vMerge");
-                    merge.push_attribute(("w:val", "continue"));
-                    xml.write_event(Event::Empty(merge))?;
-                }
+                xml.write_event(Event::End(BytesEnd::new("wp:wrapPolygon")))?;
+                xml.write_event(Event::End(BytesEnd::new(element)))?;
             }
-            xml.write_event(Event::End(BytesEnd::new("w:tcPr")))?;
-            Self::write_paragraph(xml, cell.paragraph())?;
-            xml.write_event(Event::End(BytesEnd::new("w:tc")))?;
         }
-        xml.write_event(Event::End(BytesEnd::new("w:tr")))?;
         Ok(())
     }
 }

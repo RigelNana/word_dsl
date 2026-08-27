@@ -1,9 +1,12 @@
+use super::HirBookmarkId;
 use crate::source::SourceSpan;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum InlineFieldKind {
     PageNumber,
     PageCount,
+    Reference(HirBookmarkId),
+    PageReference(HirBookmarkId),
 }
 
 pub(crate) struct InlineFieldIntent {

@@ -1,3 +1,4 @@
+use super::paragraph::DiagnosticReporter;
 use super::*;
 
 impl SurfaceDesugar {
@@ -5,9 +6,11 @@ impl SurfaceDesugar {
         declarations: Vec<syntax::Style>,
         has_theme: bool,
         diagnostics: &mut Vec<Diagnostic>,
-    ) -> (StyleCatalog, IndexMap<String, ParagraphStyleId>) {
+    ) -> (StyleCatalog, StyleNameCatalog) {
         let mut styles = Vec::new();
-        let mut names = IndexMap::new();
+        let mut character_styles = Vec::new();
+        let mut paragraph_names = IndexMap::new();
+        let mut character_names = IndexMap::new();
         for declaration in declarations {
             let origin = declaration.origin();
             let Some(name_token) = declaration.name() else {
@@ -18,10 +21,6 @@ impl SurfaceDesugar {
                 continue;
             };
             let name = name_token.text().to_owned();
-            if names.contains_key(&name) {
-                diagnostics.push(Diagnostic::duplicate_style(&name, origin));
-                continue;
-            }
             let Some(kind_token) = declaration.kind_token() else {
                 diagnostics.push(Diagnostic::internal_invariant(
                     "parsed style declaration has no kind",
@@ -29,23 +28,108 @@ impl SurfaceDesugar {
                 ));
                 continue;
             };
-            if kind_token.text() != "paragraph" {
-                diagnostics.push(Diagnostic::unsupported_style_kind(
-                    kind_token.text(),
+            match kind_token.text() {
+                "paragraph" => {
+                    if paragraph_names.contains_key(&name) {
+                        diagnostics.push(Diagnostic::duplicate_style(&name, origin));
+                        continue;
+                    }
+                    match Self::lower_paragraph_style(declaration, name.clone(), has_theme) {
+                        Ok(style) => {
+                            let id = ParagraphStyleId::from_index(styles.len());
+                            paragraph_names.insert(name, id);
+                            styles.push(style);
+                        }
+                        Err(mut errors) => diagnostics.append(&mut errors),
+                    }
+                }
+                "character" => {
+                    if character_names.contains_key(&name) {
+                        diagnostics.push(Diagnostic::duplicate_style(&name, origin));
+                        continue;
+                    }
+                    match Self::lower_character_style(declaration, name.clone(), has_theme) {
+                        Ok(style) => {
+                            let id = CharacterStyleId::from_index(character_styles.len());
+                            character_names.insert(name, id);
+                            character_styles.push(style);
+                        }
+                        Err(mut errors) => diagnostics.append(&mut errors),
+                    }
+                }
+                unsupported => diagnostics.push(Diagnostic::unsupported_style_kind(
+                    unsupported,
                     SourceSpan::from_range(kind_token.text_range()),
+                )),
+            }
+        }
+        (
+            StyleCatalog::new(styles, character_styles),
+            StyleNameCatalog {
+                paragraphs: paragraph_names,
+                characters: character_names,
+            },
+        )
+    }
+    pub(super) fn lower_character_style(
+        declaration: syntax::Style,
+        name: String,
+        has_theme: bool,
+    ) -> Result<CharacterStyle, Vec<Diagnostic>> {
+        let origin = declaration.origin();
+        let mut font = FontProperties::default();
+        let mut color = None;
+        let mut seen = IndexMap::<String, ()>::new();
+        let mut diagnostics = Vec::new();
+
+        for property in declaration.properties() {
+            let property_origin = property.origin();
+            let Some(name_token) = property.name() else {
+                diagnostics.push(Diagnostic::internal_invariant(
+                    "parsed style property has no name",
+                    property_origin,
+                ));
+                continue;
+            };
+            let property_name = name_token.text();
+            if seen.insert(property_name.to_owned(), ()).is_some() {
+                diagnostics.push(Diagnostic::duplicate_style_property(
+                    property_name,
+                    property_origin,
                 ));
                 continue;
             }
-            match Self::lower_paragraph_style(declaration, name.clone(), has_theme) {
-                Ok(style) => {
-                    let id = ParagraphStyleId::from_index(styles.len());
-                    names.insert(name, id);
-                    styles.push(style);
+            let Some(value) = property.value() else {
+                diagnostics.push(Diagnostic::internal_invariant(
+                    "parsed style property has no value",
+                    property_origin,
+                ));
+                continue;
+            };
+            match property_name {
+                "font" => {
+                    font = Self::lower_style_font(value, has_theme, &mut diagnostics);
                 }
-                Err(mut errors) => diagnostics.append(&mut errors),
+                "color" => {
+                    color = Self::lower_style_color(value, has_theme, &mut diagnostics);
+                }
+                unsupported => diagnostics.push(Diagnostic::invalid_style_property(
+                    unsupported,
+                    "`font` or `color` in a character style",
+                    property_origin,
+                )),
             }
         }
-        (StyleCatalog::new(styles), names)
+
+        if diagnostics.is_empty() {
+            Ok(CharacterStyle::new(
+                name,
+                CharacterStyleProperties::new(font, color),
+                origin,
+            ))
+        } else {
+            Err(diagnostics)
+        }
     }
     pub(super) fn lower_paragraph_style(
         declaration: syntax::Style,
@@ -53,14 +137,35 @@ impl SurfaceDesugar {
         has_theme: bool,
     ) -> Result<ParagraphStyle, Vec<Diagnostic>> {
         let origin = declaration.origin();
+        let reporter = DiagnosticReporter::Style;
         let mut based_on = ParagraphStyleBase::Normal;
         let mut font = FontProperties::default();
         let mut color = None;
         let mut alignment = None;
-        let mut spacing_before = None;
-        let mut spacing_after = None;
+        let mut direction = None;
+        let mut text_direction = None;
+        let mut outline_level = None;
+        let mut indentation = ParagraphIndentation::default();
+        let mut spacing = ParagraphSpacing::default();
         let mut keep_with_next = None;
         let mut keep_together = None;
+        let mut widow_control = None;
+        let mut page_break_before = None;
+        let mut snap_to_grid = None;
+        let mut line_numbering = None;
+        let mut hyphenation = None;
+        let mut auto_space_latin_asian = None;
+        let mut auto_space_asian_numbers = None;
+        let mut kinsoku = None;
+        let mut overflow_punctuation = None;
+        let mut top_line_punctuation = None;
+        let mut word_wrap = None;
+        let mut adjust_right_indent = None;
+        let mut contextual_spacing = None;
+        let mut text_alignment = None;
+        let mut borders = ParagraphBorders::default();
+        let mut shading = None;
+        let mut tabs = Vec::new();
         let mut seen = IndexMap::<String, ()>::new();
         let mut diagnostics = Vec::new();
 
@@ -107,25 +212,99 @@ impl SurfaceDesugar {
                 color = Self::lower_style_color(value, has_theme, &mut diagnostics);
             }
             "alignment" => {
-                alignment = Self::lower_style_alignment(value, &mut diagnostics);
+                alignment = Self::lower_paragraph_alignment(value, reporter, &mut diagnostics);
+            }
+            "direction" => {
+                direction = Self::lower_paragraph_direction(value, reporter, &mut diagnostics);
+            }
+            "text_direction" => {
+                text_direction =
+                    Self::lower_paragraph_text_direction(value, reporter, &mut diagnostics);
+            }
+            "outline_level" => {
+                outline_level =
+                    Self::lower_paragraph_outline_level(value, reporter, &mut diagnostics);
+            }
+            "indentation" => {
+                indentation = Self::lower_paragraph_indentation(value, reporter, &mut diagnostics);
             }
             "spacing" => {
-                let (before, after) =
-                    Self::lower_style_spacing(value, &mut diagnostics);
-                spacing_before = before;
-                spacing_after = after;
+                spacing = Self::lower_paragraph_spacing(value, reporter, &mut diagnostics);
             }
             "keep_with_next" => {
                 keep_with_next =
-                    Self::lower_style_boolean(value, property_name, &mut diagnostics);
+                    Self::lower_paragraph_boolean(value, property_name, reporter, &mut diagnostics);
             }
             "keep_together" => {
                 keep_together =
-                    Self::lower_style_boolean(value, property_name, &mut diagnostics);
+                    Self::lower_paragraph_boolean(value, property_name, reporter, &mut diagnostics);
             }
+            "widow_control" => {
+                widow_control =
+                    Self::lower_paragraph_boolean(value, property_name, reporter, &mut diagnostics);
+            }
+            "page_break_before" => {
+                page_break_before =
+                    Self::lower_paragraph_boolean(value, property_name, reporter, &mut diagnostics);
+            }
+            "snap_to_grid" => {
+                snap_to_grid =
+                    Self::lower_paragraph_boolean(value, property_name, reporter, &mut diagnostics);
+            }
+            "line_numbering" => {
+                line_numbering =
+                    Self::lower_paragraph_line_numbering(value, reporter, &mut diagnostics);
+            }
+            "hyphenation" => {
+                hyphenation =
+                    Self::lower_paragraph_hyphenation(value, reporter, &mut diagnostics);
+            }
+            "auto_space_latin_asian" => {
+                auto_space_latin_asian =
+                    Self::lower_paragraph_boolean(value, property_name, reporter, &mut diagnostics);
+            }
+            "auto_space_asian_numbers" => {
+                auto_space_asian_numbers =
+                    Self::lower_paragraph_boolean(value, property_name, reporter, &mut diagnostics);
+            }
+            "kinsoku" => {
+                kinsoku =
+                    Self::lower_paragraph_boolean(value, property_name, reporter, &mut diagnostics);
+            }
+            "overflow_punctuation" => {
+                overflow_punctuation =
+                    Self::lower_paragraph_boolean(value, property_name, reporter, &mut diagnostics);
+            }
+            "top_line_punctuation" => {
+                top_line_punctuation =
+                    Self::lower_paragraph_boolean(value, property_name, reporter, &mut diagnostics);
+            }
+            "word_wrap" => {
+                word_wrap =
+                    Self::lower_paragraph_boolean(value, property_name, reporter, &mut diagnostics);
+            }
+            "adjust_right_indent" => {
+                adjust_right_indent =
+                    Self::lower_paragraph_boolean(value, property_name, reporter, &mut diagnostics);
+            }
+            "contextual_spacing" => {
+                contextual_spacing =
+                    Self::lower_paragraph_boolean(value, property_name, reporter, &mut diagnostics);
+            }
+            "text_alignment" => {
+                text_alignment =
+                    Self::lower_paragraph_text_alignment(value, reporter, &mut diagnostics);
+            }
+            "borders" => {
+                borders = Self::lower_paragraph_borders(value, reporter, &mut diagnostics);
+            }
+            "shading" => {
+                shading = Self::lower_paragraph_shading(value, reporter, &mut diagnostics);
+            }
+            "tabs" => tabs = Self::lower_paragraph_tabs(value, reporter, &mut diagnostics),
             unsupported => diagnostics.push(Diagnostic::invalid_style_property(
                 unsupported,
-                "`based_on`, `font`, `color`, `alignment`, `spacing`, `keep_with_next`, or `keep_together`",
+                "`based_on`, `font`, `color`, `alignment`, `direction`, `text_direction`, `outline_level`, `indentation`, `spacing`, `keep_with_next`, `keep_together`, `widow_control`, `page_break_before`, `snap_to_grid`, `line_numbering`, `hyphenation`, `auto_space_latin_asian`, `auto_space_asian_numbers`, `kinsoku`, `overflow_punctuation`, `top_line_punctuation`, `word_wrap`, `adjust_right_indent`, `contextual_spacing`, `text_alignment`, `borders`, `shading`, or `tabs`",
                 property_origin,
             )),
         }
@@ -138,120 +317,43 @@ impl SurfaceDesugar {
                 ParagraphStyleProperties::new(
                     font,
                     color,
-                    alignment,
-                    spacing_before,
-                    spacing_after,
-                    keep_with_next,
-                    keep_together,
+                    ParagraphFormat::new(
+                        alignment,
+                        direction,
+                        text_direction,
+                        outline_level,
+                        indentation,
+                        spacing,
+                        ParagraphPagination::new(
+                            keep_with_next,
+                            keep_together,
+                            widow_control,
+                            page_break_before,
+                        ),
+                        ParagraphTypography::new((
+                            snap_to_grid,
+                            line_numbering,
+                            hyphenation,
+                            auto_space_latin_asian,
+                            auto_space_asian_numbers,
+                            kinsoku,
+                            overflow_punctuation,
+                            top_line_punctuation,
+                            word_wrap,
+                            adjust_right_indent,
+                            contextual_spacing,
+                            text_alignment,
+                        )),
+                        borders,
+                        shading,
+                        tabs,
+                    ),
                 ),
                 origin,
             ))
         } else {
             Err(diagnostics)
         }
-    }
-    pub(super) fn lower_style_alignment(
-        expression: syntax::Expression,
-        diagnostics: &mut Vec<Diagnostic>,
-    ) -> Option<ParagraphAlignment> {
-        let alignment = (!expression.is_negative())
-            .then(|| expression.scalar_token())
-            .flatten()
-            .filter(|token| token.kind() == syntax::SyntaxKind::Identifier)
-            .and_then(|token| match token.text() {
-                "left" => Some(ParagraphAlignment::Left),
-                "center" => Some(ParagraphAlignment::Center),
-                "right" => Some(ParagraphAlignment::Right),
-                "justified" => Some(ParagraphAlignment::Justified),
-                _ => None,
-            });
-        if alignment.is_none() {
-            diagnostics.push(Diagnostic::invalid_style_property(
-                "alignment",
-                "`left`, `center`, `right`, or `justified`",
-                expression.origin(),
-            ));
-        }
-        alignment
-    }
-    pub(super) fn lower_style_spacing(
-        expression: syntax::Expression,
-        diagnostics: &mut Vec<Diagnostic>,
-    ) -> (Option<Length>, Option<Length>) {
-        let origin = expression.origin();
-        let Some(record) = expression.record() else {
-            diagnostics.push(Diagnostic::invalid_style_property(
-                "spacing",
-                "`(before: <length>, after: <length>)`",
-                origin,
-            ));
-            return (None, None);
-        };
-        let mut before = None;
-        let mut after = None;
-        let mut seen = IndexMap::<String, ()>::new();
-        for field in record.arguments() {
-            let field_origin = field.origin();
-            let Some(name_token) = field.name() else {
-                diagnostics.push(Diagnostic::internal_invariant(
-                    "parsed spacing field has no name",
-                    field_origin,
-                ));
-                continue;
-            };
-            let name = name_token.text();
-            let qualified = format!("spacing.{name}");
-            if seen.insert(name.to_owned(), ()).is_some() {
-                diagnostics.push(Diagnostic::duplicate_style_property(
-                    &qualified,
-                    field_origin,
-                ));
-                continue;
-            }
-            let Some(value) = field.value() else {
-                diagnostics.push(Diagnostic::internal_invariant(
-                    "parsed spacing field has no value",
-                    field_origin,
-                ));
-                continue;
-            };
-            match name {
-                "before" => before = Self::lower_style_length(value, &qualified, diagnostics),
-                "after" => after = Self::lower_style_length(value, &qualified, diagnostics),
-                unsupported => diagnostics.push(Diagnostic::invalid_style_property(
-                    &format!("spacing.{unsupported}"),
-                    "`before` or `after`",
-                    field_origin,
-                )),
-            }
-        }
-        (before, after)
-    }
-    pub(super) fn lower_style_length(
-        expression: syntax::Expression,
-        name: &str,
-        diagnostics: &mut Vec<Diagnostic>,
-    ) -> Option<Length> {
-        let origin = expression.origin();
-        let length = (!expression.is_negative())
-            .then(|| expression.scalar_token())
-            .flatten()
-            .filter(|token| token.kind() == syntax::SyntaxKind::LengthLiteral)
-            .and_then(|token| {
-                let raw = token.text().to_owned();
-                let (number, unit) = Self::split_absolute_length(&raw)?;
-                let (numerator, denominator) = Self::parse_positive_decimal(number)?;
-                Self::length_to_twips(numerator, denominator, unit)?;
-                Some(Length::new(numerator, denominator, unit))
-            });
-        if length.is_none() {
-            diagnostics.push(Diagnostic::invalid_style_property(
-                name,
-                "a positive absolute `pt`, `mm`, `cm`, or `in` length representable in twips",
-                origin,
-            ));
-        }
-        length
     }
     pub(super) fn lower_style_boolean(
         expression: syntax::Expression,

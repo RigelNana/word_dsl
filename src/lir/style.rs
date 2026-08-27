@@ -1,20 +1,23 @@
-use super::{Text, Twips};
+use super::{Text, WordParagraphFormat};
 
-/// The paragraph styles required by a compiled document.
+/// The paragraph and character styles required by a compiled document.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct WordStyles {
     includes_headings: bool,
     paragraph_styles: Vec<WordParagraphStyle>,
+    character_styles: Vec<WordCharacterStyle>,
 }
 
 impl WordStyles {
     pub(crate) const fn new(
         includes_headings: bool,
         paragraph_styles: Vec<WordParagraphStyle>,
+        character_styles: Vec<WordCharacterStyle>,
     ) -> Self {
         Self {
             includes_headings,
             paragraph_styles,
+            character_styles,
         }
     }
 
@@ -24,6 +27,10 @@ impl WordStyles {
 
     pub(crate) fn paragraph_styles(&self) -> &[WordParagraphStyle] {
         &self.paragraph_styles
+    }
+
+    pub(crate) fn character_styles(&self) -> &[WordCharacterStyle] {
+        &self.character_styles
     }
 }
 
@@ -93,6 +100,74 @@ impl WordParagraphStyleId {
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub(crate) struct WordCharacterStyleId(u32);
+
+impl WordCharacterStyleId {
+    pub(crate) const fn from_validated(value: u32) -> Self {
+        Self(value)
+    }
+
+    pub(crate) const fn value(self) -> u32 {
+        self.0
+    }
+}
+
+/// A typed character style carrying exactly the character-formatting
+/// properties of a paragraph style: `font` and `color`.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct WordCharacterStyle {
+    id: WordCharacterStyleId,
+    name: String,
+    properties: WordCharacterStyleProperties,
+}
+
+impl WordCharacterStyle {
+    pub(crate) const fn new(
+        id: WordCharacterStyleId,
+        name: String,
+        properties: WordCharacterStyleProperties,
+    ) -> Self {
+        Self {
+            id,
+            name,
+            properties,
+        }
+    }
+
+    pub(crate) const fn id(&self) -> WordCharacterStyleId {
+        self.id
+    }
+
+    pub(crate) fn name(&self) -> &str {
+        &self.name
+    }
+
+    pub(crate) const fn properties(&self) -> &WordCharacterStyleProperties {
+        &self.properties
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct WordCharacterStyleProperties {
+    font: WordStyleFont,
+    color: Option<WordColorIntent>,
+}
+
+impl WordCharacterStyleProperties {
+    pub(crate) const fn new(font: WordStyleFont, color: Option<WordColorIntent>) -> Self {
+        Self { font, color }
+    }
+
+    pub(crate) const fn font(&self) -> &WordStyleFont {
+        &self.font
+    }
+
+    pub(crate) const fn color(&self) -> Option<WordColorIntent> {
+        self.color
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct WordParagraphStyle {
     id: WordParagraphStyleId,
@@ -130,31 +205,19 @@ impl WordParagraphStyle {
 pub(crate) struct WordParagraphStyleProperties {
     font: WordStyleFont,
     color: Option<WordColorIntent>,
-    alignment: Option<WordParagraphAlignment>,
-    spacing_before: Option<Twips>,
-    spacing_after: Option<Twips>,
-    keep_with_next: Option<bool>,
-    keep_together: Option<bool>,
+    paragraph: WordParagraphFormat,
 }
 
 impl WordParagraphStyleProperties {
     pub(crate) const fn new(
         font: WordStyleFont,
         color: Option<WordColorIntent>,
-        alignment: Option<WordParagraphAlignment>,
-        spacing_before: Option<Twips>,
-        spacing_after: Option<Twips>,
-        keep_with_next: Option<bool>,
-        keep_together: Option<bool>,
+        paragraph: WordParagraphFormat,
     ) -> Self {
         Self {
             font,
             color,
-            alignment,
-            spacing_before,
-            spacing_after,
-            keep_with_next,
-            keep_together,
+            paragraph,
         }
     }
 
@@ -166,24 +229,8 @@ impl WordParagraphStyleProperties {
         self.color
     }
 
-    pub(crate) const fn alignment(&self) -> Option<WordParagraphAlignment> {
-        self.alignment
-    }
-
-    pub(crate) const fn spacing_before(&self) -> Option<Twips> {
-        self.spacing_before
-    }
-
-    pub(crate) const fn spacing_after(&self) -> Option<Twips> {
-        self.spacing_after
-    }
-
-    pub(crate) const fn keeps_with_next(&self) -> Option<bool> {
-        self.keep_with_next
-    }
-
-    pub(crate) const fn keeps_together(&self) -> Option<bool> {
-        self.keep_together
+    pub(crate) const fn paragraph(&self) -> &WordParagraphFormat {
+        &self.paragraph
     }
 }
 
@@ -227,7 +274,7 @@ pub(crate) enum WordEmphasisMark {
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(crate) struct WordStyleFont {
-    family: Option<WordFontFamilyIntent>,
+    family: Option<WordFontFamilyPlan>,
     size: Option<WordFontSize>,
     bold: Option<bool>,
     italic: Option<bool>,
@@ -235,9 +282,23 @@ pub(crate) struct WordStyleFont {
     baseline: Option<WordBaselinePosition>,
     strikethrough: Option<bool>,
     emphasis_mark: Option<WordEmphasisMark>,
+    scale: Option<WordFontScalePercent>,
+    spacing: Option<WordCharSpacing>,
+    position: Option<WordBaselineOffset>,
+    double_strikethrough: Option<bool>,
+    all_caps: Option<bool>,
+    small_caps: Option<bool>,
+    outline: Option<bool>,
+    shadow: Option<bool>,
+    emboss: Option<bool>,
+    imprint: Option<bool>,
+    hidden: Option<bool>,
+    kerning: Option<WordKerning>,
+    underline_color: Option<WordUnderlineColor>,
+    highlight: Option<WordHighlightColor>,
 }
 pub(crate) type WordStyleFontParts = (
-    Option<WordFontFamilyIntent>,
+    Option<WordFontFamilyPlan>,
     Option<WordFontSize>,
     Option<bool>,
     Option<bool>,
@@ -245,11 +306,48 @@ pub(crate) type WordStyleFontParts = (
     Option<WordBaselinePosition>,
     Option<bool>,
     Option<WordEmphasisMark>,
+    Option<WordFontScalePercent>,
+    Option<WordCharSpacing>,
+    Option<WordBaselineOffset>,
+    Option<bool>,
+    Option<bool>,
+    Option<bool>,
+    Option<bool>,
+    Option<bool>,
+    Option<bool>,
+    Option<bool>,
+    Option<bool>,
+    Option<WordKerning>,
+    Option<WordUnderlineColor>,
+    Option<WordHighlightColor>,
 );
 
 impl WordStyleFont {
     pub(crate) fn new(parts: WordStyleFontParts) -> Self {
-        let (family, size, bold, italic, underline, baseline, strikethrough, emphasis_mark) = parts;
+        let (
+            family,
+            size,
+            bold,
+            italic,
+            underline,
+            baseline,
+            strikethrough,
+            emphasis_mark,
+            scale,
+            spacing,
+            position,
+            double_strikethrough,
+            all_caps,
+            small_caps,
+            outline,
+            shadow,
+            emboss,
+            imprint,
+            hidden,
+            kerning,
+            underline_color,
+            highlight,
+        ) = parts;
         Self {
             family,
             size,
@@ -259,10 +357,24 @@ impl WordStyleFont {
             baseline,
             strikethrough,
             emphasis_mark,
+            scale,
+            spacing,
+            position,
+            double_strikethrough,
+            all_caps,
+            small_caps,
+            outline,
+            shadow,
+            emboss,
+            imprint,
+            hidden,
+            kerning,
+            underline_color,
+            highlight,
         }
     }
 
-    pub(crate) const fn family(&self) -> Option<&WordFontFamilyIntent> {
+    pub(crate) const fn family(&self) -> Option<&WordFontFamilyPlan> {
         self.family.as_ref()
     }
 
@@ -293,6 +405,62 @@ impl WordStyleFont {
     pub(crate) const fn emphasis_mark(&self) -> Option<WordEmphasisMark> {
         self.emphasis_mark
     }
+
+    pub(crate) const fn scale(&self) -> Option<WordFontScalePercent> {
+        self.scale
+    }
+
+    pub(crate) const fn spacing(&self) -> Option<WordCharSpacing> {
+        self.spacing
+    }
+
+    pub(crate) const fn position(&self) -> Option<WordBaselineOffset> {
+        self.position
+    }
+
+    pub(crate) const fn double_strikethrough(&self) -> Option<bool> {
+        self.double_strikethrough
+    }
+
+    pub(crate) const fn all_caps(&self) -> Option<bool> {
+        self.all_caps
+    }
+
+    pub(crate) const fn small_caps(&self) -> Option<bool> {
+        self.small_caps
+    }
+
+    pub(crate) const fn outline(&self) -> Option<bool> {
+        self.outline
+    }
+
+    pub(crate) const fn shadow(&self) -> Option<bool> {
+        self.shadow
+    }
+
+    pub(crate) const fn emboss(&self) -> Option<bool> {
+        self.emboss
+    }
+
+    pub(crate) const fn imprint(&self) -> Option<bool> {
+        self.imprint
+    }
+
+    pub(crate) const fn hidden(&self) -> Option<bool> {
+        self.hidden
+    }
+
+    pub(crate) const fn kerning(&self) -> Option<WordKerning> {
+        self.kerning
+    }
+
+    pub(crate) const fn underline_color(&self) -> Option<WordUnderlineColor> {
+        self.underline_color
+    }
+
+    pub(crate) const fn highlight(&self) -> Option<WordHighlightColor> {
+        self.highlight
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -300,6 +468,135 @@ pub(crate) enum WordFontFamilyIntent {
     Literal(Text),
     ThemeMajor,
     ThemeMinor,
+}
+
+/// A per-script font-family plan carrying at least one slot.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct WordFontFamilyPlan {
+    ascii: Option<WordFontFamilyIntent>,
+    high_ansi: Option<WordFontFamilyIntent>,
+    east_asia: Option<WordFontFamilyIntent>,
+    complex_script: Option<WordFontFamilyIntent>,
+}
+
+pub(crate) type WordFontFamilyPlanParts = (
+    Option<WordFontFamilyIntent>,
+    Option<WordFontFamilyIntent>,
+    Option<WordFontFamilyIntent>,
+    Option<WordFontFamilyIntent>,
+);
+
+impl WordFontFamilyPlan {
+    pub(crate) fn new(parts: WordFontFamilyPlanParts) -> Self {
+        let (ascii, high_ansi, east_asia, complex_script) = parts;
+        Self {
+            ascii,
+            high_ansi,
+            east_asia,
+            complex_script,
+        }
+    }
+
+    pub(crate) const fn ascii(&self) -> Option<&WordFontFamilyIntent> {
+        self.ascii.as_ref()
+    }
+
+    pub(crate) const fn high_ansi(&self) -> Option<&WordFontFamilyIntent> {
+        self.high_ansi.as_ref()
+    }
+
+    pub(crate) const fn east_asia(&self) -> Option<&WordFontFamilyIntent> {
+        self.east_asia.as_ref()
+    }
+
+    pub(crate) const fn complex_script(&self) -> Option<&WordFontFamilyIntent> {
+        self.complex_script.as_ref()
+    }
+}
+
+/// A validated horizontal character scale in whole percent (1 through 600).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct WordFontScalePercent(u16);
+
+impl WordFontScalePercent {
+    pub(crate) const fn from_validated(percent: u16) -> Self {
+        Self(percent)
+    }
+
+    pub(crate) const fn percent(self) -> u16 {
+        self.0
+    }
+}
+
+/// A validated signed character spacing in twips from -31680 through 31680.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct WordCharSpacing(i16);
+
+impl WordCharSpacing {
+    pub(crate) const fn from_validated(twips: i16) -> Self {
+        Self(twips)
+    }
+
+    pub(crate) const fn twips(self) -> i16 {
+        self.0
+    }
+}
+
+/// A validated signed baseline offset in half-points.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct WordBaselineOffset(i16);
+
+impl WordBaselineOffset {
+    pub(crate) const fn from_validated(half_points: i16) -> Self {
+        Self(half_points)
+    }
+
+    pub(crate) const fn half_points(self) -> i16 {
+        self.0
+    }
+}
+
+/// A validated kerning threshold in half-points from 0 through 3277.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct WordKerning(u16);
+
+impl WordKerning {
+    pub(crate) const fn from_validated(half_points: u16) -> Self {
+        Self(half_points)
+    }
+
+    pub(crate) const fn half_points(self) -> u16 {
+        self.0
+    }
+}
+
+/// The color of an explicit underline, merged onto the `w:u` element.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum WordUnderlineColor {
+    Auto,
+    Rgb(RgbColor),
+}
+
+/// A validated `ST_HighlightColor` value.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum WordHighlightColor {
+    None,
+    Black,
+    Blue,
+    Cyan,
+    Green,
+    Magenta,
+    Red,
+    Yellow,
+    White,
+    DarkBlue,
+    DarkCyan,
+    DarkGreen,
+    DarkMagenta,
+    DarkRed,
+    DarkYellow,
+    DarkGray,
+    LightGray,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -327,6 +624,7 @@ pub(crate) enum WordParagraphAlignment {
     Center,
     Right,
     Justified,
+    Distributed,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

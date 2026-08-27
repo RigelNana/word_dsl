@@ -1,8 +1,10 @@
 use crate::source::{DocumentSyntaxOrigin, ListSyntaxOrigin, ParagraphSyntaxOrigin, SourceSpan};
 
 use super::{
-    AssetCatalog, HirAssetId, InlineSequence, Metadata, ParagraphFormat, ParagraphStyleId,
-    StyleCatalog, Table, TableOfContentsIntent, Theme,
+    AssetCatalog, BlockContentControl, CommentCatalog, CustomXmlCatalog, FlowArena,
+    HeaderFooterBinding, HirAssetId, HirFlowId, InlineSequence, Metadata, NoteCatalog,
+    ParagraphFormat, ParagraphStyleId, RegionCatalog, RevisionCatalog, StyleCatalog, SymbolCatalog,
+    Table, TableOfContentsIntent, Theme,
 };
 
 pub(crate) struct Document {
@@ -10,93 +12,113 @@ pub(crate) struct Document {
     theme: Option<Theme>,
     styles: StyleCatalog,
     sections: Vec<Section>,
+    flows: FlowArena,
+    regions: RegionCatalog,
     assets: AssetCatalog,
+    notes: NoteCatalog,
+    symbols: SymbolCatalog,
+    comments: CommentCatalog,
+    revisions: RevisionCatalog,
+    custom_xml: CustomXmlCatalog,
     origin: SourceSpan,
     syntax: DocumentSyntaxOrigin,
 }
 
+pub(crate) struct DocumentParts {
+    pub(crate) sections: Vec<Section>,
+    pub(crate) metadata: Option<Metadata>,
+    pub(crate) theme: Option<Theme>,
+    pub(crate) styles: StyleCatalog,
+    pub(crate) flows: FlowArena,
+    pub(crate) regions: RegionCatalog,
+    pub(crate) assets: AssetCatalog,
+    pub(crate) notes: NoteCatalog,
+    pub(crate) symbols: SymbolCatalog,
+    pub(crate) comments: CommentCatalog,
+    pub(crate) revisions: RevisionCatalog,
+    pub(crate) custom_xml: CustomXmlCatalog,
+    pub(crate) origin: SourceSpan,
+    pub(crate) syntax: DocumentSyntaxOrigin,
+}
+
 impl Document {
-    pub(crate) const fn new(
-        metadata: Option<Metadata>,
-        theme: Option<Theme>,
-        styles: StyleCatalog,
-        sections: Vec<Section>,
-        assets: AssetCatalog,
-        origin: SourceSpan,
-        syntax: DocumentSyntaxOrigin,
-    ) -> Self {
+    pub(crate) fn new(parts: DocumentParts) -> Self {
         Self {
-            metadata,
-            theme,
-            styles,
-            sections,
-            assets,
-            origin,
-            syntax,
+            metadata: parts.metadata,
+            theme: parts.theme,
+            styles: parts.styles,
+            sections: parts.sections,
+            flows: parts.flows,
+            regions: parts.regions,
+            assets: parts.assets,
+            notes: parts.notes,
+            symbols: parts.symbols,
+            origin: parts.origin,
+            comments: parts.comments,
+            revisions: parts.revisions,
+            custom_xml: parts.custom_xml,
+            syntax: parts.syntax,
         }
     }
 
-    pub(crate) fn into_parts(
-        self,
-    ) -> (
-        Vec<Section>,
-        Option<Metadata>,
-        Option<Theme>,
-        StyleCatalog,
-        AssetCatalog,
-        SourceSpan,
-        DocumentSyntaxOrigin,
-    ) {
-        (
-            self.sections,
-            self.metadata,
-            self.theme,
-            self.styles,
-            self.assets,
-            self.origin,
-            self.syntax,
-        )
+    pub(crate) fn into_parts(self) -> DocumentParts {
+        DocumentParts {
+            sections: self.sections,
+            metadata: self.metadata,
+            theme: self.theme,
+            styles: self.styles,
+            flows: self.flows,
+            regions: self.regions,
+            assets: self.assets,
+            notes: self.notes,
+            symbols: self.symbols,
+            origin: self.origin,
+            comments: self.comments,
+            revisions: self.revisions,
+            custom_xml: self.custom_xml,
+            syntax: self.syntax,
+        }
     }
 }
 
 pub(crate) struct Section {
-    blocks: Vec<Block>,
-    page: PageIntent,
-    columns: Option<ColumnCount>,
+    content: HirFlowId,
+    format: SectionFormat,
+    header_footer: HeaderFooterBinding,
     explicit: bool,
     origin: SourceSpan,
 }
 
 impl Section {
     pub(crate) const fn new(
-        blocks: Vec<Block>,
-        page: PageIntent,
-        columns: Option<ColumnCount>,
+        content: HirFlowId,
+        format: SectionFormat,
+        header_footer: HeaderFooterBinding,
         explicit: bool,
         origin: SourceSpan,
     ) -> Self {
         Self {
-            blocks,
-            page,
-            columns,
+            content,
+            format,
+            header_footer,
             explicit,
             origin,
         }
     }
 
-    pub(crate) fn into_parts(
+    pub(crate) const fn into_parts(
         self,
     ) -> (
-        Vec<Block>,
-        PageIntent,
-        Option<ColumnCount>,
+        HirFlowId,
+        SectionFormat,
+        HeaderFooterBinding,
         bool,
         SourceSpan,
     ) {
         (
-            self.blocks,
-            self.page,
-            self.columns,
+            self.content,
+            self.format,
+            self.header_footer,
             self.explicit,
             self.origin,
         )
@@ -104,17 +126,128 @@ impl Section {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct SectionFormat {
+    page: PageIntent,
+    columns: Option<ColumnLayout>,
+    line_numbering: Option<LineNumbering>,
+}
+
+impl SectionFormat {
+    pub(crate) const fn new(
+        page: PageIntent,
+        columns: Option<ColumnLayout>,
+        line_numbering: Option<LineNumbering>,
+    ) -> Self {
+        Self {
+            page,
+            columns,
+            line_numbering,
+        }
+    }
+
+    pub(crate) const fn into_parts(
+        self,
+    ) -> (PageIntent, Option<ColumnLayout>, Option<LineNumbering>) {
+        (self.page, self.columns, self.line_numbering)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum LineNumberRestart {
+    Continuous,
+    Page,
+    Section,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct LineNumberCountBy(u16);
+
+impl LineNumberCountBy {
+    pub(crate) const fn from_validated(value: u16) -> Self {
+        Self(value)
+    }
+
+    pub(crate) const fn value(self) -> u16 {
+        self.0
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct LineNumberStart(u16);
+
+impl LineNumberStart {
+    pub(crate) const fn from_validated(value: u16) -> Self {
+        Self(value)
+    }
+
+    pub(crate) const fn value(self) -> u16 {
+        self.0
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct LineNumbering {
+    count_by: LineNumberCountBy,
+    start: LineNumberStart,
+    restart: LineNumberRestart,
+    distance: Option<Length>,
+}
+
+impl LineNumbering {
+    pub(crate) const fn from_validated(
+        count_by: LineNumberCountBy,
+        start: LineNumberStart,
+        restart: LineNumberRestart,
+        distance: Option<Length>,
+    ) -> Self {
+        Self {
+            count_by,
+            start,
+            restart,
+            distance,
+        }
+    }
+
+    pub(crate) const fn into_parts(
+        self,
+    ) -> (
+        LineNumberCountBy,
+        LineNumberStart,
+        LineNumberRestart,
+        Option<Length>,
+    ) {
+        (self.count_by, self.start, self.restart, self.distance)
+    }
+}
+
+// Sections are few and page setup is moved once; boxing would add one allocation per explicit page.
+#[allow(clippy::large_enum_variant)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum PageIntent {
     ConsumerDefault,
-    Preset {
-        size: PageSizePreset,
-        margins: PageMargins,
-    },
+    Explicit(PageSetup),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum PageSizePreset {
+    A3,
     A4,
+    A5,
+    Letter,
+    Legal,
+    Tabloid,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum PageSize {
+    Preset(PageSizePreset),
+    Custom { width: Length, height: Length },
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum PageOrientation {
+    Portrait,
+    Landscape,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -126,17 +259,72 @@ pub(crate) struct PageMargins {
 }
 
 impl PageMargins {
-    pub(crate) const fn uniform(value: Length) -> Self {
+    pub(crate) const fn new(top: Length, right: Length, bottom: Length, left: Length) -> Self {
         Self {
-            top: value,
-            right: value,
-            bottom: value,
-            left: value,
+            top,
+            right,
+            bottom,
+            left,
         }
     }
 
     pub(crate) const fn into_parts(self) -> (Length, Length, Length, Length) {
         (self.top, self.right, self.bottom, self.left)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct PageSetup {
+    size: PageSize,
+    orientation: Option<PageOrientation>,
+    margins: PageMargins,
+    header_distance: Length,
+    footer_distance: Length,
+    gutter: Length,
+    mirror_margins: Option<bool>,
+}
+
+pub(crate) struct PageSetupParts {
+    pub(crate) size: PageSize,
+    pub(crate) orientation: Option<PageOrientation>,
+    pub(crate) margins: PageMargins,
+    pub(crate) header_distance: Length,
+    pub(crate) footer_distance: Length,
+    pub(crate) gutter: Length,
+    pub(crate) mirror_margins: Option<bool>,
+}
+
+impl PageSetup {
+    pub(crate) const fn new(
+        size: PageSize,
+        orientation: Option<PageOrientation>,
+        margins: PageMargins,
+        header_distance: Length,
+        footer_distance: Length,
+        gutter: Length,
+        mirror_margins: Option<bool>,
+    ) -> Self {
+        Self {
+            size,
+            orientation,
+            margins,
+            header_distance,
+            footer_distance,
+            gutter,
+            mirror_margins,
+        }
+    }
+
+    pub(crate) const fn into_parts(self) -> PageSetupParts {
+        PageSetupParts {
+            size: self.size,
+            orientation: self.orientation,
+            margins: self.margins,
+            header_distance: self.header_distance,
+            footer_distance: self.footer_distance,
+            gutter: self.gutter,
+            mirror_margins: self.mirror_margins,
+        }
     }
 }
 
@@ -153,12 +341,40 @@ impl ColumnCount {
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct ColumnLayout {
+    count: ColumnCount,
+    spacing: Option<Length>,
+    separator: Option<bool>,
+}
+
+impl ColumnLayout {
+    pub(crate) const fn new(
+        count: ColumnCount,
+        spacing: Option<Length>,
+        separator: Option<bool>,
+    ) -> Self {
+        Self {
+            count,
+            spacing,
+            separator,
+        }
+    }
+
+    pub(crate) const fn into_parts(self) -> (ColumnCount, Option<Length>, Option<bool>) {
+        (self.count, self.spacing, self.separator)
+    }
+}
+
+#[allow(clippy::large_enum_variant)]
 pub(crate) enum Block {
     Paragraph(Paragraph),
     List(ListBlock),
     Table(Table),
     Figure(Figure),
+    Textbox(Textbox),
     TableOfContents(TableOfContentsIntent),
+    ContentControl(BlockContentControl),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -299,6 +515,189 @@ impl Figure {
             self.width,
             self.height,
             self.alt_text,
+            self.origin,
+        )
+    }
+}
+
+/// A signed absolute length: a negative flag plus a positive magnitude.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct SignedLength {
+    negative: bool,
+    length: Length,
+}
+
+impl SignedLength {
+    pub(crate) const fn from_validated(negative: bool, length: Length) -> Self {
+        Self { negative, length }
+    }
+
+    pub(crate) const fn into_parts(self) -> (bool, Length) {
+        (self.negative, self.length)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum TextboxHorizontalRelativeTo {
+    Page,
+    Margin,
+    Column,
+    Character,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum TextboxVerticalRelativeTo {
+    Page,
+    Margin,
+    Paragraph,
+    Line,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum TextboxWrap {
+    None,
+    Square,
+    Tight,
+    Through,
+    TopAndBottom,
+    BehindText,
+    InFrontOfText,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct TextboxMargins {
+    top: Length,
+    right: Length,
+    bottom: Length,
+    left: Length,
+}
+
+impl TextboxMargins {
+    pub(crate) const fn from_validated(
+        top: Length,
+        right: Length,
+        bottom: Length,
+        left: Length,
+    ) -> Self {
+        Self {
+            top,
+            right,
+            bottom,
+            left,
+        }
+    }
+
+    pub(crate) const fn into_parts(self) -> (Length, Length, Length, Length) {
+        (self.top, self.right, self.bottom, self.left)
+    }
+}
+
+pub(crate) struct Textbox {
+    width: Length,
+    height: Length,
+    x: SignedLength,
+    y: SignedLength,
+    horizontal_relative_to: TextboxHorizontalRelativeTo,
+    vertical_relative_to: TextboxVerticalRelativeTo,
+    wrap: TextboxWrap,
+    margins: Option<TextboxMargins>,
+    wrap_margins: TextboxMargins,
+    z_index: u32,
+    allow_overlap: bool,
+    lock_anchor: bool,
+    lock_position: bool,
+    lock_size: bool,
+    visible: bool,
+    name: Option<String>,
+    content: HirFlowId,
+    origin: SourceSpan,
+}
+
+impl Textbox {
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) const fn new(
+        width: Length,
+        height: Length,
+        x: SignedLength,
+        y: SignedLength,
+        horizontal_relative_to: TextboxHorizontalRelativeTo,
+        vertical_relative_to: TextboxVerticalRelativeTo,
+        wrap: TextboxWrap,
+        margins: Option<TextboxMargins>,
+        wrap_margins: TextboxMargins,
+        z_index: u32,
+        allow_overlap: bool,
+        lock_anchor: bool,
+        lock_position: bool,
+        lock_size: bool,
+        visible: bool,
+        name: Option<String>,
+        content: HirFlowId,
+        origin: SourceSpan,
+    ) -> Self {
+        Self {
+            width,
+            height,
+            x,
+            y,
+            horizontal_relative_to,
+            vertical_relative_to,
+            wrap,
+            margins,
+            wrap_margins,
+            z_index,
+            allow_overlap,
+            lock_anchor,
+            lock_position,
+            lock_size,
+            visible,
+            name,
+            content,
+            origin,
+        }
+    }
+
+    #[allow(clippy::too_many_arguments, clippy::type_complexity)]
+    pub(crate) fn into_parts(
+        self,
+    ) -> (
+        Length,
+        Length,
+        SignedLength,
+        SignedLength,
+        TextboxHorizontalRelativeTo,
+        TextboxVerticalRelativeTo,
+        TextboxWrap,
+        Option<TextboxMargins>,
+        TextboxMargins,
+        u32,
+        bool,
+        bool,
+        bool,
+        bool,
+        bool,
+        Option<String>,
+        HirFlowId,
+        SourceSpan,
+    ) {
+        (
+            self.width,
+            self.height,
+            self.x,
+            self.y,
+            self.horizontal_relative_to,
+            self.vertical_relative_to,
+            self.wrap,
+            self.margins,
+            self.wrap_margins,
+            self.z_index,
+            self.allow_overlap,
+            self.lock_anchor,
+            self.lock_position,
+            self.lock_size,
+            self.visible,
+            self.name,
+            self.content,
             self.origin,
         )
     }

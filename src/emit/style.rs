@@ -23,6 +23,14 @@ impl<W: Write + Seek> Emitter<W> {
         xml.write_event(Event::Empty(BytesStart::new("w:qFormat")))?;
         xml.write_event(Event::End(BytesEnd::new("w:style")))?;
 
+        let mut default_character = BytesStart::new("w:style");
+        default_character.push_attribute(("w:type", "character"));
+        default_character.push_attribute(("w:default", "1"));
+        default_character.push_attribute(("w:styleId", "DefaultParagraphFont"));
+        xml.write_event(Event::Start(default_character))?;
+        Self::write_empty_value(&mut xml, "w:name", "Default Paragraph Font")?;
+        xml.write_event(Event::End(BytesEnd::new("w:style")))?;
+
         if styles.includes_headings() {
             for (index, size) in HEADING_HALF_POINT_SIZES.into_iter().enumerate() {
                 let level = index + 1;
@@ -57,8 +65,30 @@ impl<W: Write + Seek> Emitter<W> {
         for style in styles.paragraph_styles() {
             Self::write_custom_paragraph_style(&mut xml, style)?;
         }
+        for style in styles.character_styles() {
+            Self::write_custom_character_style(&mut xml, style)?;
+        }
 
         xml.write_event(Event::End(BytesEnd::new("w:styles")))?;
+        Ok(())
+    }
+    pub(super) fn write_custom_character_style<T: Write>(
+        xml: &mut Writer<T>,
+        style: &WordCharacterStyle,
+    ) -> io::Result<()> {
+        let style_id = Self::custom_character_style_id(style.id().value());
+        let mut element = BytesStart::new("w:style");
+        element.push_attribute(("w:type", "character"));
+        element.push_attribute(("w:customStyle", "1"));
+        element.push_attribute(("w:styleId", style_id.as_str()));
+        xml.write_event(Event::Start(element))?;
+        Self::write_empty_value(xml, "w:name", style.name())?;
+        Self::write_empty_value(xml, "w:basedOn", "DefaultParagraphFont")?;
+        xml.write_event(Event::Empty(BytesStart::new("w:qFormat")))?;
+
+        let properties = style.properties();
+        Self::write_style_run_properties(xml, properties.font(), properties.color())?;
+        xml.write_event(Event::End(BytesEnd::new("w:style")))?;
         Ok(())
     }
     pub(super) fn write_custom_paragraph_style<T: Write>(
@@ -77,48 +107,34 @@ impl<W: Write + Seek> Emitter<W> {
         xml.write_event(Event::Empty(BytesStart::new("w:qFormat")))?;
 
         let properties = style.properties();
-        if properties.alignment().is_some()
-            || properties.spacing_before().is_some()
-            || properties.spacing_after().is_some()
-            || properties.keeps_with_next().is_some()
-            || properties.keeps_together().is_some()
-        {
+        let format = properties.paragraph();
+        if !format.is_empty() {
             xml.write_event(Event::Start(BytesStart::new("w:pPr")))?;
-            if let Some(keep) = properties.keeps_with_next() {
+            if let Some(keep) = format.keeps_with_next() {
                 Self::write_on_off(xml, "w:keepNext", keep)?;
             }
-            if let Some(keep) = properties.keeps_together() {
+            if let Some(keep) = format.keeps_together() {
                 Self::write_on_off(xml, "w:keepLines", keep)?;
             }
-            if properties.spacing_before().is_some() || properties.spacing_after().is_some() {
-                let mut spacing = BytesStart::new("w:spacing");
-                let before = properties
-                    .spacing_before()
-                    .map(|value| value.value().to_string());
-                let after = properties
-                    .spacing_after()
-                    .map(|value| value.value().to_string());
-                if let Some(value) = before.as_deref() {
-                    spacing.push_attribute(("w:before", value));
-                }
-                if let Some(value) = after.as_deref() {
-                    spacing.push_attribute(("w:after", value));
-                }
-                xml.write_event(Event::Empty(spacing))?;
+            if let Some(value) = format.page_break_before() {
+                Self::write_on_off(xml, "w:pageBreakBefore", value)?;
             }
-            if let Some(alignment) = properties.alignment() {
-                let value = match alignment {
-                    WordParagraphAlignment::Left => "left",
-                    WordParagraphAlignment::Center => "center",
-                    WordParagraphAlignment::Right => "right",
-                    WordParagraphAlignment::Justified => "both",
-                };
-                Self::write_empty_value(xml, "w:jc", value)?;
+            if let Some(value) = format.widow_control() {
+                Self::write_on_off(xml, "w:widowControl", value)?;
             }
+            Self::write_paragraph_format_properties(xml, format, format.outline_level())?;
             xml.write_event(Event::End(BytesEnd::new("w:pPr")))?;
         }
 
-        let font = properties.font();
+        Self::write_style_run_properties(xml, properties.font(), properties.color())?;
+        xml.write_event(Event::End(BytesEnd::new("w:style")))?;
+        Ok(())
+    }
+    pub(super) fn write_style_run_properties<T: Write>(
+        xml: &mut Writer<T>,
+        font: &WordStyleFont,
+        color: Option<WordColorIntent>,
+    ) -> io::Result<()> {
         if font.family().is_some()
             || font.size().is_some()
             || font.bold().is_some()
@@ -127,32 +143,25 @@ impl<W: Write + Seek> Emitter<W> {
             || font.baseline().is_some()
             || font.strikethrough().is_some()
             || font.emphasis_mark().is_some()
-            || properties.color().is_some()
+            || font.scale().is_some()
+            || font.spacing().is_some()
+            || font.position().is_some()
+            || font.double_strikethrough().is_some()
+            || font.all_caps().is_some()
+            || font.small_caps().is_some()
+            || font.outline().is_some()
+            || font.shadow().is_some()
+            || font.emboss().is_some()
+            || font.imprint().is_some()
+            || font.hidden().is_some()
+            || font.kerning().is_some()
+            || font.underline_color().is_some()
+            || font.highlight().is_some()
+            || color.is_some()
         {
             xml.write_event(Event::Start(BytesStart::new("w:rPr")))?;
             if let Some(family) = font.family() {
-                let mut fonts = BytesStart::new("w:rFonts");
-                match family {
-                    WordFontFamilyIntent::Literal(name) => {
-                        fonts.push_attribute(("w:ascii", name.as_str()));
-                        fonts.push_attribute(("w:hAnsi", name.as_str()));
-                        fonts.push_attribute(("w:eastAsia", name.as_str()));
-                        fonts.push_attribute(("w:cs", name.as_str()));
-                    }
-                    WordFontFamilyIntent::ThemeMajor => {
-                        fonts.push_attribute(("w:asciiTheme", "majorHAnsi"));
-                        fonts.push_attribute(("w:hAnsiTheme", "majorHAnsi"));
-                        fonts.push_attribute(("w:eastAsiaTheme", "majorEastAsia"));
-                        fonts.push_attribute(("w:cstheme", "majorBidi"));
-                    }
-                    WordFontFamilyIntent::ThemeMinor => {
-                        fonts.push_attribute(("w:asciiTheme", "minorHAnsi"));
-                        fonts.push_attribute(("w:hAnsiTheme", "minorHAnsi"));
-                        fonts.push_attribute(("w:eastAsiaTheme", "minorEastAsia"));
-                        fonts.push_attribute(("w:cstheme", "minorBidi"));
-                    }
-                }
-                xml.write_event(Event::Empty(fonts))?;
+                Self::write_font_family(xml, family)?;
             }
             if let Some(bold) = font.bold() {
                 Self::write_on_off(xml, "w:b", bold)?;
@@ -160,10 +169,34 @@ impl<W: Write + Seek> Emitter<W> {
             if let Some(italic) = font.italic() {
                 Self::write_on_off(xml, "w:i", italic)?;
             }
+            if let Some(all_caps) = font.all_caps() {
+                Self::write_on_off(xml, "w:caps", all_caps)?;
+            }
+            if let Some(small_caps) = font.small_caps() {
+                Self::write_on_off(xml, "w:smallCaps", small_caps)?;
+            }
             if let Some(strikethrough) = font.strikethrough() {
                 Self::write_on_off(xml, "w:strike", strikethrough)?;
             }
-            if let Some(color) = properties.color() {
+            if let Some(double_strikethrough) = font.double_strikethrough() {
+                Self::write_on_off(xml, "w:dstrike", double_strikethrough)?;
+            }
+            if let Some(outline) = font.outline() {
+                Self::write_on_off(xml, "w:outline", outline)?;
+            }
+            if let Some(shadow) = font.shadow() {
+                Self::write_on_off(xml, "w:shadow", shadow)?;
+            }
+            if let Some(emboss) = font.emboss() {
+                Self::write_on_off(xml, "w:emboss", emboss)?;
+            }
+            if let Some(imprint) = font.imprint() {
+                Self::write_on_off(xml, "w:imprint", imprint)?;
+            }
+            if let Some(hidden) = font.hidden() {
+                Self::write_on_off(xml, "w:vanish", hidden)?;
+            }
+            if let Some(color) = color {
                 let mut element = BytesStart::new("w:color");
                 match color {
                     WordColorIntent::Rgb(value) => {
@@ -178,10 +211,48 @@ impl<W: Write + Seek> Emitter<W> {
                     }
                 }
             }
+            if let Some(spacing) = font.spacing() {
+                let value = spacing.twips().to_string();
+                Self::write_empty_value(xml, "w:spacing", value.as_str())?;
+            }
+            if let Some(scale) = font.scale() {
+                let value = scale.percent().to_string();
+                Self::write_empty_value(xml, "w:w", value.as_str())?;
+            }
+            if let Some(kerning) = font.kerning() {
+                let value = kerning.half_points().to_string();
+                Self::write_empty_value(xml, "w:kern", value.as_str())?;
+            }
+            if let Some(position) = font.position() {
+                let value = position.half_points().to_string();
+                Self::write_empty_value(xml, "w:position", value.as_str())?;
+            }
             if let Some(size) = font.size() {
                 let value = size.half_points().to_string();
                 Self::write_empty_value(xml, "w:sz", value.as_str())?;
                 Self::write_empty_value(xml, "w:szCs", value.as_str())?;
+            }
+            if let Some(highlight) = font.highlight() {
+                let value = match highlight {
+                    WordHighlightColor::None => "none",
+                    WordHighlightColor::Black => "black",
+                    WordHighlightColor::Blue => "blue",
+                    WordHighlightColor::Cyan => "cyan",
+                    WordHighlightColor::Green => "green",
+                    WordHighlightColor::Magenta => "magenta",
+                    WordHighlightColor::Red => "red",
+                    WordHighlightColor::Yellow => "yellow",
+                    WordHighlightColor::White => "white",
+                    WordHighlightColor::DarkBlue => "darkBlue",
+                    WordHighlightColor::DarkCyan => "darkCyan",
+                    WordHighlightColor::DarkGreen => "darkGreen",
+                    WordHighlightColor::DarkMagenta => "darkMagenta",
+                    WordHighlightColor::DarkRed => "darkRed",
+                    WordHighlightColor::DarkYellow => "darkYellow",
+                    WordHighlightColor::DarkGray => "darkGray",
+                    WordHighlightColor::LightGray => "lightGray",
+                };
+                Self::write_empty_value(xml, "w:highlight", value)?;
             }
             if let Some(underline) = font.underline() {
                 let value = match underline {
@@ -204,7 +275,20 @@ impl<W: Write + Seek> Emitter<W> {
                     WordUnderlineStyle::WavyHeavy => "wavyHeavy",
                     WordUnderlineStyle::WavyDouble => "wavyDouble",
                 };
-                Self::write_empty_value(xml, "w:u", value)?;
+                let mut element = BytesStart::new("w:u");
+                element.push_attribute(("w:val", value));
+                if let Some(underline_color) = font.underline_color() {
+                    match underline_color {
+                        WordUnderlineColor::Auto => {
+                            element.push_attribute(("w:color", "auto"));
+                        }
+                        WordUnderlineColor::Rgb(value) => {
+                            let value = format!("{:06X}", value.value());
+                            element.push_attribute(("w:color", value.as_str()));
+                        }
+                    }
+                }
+                xml.write_event(Event::Empty(element))?;
             }
             if let Some(baseline) = font.baseline() {
                 let value = match baseline {
@@ -226,11 +310,80 @@ impl<W: Write + Seek> Emitter<W> {
             }
             xml.write_event(Event::End(BytesEnd::new("w:rPr")))?;
         }
-        xml.write_event(Event::End(BytesEnd::new("w:style")))?;
         Ok(())
+    }
+    fn write_font_family<T: Write>(
+        xml: &mut Writer<T>,
+        family: &WordFontFamilyPlan,
+    ) -> io::Result<()> {
+        let mut fonts = BytesStart::new("w:rFonts");
+        if let Some(intent) = family.ascii() {
+            Self::push_font_slot(
+                &mut fonts,
+                "w:ascii",
+                "w:asciiTheme",
+                "majorHAnsi",
+                "minorHAnsi",
+                intent,
+            );
+        }
+        if let Some(intent) = family.high_ansi() {
+            Self::push_font_slot(
+                &mut fonts,
+                "w:hAnsi",
+                "w:hAnsiTheme",
+                "majorHAnsi",
+                "minorHAnsi",
+                intent,
+            );
+        }
+        if let Some(intent) = family.east_asia() {
+            Self::push_font_slot(
+                &mut fonts,
+                "w:eastAsia",
+                "w:eastAsiaTheme",
+                "majorEastAsia",
+                "minorEastAsia",
+                intent,
+            );
+        }
+        if let Some(intent) = family.complex_script() {
+            Self::push_font_slot(
+                &mut fonts,
+                "w:cs",
+                "w:cstheme",
+                "majorBidi",
+                "minorBidi",
+                intent,
+            );
+        }
+        xml.write_event(Event::Empty(fonts))
+    }
+    fn push_font_slot(
+        fonts: &mut BytesStart,
+        literal_attr: &'static str,
+        theme_attr: &'static str,
+        major_theme: &'static str,
+        minor_theme: &'static str,
+        intent: &WordFontFamilyIntent,
+    ) {
+        match intent {
+            WordFontFamilyIntent::Literal(name) => {
+                fonts.push_attribute((literal_attr, name.as_str()));
+            }
+            WordFontFamilyIntent::ThemeMajor => {
+                fonts.push_attribute((theme_attr, major_theme));
+            }
+            WordFontFamilyIntent::ThemeMinor => {
+                fonts.push_attribute((theme_attr, minor_theme));
+            }
+        }
     }
     pub(super) fn custom_paragraph_style_id(value: u32) -> String {
         format!("DslParagraph{}", value + 1)
+    }
+    pub(super) fn custom_character_style_id(value: u32) -> String {
+        format!("DslCharacter{}", value + 1)
     }
     pub(super) fn write_on_off<T: Write>(
         xml: &mut Writer<T>,

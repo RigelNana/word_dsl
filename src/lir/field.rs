@@ -1,6 +1,6 @@
 use crate::source::SourceSpan;
 
-use super::Run;
+use super::{Run, WordBookmarkName};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum FieldRepresentation {
@@ -45,6 +45,41 @@ impl WordField {
     ) -> Self {
         Self::new(
             " NUMPAGES ".to_owned(),
+            cached_result,
+            dirty,
+            locked,
+            representation,
+            origin,
+        )
+    }
+    pub(crate) fn reference(
+        bookmark: WordBookmarkName,
+        cached_result: Option<Vec<Run>>,
+        dirty: bool,
+        locked: bool,
+        representation: FieldRepresentation,
+        origin: SourceSpan,
+    ) -> Self {
+        Self::new(
+            format!(" REF {} \\h ", bookmark.to_ooxml()),
+            cached_result,
+            dirty,
+            locked,
+            representation,
+            origin,
+        )
+    }
+
+    pub(crate) fn page_reference(
+        bookmark: WordBookmarkName,
+        cached_result: Option<Vec<Run>>,
+        dirty: bool,
+        locked: bool,
+        representation: FieldRepresentation,
+        origin: SourceSpan,
+    ) -> Self {
+        Self::new(
+            format!(" PAGEREF {} \\h ", bookmark.to_ooxml()),
             cached_result,
             dirty,
             locked,

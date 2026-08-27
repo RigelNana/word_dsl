@@ -1,7 +1,17 @@
 use super::*;
 
 impl SurfaceDesugar {
-    pub(super) fn lower_heading(heading: syntax::Heading) -> Result<Heading, Vec<Diagnostic>> {
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn lower_heading(
+        heading: syntax::Heading,
+        style_names: StyleNames<'_>,
+        content_controls: &mut ContentControlContext<'_>,
+        notes: &mut NoteCatalog,
+        bookmarks: &mut BookmarkCatalog,
+        comments: &mut CommentCatalog,
+        revisions: &mut RevisionCatalog,
+        story: ContentStory,
+    ) -> Result<Heading, Vec<Diagnostic>> {
         let origin = heading.origin();
         let syntax = if heading.is_markdown() {
             HeadingSyntaxOrigin::Markdown
@@ -26,12 +36,31 @@ impl SurfaceDesugar {
             )]);
         };
         let content = match heading.content() {
-            Some(content) => Self::lower_inline_sequence(content)?,
+            Some(content) => Self::lower_inline_sequence(
+                content,
+                style_names,
+                content_controls,
+                notes,
+                bookmarks,
+                comments,
+                revisions,
+                story,
+            )?,
             None => InlineSequence::new(),
         };
         Ok(Heading::new(level, content, origin, syntax))
     }
-    pub(super) fn lower_list(list: syntax::ListBlock) -> Result<ListBlock, Vec<Diagnostic>> {
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn lower_list(
+        list: syntax::ListBlock,
+        style_names: StyleNames<'_>,
+        content_controls: &mut ContentControlContext<'_>,
+        notes: &mut NoteCatalog,
+        bookmarks: &mut BookmarkCatalog,
+        comments: &mut CommentCatalog,
+        revisions: &mut RevisionCatalog,
+        story: ContentStory,
+    ) -> Result<ListBlock, Vec<Diagnostic>> {
         let origin = list.origin();
         let syntax = if list.is_markdown() {
             ListSyntaxOrigin::Markdown
@@ -82,13 +111,24 @@ impl SurfaceDesugar {
         let mut diagnostics = Vec::new();
         for item in list.items() {
             let content = match item.content() {
-                Some(content) => match Self::lower_inline_sequence(content) {
-                    Ok(content) => content,
-                    Err(mut inline_diagnostics) => {
-                        diagnostics.append(&mut inline_diagnostics);
-                        continue;
+                Some(content) => {
+                    match Self::lower_inline_sequence(
+                        content,
+                        style_names,
+                        content_controls,
+                        notes,
+                        bookmarks,
+                        comments,
+                        revisions,
+                        story,
+                    ) {
+                        Ok(content) => content,
+                        Err(mut inline_diagnostics) => {
+                            diagnostics.append(&mut inline_diagnostics);
+                            continue;
+                        }
                     }
-                },
+                }
                 None => InlineSequence::new(),
             };
             items.push(ListItem::new(content, item.origin()));

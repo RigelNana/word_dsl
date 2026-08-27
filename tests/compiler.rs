@@ -6,24 +6,38 @@ use ooxmlsdk::parts::wordprocessing_document::WordprocessingDocument;
 use quick_xml::Reader;
 use quick_xml::events::Event;
 use word_dsl::{
-    AssetStore, BuildError, Compiler, DiagnosticCode, Emitter, PackagePlan, Paragraph, SourceFile,
-    Text, WordDocument,
+    AssetStore, BuildError, Compiler, DecimalValue, DiagnosticCode, Emitter, InputJsonError,
+    InputValue, InputValues, PackagePlan, Paragraph, SourceFile, Text, WordDocument,
 };
 use zip::ZipArchive;
 
 const TEST_PNG: &[u8] = include_bytes!("assets/pixel.png");
 const TEST_JPEG: &[u8] = include_bytes!("assets/pixel.jpg");
 
+#[path = "compiler/bookmarks.rs"]
+mod bookmarks;
+#[path = "compiler/callables.rs"]
+mod callables;
+#[path = "compiler/comments.rs"]
+mod comments;
+#[path = "compiler/content_controls.rs"]
+mod content_controls;
 #[path = "compiler/fields.rs"]
 mod fields;
 #[path = "compiler/foundation.rs"]
 mod foundation;
 #[path = "compiler/images.rs"]
 mod images;
+#[path = "compiler/notes.rs"]
+mod notes;
 #[path = "compiler/paragraphs.rs"]
 mod paragraphs;
+#[path = "compiler/parameters.rs"]
+mod parameters;
 #[path = "compiler/prose.rs"]
 mod prose;
+#[path = "compiler/revisions.rs"]
+mod revisions;
 #[path = "compiler/sections.rs"]
 mod sections;
 #[path = "compiler/structure.rs"]
@@ -32,6 +46,8 @@ mod structure;
 mod styles;
 #[path = "compiler/tables.rs"]
 mod tables;
+#[path = "compiler/textboxes.rs"]
+mod textboxes;
 
 #[derive(Debug, Eq, PartialEq)]
 struct ObservedRun {

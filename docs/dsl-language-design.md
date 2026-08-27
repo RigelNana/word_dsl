@@ -1,6 +1,6 @@
 # Word DSL 语言设计（语言基线）
 
-> 状态：语言基线；语义、终止模型、诊断模型与 Rust 技术选型已收敛  
+> 状态：语言基线；语义、终止模型与诊断模型已收敛；当前可执行子集推进至 v0.23 nominal enum、option 与穷尽 match
 > 上层架构：[Word DSL / IR 分层架构设计](./dsl-ir-architecture.md)  
 > 具体 IR：[Word DSL 具体 IR 与 OOXML 抽象设计](./ir-model-design.md)  
 > 格式研究：[Word 与 OOXML 研究文档](./word-ooxml-research.md)
@@ -351,45 +351,63 @@ style code_char: character {
 - 属性使用 schema，不接受 string bag；属性对目标节点无效时报类型诊断。
 - metadata 值可以引用 params，但不可引用文档动态域。
 
-当前 v0.8 theme/paragraph-style 垂直切片采用严格窄面：
+当前 v0.17 formatting 垂直切片把样式、字符格式和段落格式提升为共享的 typed schema：
 
-- 顶层可有零或一个 `theme`。当前 schema 要求且只接受 `primary: #RRGGBB` 与 `fonts: (major: "...", minor: "...")`；字体名必须非空。文本色固定为黑色，其余 DrawingML theme 色槽由 emitter 写入稳定默认值。
-- `style <name>: paragraph { ... }` 创建持久化段落样式；名称必须唯一。`character`、`table`、`numbering` style kind 仍返回 `UnsupportedStyleKind`，不静默降级。
-- 段落样式当前支持 `based_on`、`font`、`color`、`alignment`、`spacing`、`keep_with_next`、`keep_together`。`based_on` 省略时或显式写出时都只能是 `word.styles.normal`；自定义继承、`next`、`link` 与 effective-properties cache 尚未开放。
-- `font` 支持 literal family、`theme.fonts.major`、`theme.fonts.minor`、正数 `pt` size、`bold`、`italic`、`underline`、`baseline`、`strikethrough` 与 `emphasis_mark`。`underline` 接受 `none|single|words|double|thick|dotted|dotted_heavy|dash|dashed_heavy|dash_long|dash_long_heavy|dot_dash|dash_dot_heavy|dot_dot_dash|dash_dot_dot_heavy|wave|wavy_heavy|wavy_double`；`baseline` 接受 `normal|superscript|subscript`；`emphasis_mark` 接受 `none|dot|comma|circle|under_dot`。`color` 支持 literal `#RRGGBB` 或有顶层 theme 时的 `theme.primary`；`alignment` 为 `left|center|right|justified`；spacing 的 `before`/`after` 为正绝对长度。
-- `paragraph(style: styles.<name>)` 解析为 typed `ParagraphStyleId`；未知样式在 package 生成前返回 `UnknownStyle`。heading 仍使用稳定的内建 Heading style，不被同名自定义 style 覆盖。
-- theme font/color 引用跨 Core/HIR/MIR 保持符号意图，直到 LIR/OOXML 才映射为 DrawingML theme slots。自定义样式按声明顺序获得稳定、不依赖本地化的 `DslParagraph<N>` Word style ID。
-- 仅在需要时生成 `word/theme/theme1.xml` 与 `word/styles.xml`，同时补齐 content type 和 main-document relationship；无 theme、无 heading、无自定义 style 的既有最小包保持不变。
-- 重复声明、重复属性、未知属性、非法值、缺失 theme 的 theme reference 和未知 style reference 都产生稳定诊断，并保持“错误输入不写任何 DOCX 字节”。
+- 顶层可有零或一个 `theme`。当前 schema 仍只接受 `primary: #RRGGBB` 与 `fonts: (major: "...", minor: "...")`；字体名必须非空。
+- `style <name>: paragraph { ... }` 与 `style <name>: character { ... }` 都创建持久化 Word style。同名 paragraph/character style 可并存，因为两类 ID 空间独立；同 kind 重名仍是 `DuplicateStyle`。paragraph style 接受 `based_on`、`font`、`color` 和下面列出的完整 paragraph format；character style 当前只接受 `font`/`color`。`based_on` 仍只开放 `word.styles.normal`，自定义继承、`next`、`link` 和 effective-properties cache 尚未开放。
+- `font.family` 可写单一 literal/theme family，也可写 `(ascii:, high_ansi:, east_asia:, complex_script:)` 的任意非空子集；每个槽位独立保持 literal 或 `theme.fonts.major|minor` 意图，最终映射为 `w:ascii|hAnsi|eastAsia|cs` 或对应 theme attribute。字体名必须为 1..=31 个 Unicode scalar。
+- `font.size` 接受可精确表示为 half-point 的 `1pt..=1638.5pt`，以及中文字号：`初号/小初/一号/小一/二号/小二/三号/小三/四号/小四/五号/小五/六号/小六/七号/八号`，分别等于 `42/36/26/24/22/18/16/15/14/12/10.5/9/7.5/6.5/5.5/5pt`。
+- 字符量纲字段为：`scale: 1%..=600%`（整数百分比，`w:w`）、`spacing: <signed pt>`（精确 twips，`w:spacing`）、`position: <signed pt>`（精确 half-point，`w:position`）、`kerning: <nonnegative pt>`（精确 half-point，`w:kern`）。超出 OOXML simple-type 值域或不能精确换算时在 emission 前诊断。
+- 字符布尔/枚举字段为 `bold`、`italic`、`underline`、`underline_color`、`baseline`、`strikethrough`、`double_strikethrough`、`all_caps`、`small_caps`、`outline`、`shadow`、`emboss`、`imprint`、`hidden`、`highlight`、`emphasis_mark`。显式 `false` 写 `w:val="0"`；underline color 与 style 合并到同一个 `w:u`。single/double strike、emboss/imprint、非零 position 与 superscript/subscript 的冲突显式报错。
+- `span(style: styles.<name>) [non-empty inline]` 使用 typed `CharacterStyleId`。paragraph style 用在 span、character style 用在 paragraph 都返回 `WrongStyleKind`；未知名称、空内容、缺失/重复/未知参数在写包前失败。span 两端是 run-merge barrier，嵌套 span 由最内层 character style 覆盖，直接 `**`/`*` 等 run properties 仍可叠加。
+- theme/font/color 引用跨 Core/HIR/MIR 保持符号意图，直到 LIR/OOXML 才映射。自定义样式按各自声明顺序获得稳定 `DslParagraph<N>`/`DslCharacter<N>` ID；`DefaultParagraphFont` 作为 character style 基类。
+- 仅在需要时生成 `word/theme/theme1.xml` 与 `word/styles.xml` 并闭合 content type/relationship。重复属性、未知属性、非法值、缺失 theme、未知/错误 kind style reference 都产生稳定诊断，错误输入不写任何 DOCX 字节。
 
-
-当前 v0.9 direct paragraph-formatting 垂直切片把显式段落的格式参数定义为：
+当前 v0.17 direct paragraph-formatting 垂直切片把显式段落及 paragraph style 的共享格式参数定义为：
 
 ```text
 paragraph(
   style: styles.body,
-  alignment: justified,
-  indentation: (start: 24pt, end: 12pt, first_line: 18pt),
+  alignment: distributed,
+  direction: rtl,
+  text_direction: vertical,
+  outline_level: 2,
+  indentation: (
+    start: 24pt,
+    end_chars: 1.5,
+    first_line_chars: 2,
+  ),
   spacing: (before: 6pt, after: 9pt, line: (multiple: 1.5)),
   keep_with_next: false,
   keep_together: true,
   widow_control: false,
   page_break_before: true,
-  tabs: [
-    (position: 1in),
-    (position: 2in, alignment: center, leader: dot),
-  ],
+  snap_to_grid: true,
+  line_numbering: include,
+  hyphenation: auto,
+  auto_space_latin_asian: true,
+  auto_space_asian_numbers: true,
+  kinsoku: true,
+  overflow_punctuation: true,
+  top_line_punctuation: true,
+  word_wrap: true,
+  adjust_right_indent: true,
+  contextual_spacing: true,
+  text_alignment: baseline,
+  borders: (bottom: (style: single, size: 0.5pt, space: 1pt, color: #1F4E79)),
+  shading: (fill: #FFFF00, color: auto, pattern: percent_10),
+  tabs: [(position: 2in, alignment: center, leader: dot)],
 ) [正文]
 ```
 
-- `alignment` 接受 `left|center|right|justified`。直接格式与 `style` 可同时出现；`false` 也是显式级联值，不能因值为假而丢弃。
-- `indentation` 接受 `start`、`end`、`first_line`、`hanging` 的任意子集；值为严格大于零且可表示为 twips 的 `pt|mm|cm|in` 绝对长度。`first_line` 与 `hanging` 互斥。
-- `spacing` 接受正绝对长度 `before`/`after`，以及可选的 `line`。`line` 必须恰有一个规则：`(multiple: <正数>)`、`(exact: <正长度>)` 或 `(at_least: <正长度>)`；multiple 使用每行 240 单位的 Word 语义并执行确定性四舍五入。
-- `keep_with_next`、`keep_together`、`widow_control`、`page_break_before` 只接受 `true|false`，并保持三态意图：省略、显式开、显式关。
-- `tabs` 是 tab-stop record 列表。`position` 必填；`alignment` 默认为 `start`，可选 `start|center|end|decimal|bar|clear`；`leader` 默认为 `none`，可选 `none|dot|hyphen|underscore|heavy|middle_dot`。位置按换算后的 twips 规范化为升序；同一物理位置重复时报错。
-- Core/HIR 保留 typed 长度、枚举和级联意图；MIR 才把长度与倍数行距合法化为 Word 单位；LIR emitter 按 `CT_PPr` 顺序生成 `keepNext`、`keepLines`、`pageBreakBefore`、`widowControl`、`tabs`、`spacing`、`ind`、`jc`。不含段落直接格式时不生成空 `w:pPr`。
-- 重复参数返回 `DuplicateParagraphArgument`，值形状或值域错误返回 `InvalidParagraphArgument`，未开放参数返回 `UnsupportedParagraphArgument`；任一错误都发生在 emission 前且输出保持为空。
-- 本切片尚未开放边框、底纹、contextual spacing、mirror indents、字符单位缩进、负缩进、分散对齐、文本方向和段落级 run properties；不得静默近似为已支持属性。
+- `alignment` 接受 `left|center|right|justified|distributed`；`direction` 接受 `ltr|rtl` 并控制双向阅读顺序；`text_direction` 接受 `horizontal|vertical|bottom_to_top|horizontal_rotated|vertical_rotated|vertical_left_to_right_rotated`，分别映射 OOXML 的六个标准文字流方向。`outline_level` 接受 `body|1..9`。直接格式与 style 可同时出现，显式 `false` 不能因值为假而丢弃。
+- `indentation` 的 `start|end|first_line|hanging` 接受可表示为 twips 的非负 `pt|mm|cm|in`；对应 `*_chars` 接受精确到 0.01 字符的非负 decimal，序列化值为字符数乘 100。一个轴不能同时指定物理长度和字符单位，所有 first-line 形式与所有 hanging 形式互斥。
+- `spacing.before|after` 接受非负绝对长度；`line` 必须恰有 `(multiple: <正数>)`、`(exact: <正长度>)` 或 `(at_least: <正长度>)` 之一。multiple 使用 Word 每行 240 单位并确定性四舍五入。
+- `keep_with_next`、`keep_together`、`widow_control`、`page_break_before`、`snap_to_grid`、`auto_space_latin_asian`、`auto_space_asian_numbers`、`kinsoku`、`overflow_punctuation`、`top_line_punctuation`、`word_wrap`、`adjust_right_indent`、`contextual_spacing` 都保持省略/开/关三态；`line_numbering` 为 `include|suppress`，`hyphenation` 为 `auto|none`，`text_alignment` 为 `auto|top|center|baseline|bottom`。
+- `borders` 支持 `top|left|bottom|right|between|bar`；每边 style 为 `none|single|double|dotted|dashed|thick|wave`，size 为 `0.25pt..=12pt` 且精确到 1/8pt，space 为整数 `0pt..=31pt`，color 为 `auto|#RRGGBB`。`shading` 要求 pattern `clear|solid|percent_5|percent_10|percent_20|percent_25|percent_50|percent_75`，fill/color 可选。
+- `tabs.position` 必填；alignment 为 `start|center|end|decimal|bar|clear`，leader 为 `none|dot|hyphen|underscore|heavy|middle_dot`。位置按 twips 升序规范化，同物理位置重复时报错。
+- Core/HIR 保留 typed 单位、枚举和三态意图；MIR 才换算 twips、字符百分之一、half-points 与 line-spacing；LIR emitter 严格按 `CT_PPr`/`CT_RPr` schema order 序列化。不含直接格式时不生成空 `w:pPr`。
+- 缺失、重复、unsupported、值形状和值域错误都在 emission 前返回字段专用稳定诊断，且抑制由同一根因引发的级联诊断。
 
 当前 v0.5 metadata 垂直切片采用严格窄面：
 
@@ -412,26 +430,24 @@ data offices = [
 ]
 ```
 
-Word custom XML：
+Word custom XML（当前 v0.18 可执行语法）：
 
 ```text
 data_store project {
-  item_id: uuid"B0E1F2A3-4C5D-4E6F-8A9B-0C1D2E3F4A5B"
-  xml: xml"""
-    <project>
-      <customer>{{ params.customer }}</customer>
-    </project>
-  """
+  item_id: "{B0E1F2A3-4C5D-4E6F-8A9B-0C1D2E3F4A5B}"
+  xml: "<project><customer>Acme</customer></project>"
+  schemas: ["urn:example:project"]
 }
 ```
 
 边界：
 
 - params/data 可参与 DSL 的 `if`、`for` 和函数计算。
-- data_store 在生成时解析、插值并持久化，但不能反向作为 DSL 控制流输入；SDT 可在 Word 中绑定它。
-- 邮件合并的数据源属于独立的 Word 运行期机制，不等同于 data_store。
-- `xml"""` 必须是 well-formed XML 1.0；拒绝 DTD、entity declaration、external entity 和 URI resolution。
-- XML 插值只产生转义后的 text 或 attribute scalar；不能动态生成 QName、元素结构或原始 markup。
+- data_store 在生成时解析并持久化，但不能反向作为 DSL 控制流输入；SDT 可在 Word 中绑定它。
+- v0.18 的 `item_id` 和 `xml` 使用字符串字面量；`item_id` 必须是唯一 UUID 并规范化为大写花括号形式。
+- XML 必须有且仅有一个根元素；拒绝 DTD、entity declaration、external entity、URI resolution 和非 UTF-8 声明。已有 XML declaration 原样保留，没有 declaration 时 emitter 补入 UTF-8 declaration。
+- `schemas` 是可选的 namespace URI 字符串列表，保持源码顺序写入 item properties；store 名和 item ID 分别在各自命名空间唯一。
+- `xml"""..."""`、安全结构化插值和动态 XML 构造仍是后续语法；v0.18 不把普通字符串中的模板文本当作插值执行。
 - OOXML 片段不允许放进安全 custom XML literal；OOXML raw 只存在于 unsafe 边界。
 
 ### 3.8 表达式、绑定和类型
@@ -462,6 +478,189 @@ let label_text = if len(active) == 1 { "office" } else { "offices" }
 - bool/int/decimal/date/length 的文本格式是 locale-neutral canonical form；面向读者的格式必须调用 `format`。
 - dict 迭代键；键值对使用 `.items`，顺序为插入顺序。
 
+#### v0.20 参数与有限展开基线
+
+v0.20 在 v0.19 纯前端之上加入递归集合值、结构化 record 和有限 block `for`，且不把运行期语言泄漏到文档 IR：
+
+```text
+params {
+  lines: list<{
+    description: string,
+    quantity: int,
+    amount: decimal,
+  }>
+}
+
+let marks = ["net", "gross"]
+
+document {
+  for line in params.lines {
+    if line.quantity > 0 {
+      paragraph [{{ line.description }} × {{ line.quantity }} = {{ line.amount }}]
+    }
+  }
+}
+```
+
+- 当前参数类型以 `string`、`bool`、checked `i64` `int`、exact `decimal` 和 nominal enum 为叶子，并递归组合 `list<T>`、单层 `option<T>` 与结构 record `{ field: T, ... }`。字段必须显式标注类型；list 同质；record 字段名唯一。default 可以使用同类型的常量与 enum variant；不能引用 `params` 或 `let`。
+- decimal 使用 `i128` coefficient 与最多 38 位规范化 scale，不经过 `f64`。JSON object/array 递归解码为 exact host value；根仍必须是 object。v0.23 起 JSON `null` 只属于 option；每一层重复 key 都保留到诊断，record 的缺失、未知、重复字段和叶子类型错误报告完整路径，例如 `lines[2].amount`。
+- 宿主通过 library `InputValues` 或 CLI `--params <JSON file>` 注入不可变值。enum 参数接收裸 variant string；record 在校验后按声明字段顺序规范化，因此仅改变 JSON object 字段顺序不会改变 DOCX bytes。
+- 当前 evaluator 支持 scalar/list/record/enum/option 字面量与 constructor、`params.name`、record/optional 成员访问、顶层顺序 `let`、expression match、整数 range、括号、一元 `!`/`-`、`+`、`??`、`==`/`!=`、`<`/`<=`/`>`/`>=`、`&&`/`||`。不做数值、字符串或 option 隐式转换；每个表达式最多 512 个求值节点。
+- `for name in expression { blocks }` 的 iterable 必须求值为 list。循环保持输入顺序；空 list 产生零个 block；循环体可嵌套 `if`/`match`/`for`；局部绑定词法作用域化，内层同名 binding 临时 shadow 外层并在退出时恢复。当前不支持解构、`break`、`continue`、mutation 或循环内 `let`。
+- Pure Frontend 为每次循环迭代和 component 调用分配内部 `ExpansionId`，并以 `(ExpansionId, SourceSpan)` 记录插值、动态 constructor 值和 `if`/`match`/`for` 所选 block sequence。同一 CST 节点被重复实例化时不会互相覆盖；该身份只存在于前端求值结果，不成为 Core/HIR/MIR/LIR 的公共节点。
+- `{{ expression }}` 复用同一个 evaluator，只允许具有 canonical text 的 string/int/decimal/enum/present-option 结果；`none`、bool 和 collection 不可直接插值。既有 `{{ word.* }}` 域调用仍由 field parser 处理，不把 Word 运行期值拉回 DSL 求值。当前动态 constructor 切片仍只覆盖内容控件的 `checked`、`multiline`、`temporary` 与 `allow_insert_delete` bool。
+- block `if`/`match`/`for` 都在 typed Core 构造前完成实例化。document、section 正文、header/footer、note/endnote、comment body、textbox 和 block content control 等所有 block story 走同一前端展开路径；Core/HIR/MIR/LIR 不保留 condition、match、loop、binding 或 expression 节点。
+- 一个 host collection 最多包含 100,000 个递归 collection item；一次编译的循环/comprehension 迭代总量同受该上限约束；活动 `if`/`match`/`for` 展开深度最多 128 层；展开后的 block 总量最多 50,000。预算耗尽、非 list iterable、nominal type/pattern、成员错误和递归输入 schema 错误都有稳定 diagnostic code 与 source span；任一错误不构造 Core，也不写输出。
+
+#### 当前 v0.21 静态 callable 切片
+
+v0.21 在同一 Pure Frontend seam 加入具名静态 callable；声明、调用、参数绑定、类型检查、调用图检查和实例化均在 typed Core 构造前完成：
+
+```text
+fn double(value: int) -> int = value * 2
+fn repeat(value: int, other: int = value) -> int = value + other
+
+component badge(label: string) -> inline [**{{ label }}**]
+
+component invoice_line(
+  label: string,
+  quantity: int,
+  price: decimal,
+) -> blocks {
+  paragraph [{{ badge(label) }} × {{ quantity }} = {{ quantity * price }}]
+}
+
+document {
+  invoice_line("Consulting", quantity: 3, price: 1250.00)
+}
+```
+
+- `fn name(parameters) -> type = expression` 定义纯数据函数。当前参数和返回类型复用 `string`、`bool`、checked `i64` `int`、exact `decimal`、`list<T>` 与结构 record；函数体可调用其他 `fn`，但不能生成文档内容。
+- `component name(parameters) -> blocks { ... }` 与 `component name(parameters) -> inline [...]` 分别返回 block sequence 和 inline sequence。block component 以独立 block-call 行调用；inline component 在 `{{ component(...) }}` 位置实例化，并保留 strong/span/bookmark 等 typed inline 结构，不先压成字符串。
+- 调用同时支持 positional 与 named argument；named argument 后禁止 positional argument。未知、缺失、重复参数均有独立稳定诊断。default 按声明顺序求值，只能引用更早的 callable 参数；caller 显式值在 caller scope 求值。
+- 名称与 callable kind 在全文件静态解析。数据位置只能调用 `fn`，block 行只能调用 `blocks` component，直接 inline 插值只能调用 `inline` component；错误 context 不进入 Core。
+- function body、default 和调用参数在 Pure Frontend 做结构类型检查；运行期求值仍复查实值类型和函数返回类型，作为编译器不变量的第二道防线。当前没有隐式 int/decimal/string 转换；`int * decimal` 的结果为 exact `decimal`。
+- 编译器构建完整 callable graph，直接递归、互递归和跨 function/component 环均在实例化前拒绝。当前 callable 最多 1,024 个，每个最多 64 个参数，调用图最多 10,000 条边；一次编译最多 100,000 次 callable invocation，活动调用深度最多 128。
+- component 每次调用分配新的 `ExpansionId`。参数 locals、嵌套 `if`/`for`、inline interpolation、动态 constructor 值及进一步 component 调用均以该实例隔离；同一 component CST 被多次展开不会覆盖前次求值。
+- 当前函数调用可出现在函数体、component 参数、插值和控制表达式中；顶层 `let` 仍在 callable catalog 建立前顺序求值，因此 v0.21 不允许 `let` 调用用户函数。方法调用、重载、泛型、variadic、tail-content 参数和 component 一等值仍未实现。
+
+#### 当前 v0.22 typed expression plan 与 list comprehension 切片
+
+v0.22 把 v0.21 分离的静态类型解析器与运行期 token evaluator 合并为一次 lowering、重复执行的 typed expression plan，并开放有限 list comprehension：
+
+```text
+fn double(value: int) -> int = value * 2
+fn keep(value: bool) -> bool = value
+
+let active = [
+  office
+  for office in params.offices
+  if keep(office.active)
+]
+let doubled = [double(item) for item in 1..=3]
+
+document {
+  for office in active {
+    paragraph [{{ office.name }}]
+  }
+}
+```
+
+- `[` *element* `for` *name* `in` *iterable* (`if` *predicate*)? `]` 是 lossless Surface/CST 节点。当前只接受单名绑定；iterable 必须静态为 `list<T>`，predicate 必须为 `bool`，结果为保持输入顺序的 `list<U>`。
+- element 与 predicate 共享 comprehension local；该 local 只在两者内可见，内层同名 comprehension/`for`/callable 参数按词法规则 shadow 外层值，退出后恢复。空输入产生空 list，不执行 predicate 或 element。
+- 当前可执行 range 为两个非负 `i64` 整数字面量构成的闭区间 `start..=end`；`start > end` 产生空 list。半开 range、动态 bound、step、解构、多个 `for` clause 和异步/惰性 iterator 尚未开放。
+- `TypedExprPlan` 统一保存已解析的 literal/name/member、list/record/range、conditional、unary/binary、function call 与 comprehension 节点及其静态 `InputType`/`SourceSpan`。静态 callable 检查与运行期 evaluator 复用同一 lowering，不再维护第二套 token/type 运算语义。
+- plan 以表达式 `SourceSpan` 在一次编译内缓存；重复循环和 component 实例只执行 plan。comprehension/range 输出 item、comprehension/`for` 迭代步数与 callable invocation 分别进入同一编译级共享预算，越界在 Core 构造前返回稳定诊断且不写输出；scalar token expression 仍受 512 节点上限约束。
+- callable declaration 先建立签名 catalog，顶层 `let` 再按源码顺序求值，因此 v0.22 允许 `let` 调用已声明的非递归 `fn`。全部 binding 类型确定后再统一检查 callable body、参数、context 与 DAG；函数和 component 仍不是一等值。
+- 当前实现已推进至 v0.26 的 page/section 标准版式：page/columns 的 typed value 已贯通 Core/HIR/MIR/LIR，MIR 独占 Word twips 正规化，emitter 按 `CT_SectPr` 顺序生成；下一切片是多级 numbering/list。Word 365 扩展继续后置，控制流仍须在 typed Core 构造前完成类型检查和有限展开。
+
+#### 当前 v0.23 `enum`、`option` 与穷尽 `match` 切片
+
+v0.23 已开放无 payload 的 nominal enum、单层 `option<T>` 与 enum/option match，不把 pattern matching 扩成通用动态分派：
+
+```text
+enum Trend { up, flat, down }
+
+params {
+  trend: Trend
+  subtitle: option<string>
+}
+
+fn trend_label(value: Trend) -> string =
+  match value {
+    Trend.up => "增长",
+    Trend.flat => "持平",
+    Trend.down => "下降",
+  }
+
+document {
+  match params.subtitle {
+    none => {
+      paragraph [无副标题]
+    }
+    value => {
+      paragraph [{{ value }}]
+    }
+  }
+}
+```
+
+- enum 是 nominal type；variant 只能写作 `Type.variant`。同名 enum、同 enum 内重复 variant、未知 type/variant 均在 Pure Frontend 诊断。v0.23 不支持 payload、generic、开放 enum 或 imported enum。
+- host JSON 在已声明 enum 类型的位置用裸 variant string，例如 `"up"`；校验后转成携带 enum identity 的值，不与普通 string 混用。
+- `option<T>` 的值为 `none` 或一个 `T`。v0.23 禁止嵌套 option。JSON `null` 仅能进入 option；缺失且无 default 的 option 参数/record field 归一化为 `none`，缺失且有 default 时使用 default，显式 `null` 始终表示 `none`而不触发 default。
+- expression match 的 arm 为 `pattern => expression`；block match 的 arm 固定为 `pattern => { blocks }`。enum pattern 为 qualified variant，option pattern 为 `none`、单名 binding 或 `_`；v0.23 不开放 guard、alternation、literal pattern、tuple/record 解构。
+- enum match 必须覆盖全部 variant或具有 `_`；option match 必须覆盖 `none` 与 present binding或具有 `_`。重复 pattern、`_` 后 arm 和其他不可达 arm是错误；非穷尽诊断列出缺失 case。
+- expression match 的全部 arm 必须产生兼容类型；block arm 产生有限 block sequence。只执行选中的 arm，arm binding 仅在该 arm 内可见，退出后恢复。
+- `a ?? b` 要求 `a: option<T>`、`b: T` 并惰性产生 `T`；`a?.field` 要求 `a: option<Record>` 并产生 `option<FieldType>`。当字段本身已是 option 时，`?.` 保持单层 option 而不再嵌套。两者直接进入 typed expression plan，未选中的 `??` 右值不执行。
+- enum、option、pattern、match arm、临时 binding、coalesce 与 optional-member 都在 typed Core 前消失；失败不构造 Core且不写 package。
+
+#### 当前 v0.24 动态 table row/cell 切片
+
+v0.24 为数据驱动表格增加专用、lossless 的 table/row/cell body grammar；它不是把任意 block 塞进 table，也不是在 Core 以后运行模板：
+
+```text
+params {
+  rows: list<{
+    name: string,
+    quantity: int,
+    notes: list<string>,
+  }>
+}
+
+table(layout: fixed, columns: [2in, 1in]) {
+  header(content_control: (kind: rich_text, temporary: true)) {
+    cell [Name]
+    cell [Quantity]
+  }
+
+  for row_data in params.rows {
+    row(content_control: (kind: rich_text, temporary: row_data.quantity > 0)) {
+      cell {
+        paragraph [**{{ row_data.name }}**]
+        for note in row_data.notes {
+          list(kind: unordered) { item [{{ note }}] }
+        }
+      }
+      if row_data.quantity > 0 {
+        cell(content_control: (kind: plain_text)) [{{ row_data.quantity }}]
+      } else {
+        cell [zero]
+      }
+    }
+  }
+}
+```
+
+- `table(...) { ... }` body 只接受 `header`、`row`、block `if`、block `match` 和 block `for`；`header`/`row` body 只接受 `cell` 及同三种控制流。两层都复用同一 typed expression/match plan、词法 local、`ExpansionId`、深度和 50,000 expanded-node 预算，嵌套组合不建立第二套 evaluator。
+- 一个 table 必须二选一：旧的 `header:`/`rows:` 参数形式，或新的 body 形式；混用是 `InvalidTableArgument` 且不写输出。body 中 header 可省略、最多一个，并且必须在所有实际展开出的 row 之前。
+- `cell [inline]` 是单段快捷形式；`cell { blocks }` 保存一个或多个真实 block，因此 paragraph、list、嵌套 table、image、textbox 和 block content control 沿既有 story-aware lowering 路径处理，不先压成 string。空 block cell 仍归一化为一个终止空段落以满足 Word cell 内容模型。
+- `cell` 参数为正整数字面量 `row_span`、`column_span` 和可选 `content_control`；`header`/`row` 当前只接受可选 `content_control`。span 仍是结构常量，不接受运行期表达式；内容控件的 `checked`、`multiline`、`temporary`、`allow_insert_delete` 可使用当前实例中的 bool 表达式。
+- Pure Frontend 记录 table-item、row-item 和普通 block 三种带 context 的有限展开结果。Surface lowering 消费后只产生既有 `Core Table/TableRow/TableCell`；HIR/MIR/LIR 不新增 condition、match、loop、binding、expression 或 expansion identity。
+- 展开后的静态表格继续进入同一 MIR occupancy/width planner：span 放置、纵向 continuation、mixed-width merge、fixed/autofit 与 Word 单位规则没有旁路。扁平 occupancy matrix 在分配前执行 checked `row_count × column_count`，并拒绝超过 1,000,000 slot 的表格。
+- 空循环本身产生零个 row。若存在 header，则 header-only table 合法并生成一个重复表头行；header 与 row 都不存在时表格无语义行，仍以 `InvalidTableArgument` 拒绝。无论是 schema、展开预算、header placement、span 还是 occupancy 错误，都在 emitter 前闭合且保持 destination 未写入。
+
+
+
 ### 3.9 条件、match 和有限循环
 
 ```text
@@ -482,51 +681,48 @@ for row in sales.rows {
 }
 ```
 
-- markup 中的 if/match 分支是 block sequence；表达式中的分支是单个 expression。
-- enum match 必须覆盖全部 variant，或使用 `_`。
-- option match 可用 `none` 与绑定 pattern；其他开放值域必须有 `_`。
+以下规则描述完整语言目标；v0.23 当前切片收窄为 enum/option 的 expression/block match、单名 option binding、`_` fallback、`??` 与 `?.`。解构、多 clause comprehension、guard、literal/open-domain match、`take` 和 `tree.flatten` 仍未实现。
+
+- markup match arm 固定承载 block sequence；表达式 match arm承载单个 expression。
+- enum match 必须覆盖全部 variant或使用 `_`。
+- option match 使用 `none` 与单名 present binding，或使用 `_`；binding 仅在对应 arm scope 可见。
 - for pattern 支持单名或固定元组解构；不支持 break/continue。
 - filtering 使用 comprehension；提前截断使用审计过的 `take`。
 - `tree.flatten(tree, order: depth_first)` 返回受预算限制的 `list<{ value, depth, path }>`；输入必须无环。
 
 ### 3.10 函数与组件
 
-数据函数：
+当前可执行语法：
 
 ```text
-fn trend_of(growth: decimal) -> Trend =
-  if growth > 0.00 {
-    Trend.up
-  } else if growth == 0.00 {
-    Trend.flat
-  } else {
-    Trend.down
-  }
-```
+fn line_total(quantity: int, price: decimal) -> decimal = quantity * price
 
-文档组件：
-
-```text
-component sales_line(row: Sale) -> blocks {
+component sales_line(
+  description: string,
+  quantity: int,
+  price: decimal,
+) -> blocks {
   paragraph [
-    **{{ row.region }}**：{{ format.money(row.amount, currency: "CNY", locale: "zh-CN") }}
+    **{{ description }}**：{{ quantity }} × {{ price }} = {{ line_total(quantity, price) }}
   ]
 }
 
-component badge(text: string) -> inline [
-  span(style: code_char) [{{ text }}]
-]
+component badge(text: string) -> inline [**{{ text }}**]
+
+document {
+  sales_line("Consulting", quantity: 3, price: 1250.00)
+  paragraph [Status: {{ badge("approved") }}]
+}
 ```
 
 约束：
 
-- fn 返回数据类型，函数体是单个纯表达式。
-- component 返回 `inline` 或 `blocks`；组件体是相应 content grammar。
-- fn/component 不是一等值：不能放入变量、list、record，不能作为参数或返回值。
-- 调用目标静态解析，因此直接与互递归都能在编译期拒绝。
-- 默认参数允许，但默认值只能引用更早的 params、let、import 和纯 builtin。
-- 没有 variadic、方法重载、泛型函数和用户 trait。
-- 尾部 content 参数允许作为 surface sugar；其 Core 展开是显式 `body:` 参数。
+- `fn` 返回数据类型，函数体是单个纯表达式；`component` 返回 `inline` 或 `blocks`，组件体必须使用相应 content grammar。
+- `fn`/`component` 不是一等值：不能放入变量、list、record，不能作为参数或返回值。
+- 调用目标与 content kind 静态解析；直接和互递归都由 callable DAG 校验在编译期拒绝。
+- 参数必须显式标注类型。default 只能引用声明中更早的 callable 参数；无隐式 conversion。
+- 当前支持 positional/named argument、默认参数和 lexical parameter locals；没有 variadic、方法重载、泛型函数、用户 trait 或 tail-content 参数。
+- 完整语言仍计划允许经过审计的 builtin、imported pure symbol 与 `body:` content 参数；这些不是 v0.21 已实现能力。
 
 ### 3.11 文档结构与构造器
 
@@ -538,8 +734,8 @@ document(compatibility: word_365) {
     page: (size: a4, margin: 25mm),
     columns: 1,
   ) {
-    header(first: false) {
-      paragraph [页眉]
+    header(kind: first) {
+      paragraph [首页页眉]
     }
 
     paragraph(style: word.styles.normal) [正文]
@@ -552,16 +748,18 @@ document(compatibility: word_365) {
 | 构造器 | 主要参数 | HIR 意图 |
 |---|---|---|
 | `document` | compatibility、defaults | DocumentIntent |
-| `section` | page、columns、break、regions | Section |
+| `section` | page、columns、line_numbering、break、regions | Section |
 | `header`、`footer` | first、even、default | HeaderFooterCatalog |
 | `paragraph` | style、role、properties | Paragraph |
 | `heading` | level、style | Heading paragraph |
 | `list`、`item` | kind、start、level、style | ListBlock/ListItem |
-| `table` | columns、header、rows、style、caption | Table |
+| `table`、`header`、`row`、`cell` | layout、width、columns、span、content_control、body | Table/TableRow/TableCell |
 | `figure` | caption、alt、placement | Figure |
 | `image` | source、size、alt、placement | Asset intent |
+| `textbox` | width、height、position、wrap、margins、locks | Floating textbox/independent story |
 | `link` | url、tooltip | Hyperlink |
 | `label` | name、kind | Symbol |
+| `bookmark` | name、inline body | Named inline range/Symbol |
 | `note` | kind、body | Footnote/Endnote intent |
 | `math` | display、expression | OMML semantic math |
 | `code`、`quote` | style、language | Semantic block |
@@ -588,7 +786,7 @@ table(
 - 每行 cell 从左到右放入下一个未占用逻辑列；上方纵向合并占用的列自动跳过，调用者不写 continuation placeholder。
 - HIR 只保存正的语义 span。HIR → MIR 建立完整矩形 occupancy grid，拒绝越界、交叉占用和未完整覆盖的行；任一错误都在 emission 前返回稳定诊断且输出为空。
 - LIR 才出现 horizontal grid span 与 vertical merge restart/continue；emitter 按 `w:tcW` → `w:gridSpan` → `w:vMerge` 顺序生成 `w:tcPr`。
-- v0.10 当时只接受正的 `pt`/`mm`/`cm`/`in` 固定列宽和 string cell content；v0.11 在不改变 span 语义的前提下开放复杂宽度。嵌套 block、cell style、边框与底纹仍未开放。
+- v0.10 当时只接受正的 `pt`/`mm`/`cm`/`in` 固定列宽和 string cell content；v0.11 开放复杂宽度，v0.24 开放 rich block cell，v0.25 已开放标准 table/row/cell 直接格式。命名 table style、条件 banding/`tblLook` 与 table style 继承仍未开放。
 
 当前 v0.11 complex-table-width 垂直切片开放 typed layout、table width 和 preferred column width：
 
@@ -608,15 +806,206 @@ table(
 - 同量纲的合并列确定性求和；跨 `auto`/absolute/percent 的 mixed-width merge 没有可精确相加的 preferred width，因此保留 grid span 而不伪造 `w:tcW`。
 - LIR/emitter 写 `w:tblW`、`w:tblLayout` 和可选 `w:tcW`；`w:gridCol/@w:w` 只接收合法 twips，auto/percent grid column 省略该属性。既有全绝对 fixed table 的 OOXML 结构保持不变。
 
+当前 v0.24 dynamic-table 垂直切片在上述同一 table intent 上增加 body 形式；旧参数形式继续兼容，但不能与 body 混用。body 中的 header/row/cell 及其 `if`/`match`/`for` 在 Pure Frontend 实例化；inline cell 归一化为单个 paragraph，block cell 保留 `Vec<Block>`，row/cell content control 与 rich child blocks 随既有 Core → HIR → MIR → LIR 路径传播。MIR 仍是唯一 occupancy/width 求解点，并在分配 row-major matrix 前限制最多 1,000,000 slot。
+
+#### 当前 v0.25 table/row/cell 标准直接格式切片
+
+v0.25 在 v0.24 body grammar 上加入 typed 直接格式，不引入 string property bag，也不把 OOXML QName 暴露给 DSL：
+
+```text
+table(
+  layout: fixed,
+  width: 100%,
+  columns: [50%, 50%],
+  alignment: center,
+  indent: 12pt,
+  direction: rtl,
+  cell_spacing: 2pt,
+  cell_margins: (top: 2pt, left: 4pt, bottom: 2pt, right: 4pt),
+  borders: (
+    top: (style: single, size: 0.5pt, color: #1F4E79),
+    inside_horizontal: (style: dashed),
+    inside_vertical: (style: dotted)
+  ),
+  shading: (fill: #DDEEFF, pattern: clear)
+) {
+  header(height: (value: 20pt, rule: exact), allow_split: false) {
+    cell(
+      margins: (top: 3pt, left: 4pt, bottom: 3pt, right: 4pt),
+      borders: (diagonal_down: (style: single)),
+      shading: (fill: #ABCDEF, pattern: clear),
+      vertical_alignment: center,
+      text_direction: vertical,
+      wrap: false,
+      fit_text: true
+    ) [表头]
+    cell [值]
+  }
+  row(height: 12pt, allow_split: true) {
+    cell [正文]
+    cell { paragraph(spacing: (line: (multiple: 1.5))) [富文本单元格] }
+  }
+}
+```
+
+- `table` 新增 `alignment: start|center|end`、非负绝对长度 `indent`、`direction: ltr|rtl`、非负绝对长度 `cell_spacing`、四边可选但至少一边存在的 `cell_margins`、`borders` 与 `shading`。table border 支持 `top|left|bottom|right|inside_horizontal|inside_vertical`；单边 border record 与 paragraph border 共用 style/size/space/color 值域，shading 共用 fill/color/pattern 值域。
+- `header`/`row` 新增 `height` 与 `allow_split`。裸绝对长度等价于 `height: (value: ..., rule: at_least)`；record 的 `value` 必填，`rule` 为 `at_least|exact`。`allow_split` 保留 explicit false/true；header 构造本身表示重复表头，不另设会与 placement 冲突的 `repeat_header` 开关。
+- body `cell` 新增 `margins`、`borders`、`shading`、`vertical_alignment: top|center|bottom`、六值 `text_direction`、`wrap` 与 `fit_text`。cell border 还支持 `diagonal_down|diagonal_up`。legacy `header:`/`rows:` cell 继续是兼容输入；row/cell 直接格式只在 lossless body grammar 中表达。
+- 字体、字号、字符间距、行距、段落对齐和分页控制不在 cell 上复制第二套属性；rich block cell 内继续使用既有 `paragraph`/`span` typed format。`layout: fixed|autofit`、preferred width、row/column span 与 content control 也继续走原有路径。
+- Core/HIR 保留绝对长度、方向、border/shading 和 explicit bool 意图；MIR 把表格长度正规化为 twips，并让纵向 continuation cell 继承起始 cell 的直接格式；LIR 只接收 schema-ready 值。`allow_split` 在 emission seam 反向映射为 `w:cantSplit`，`wrap` 反向映射为 `w:noWrap`。
+- emitter 严格按 `CT_TblPr`、`CT_TrPr`、`CT_TcPr` 内容模型写 `w:bidiVisual/w:tblW/w:jc/...`、`w:trHeight/w:cantSplit/w:tblHeader` 与 `w:tcBorders/w:shd/w:noWrap/w:tcMar/w:textDirection/w:tcFitText/w:vAlign`；省略值不生成节点，显式 false 用 `w:val="0"` 保留。
+- 非法枚举、负长度、空 margin/border record、未知/重复字段或错误值类型均在 package emission 前产生稳定诊断并保持 no-write。有效输出覆盖 deterministic bytes、实际 CLI DOCX 生成与 OOXML schema validation。
+
+v0.26 已完成 page/section 标准版式。后续标准格式切片依次为：
+
+1. 多级 numbering/list：编号格式、level text、缩进、重启、续编和 paragraph/run level formatting；
+2. 完整 style/theme：自定义 `based_on`、`next`、`link`、table/numbering style、document defaults 和完整主题色槽；
+3. image/figure：自动尺寸、crop、rotation、effects、caption 和浮动图片。
+
+每个切片继续复用现有 typed format/value 类型，在 Core/HIR/MIR/LIR 各层保持独立类型，并以 deterministic bytes、invalid no-write 和 OOXML schema validation 作为完成条件。完成这些标准格式能力后再进入 Word 365 扩展。
+
+#### 当前 v0.26 page/section 标准版式切片
+
+```text
+section(
+  page: (
+    size: a4,
+    orientation: landscape,
+    margin: (top: 20mm, right: 21mm, bottom: 22mm, left: 23mm),
+    header_distance: 12mm,
+    footer_distance: 13mm,
+    gutter: 5mm,
+    mirror_margins: true,
+  ),
+  columns: (count: 3, spacing: 12mm, separator: false),
+  line_numbering: (count_by: 5, restart: page),
+) {
+  paragraph [横向三栏正文]
+}
+```
+
+- 文件可直接包含一个或多个 `section { ... }`，也可把它们放在显式 `document { ... }` 中；同一 document 不允许同时出现 unscoped body block 和显式 section。`page`、`columns` 与 `line_numbering` 均可省略且不可重复；省略后不伪造对应 OOXML。
+- `page.size` 必填，取 `a3|a4|a5|letter|legal|tabloid`，或 `(width: <length>, height: <length>)`。自定义宽高必须是可转换为 `1..=31680` twips（最大 22in）的正 `pt|mm|cm|in` 长度。`orientation` 可省略或取 `portrait|landscape`；预设纸型在 landscape 时确定性交换宽高，自定义纸型的显式方向必须与宽高关系一致。
+- `page.margin` 必填，接受四边统一的非负绝对长度，或四个必填字段 `top|right|bottom|left` 的 record；各值最大 22in。`header_distance`、`footer_distance`、`gutter` 也是非负且最大 22in，默认分别为 `0.5in`、`0.5in`、`0`。`mirror_margins` 是可选 bool，显式 `false` 不会退化成省略。
+- `columns` 保留旧的 `1..=45` 整数简写，并新增 `(count: 1..=45, spacing: <nonnegative length>?, separator: bool?)`。当前只生成等宽栏；`spacing` 是相邻栏间距，`separator` 控制栏间分隔线，显式 `false` 生成 `w:sep="0"`。逐栏宽度与不等宽栏尚未开放。
+- 旧写法 `page: (size: a4, margin: <positive length>)` 和 `columns: <integer>` 保持相同默认 header/footer distance、gutter、纸张 twips 与 XML 结构。无显式 section 的 consumer-default 隐式 section 仍不生成 `w:sectPr`，因此最小 DOCX 字节不变。
+- Core/HIR 以各层独立的 `SectionFormat`、`PageSetup`、`PageSize`、四边 `PageMargins`、`ColumnLayout` 和三态 bool 保存语义意图；MIR 统一正规化为 Word twips 和 schema enum；LIR 只接收 schema-ready page/columns 值。emitter 按 `CT_SectPr` 次序写 header/footer references、`w:type`、`w:pgSz`、`w:pgMar`、`w:mirrorMargins`、`w:lnNumType`、`w:cols`、`w:titlePg`，不在序列化阶段推断或修复版式。
+- 非末节的 `sectPr` 仍放入该节末段落的 `w:pPr` 并显式使用 `nextPage`，末节放入 `w:body/w:sectPr`。非法枚举、范围、方向/尺寸矛盾、缺失/未知/重复 record 字段或错误值类型都在 package emission 前产生稳定诊断并保持 no-write；有效输出覆盖 legacy XML regression、deterministic library/CLI bytes 与 OOXML schema validation。
+- `line_numbering` 继续是独立 record：`count_by: 1..=100`、`start: 0..=32767`、`restart: continuous|page|section`、`distance: auto|<nonnegative length>`；字段可省略，默认分别为 `1/0/continuous/auto`。它生成 `w:lnNumType`，不与 paragraph 的 `line_numbering: include|suppress` 混为一个开关。
+
+当前 v0.12 header/footer story 垂直切片在显式 section 中开放六个独立槽位：
+
+```text
+section {
+  header(kind: default) {
+    paragraph [默认页眉]
+  }
+  header(kind: first) {
+    paragraph [首页：第 {{ word.page_number() }} 页]
+  }
+  footer(kind: even) {
+    paragraph [偶数页：{{ word.page_count() }} 页]
+  }
+  paragraph [正文]
+}
+```
+
+- `header`、`footer` 必须位于显式 `section` 内；唯一参数 `kind` 必填，取 `default|first|even`，缺失、未知值、重复参数与同节重复 kind 都在 emission 前返回稳定诊断。
+- region body 不能为空，当前复用 section 的 block grammar 子集，支持 prose/paragraph、list、table、image 和 typed inline field；region 内不能再声明 section/header/footer。
+- 每个 region 在 HIR 中是独立 `Flow`，由 section 的 `HeaderFooterBinding` 按 header/footer × default/first/even 槽位拥有；MIR 把这些 flow 分配为独立 `Story`，不把页眉页脚内容拼入正文。
+- 六个槽位分别按 OOXML section 语义继承：本节某槽声明 `Owned` 时只覆盖该槽；未声明的槽继续继承上一节同槽，首节未声明槽为空。当前语法没有显式“清除已继承槽位”操作。
+- 有效 `first` 槽位使对应 section 生成 `w:titlePg`；文档任一有效 `even` 槽位使 `word/settings.xml` 生成 `w:evenAndOddHeaders`。
+- 每个 region 生成独立 `/word/headerN.xml` 或 `/word/footerN.xml`。图片 relationship 相对于所属 region part 写入其局部 `.rels`；正文 `document.xml.rels` 只拥有到 header/footer part 的关系。所有 part、relationship 和 content type 都由 LIR package plan 确定性分配。
+- region 中的 `word.page_number()`、`word.page_count()`、`word.ref(name:)`、`word.page_ref(name:)` 与正文采用相同 field 表示，且允许声明同段 inline bookmark range；只有实际包含字段的 story 才要求 `w:updateFields`。页眉页脚当前不支持嵌套 region、脚注尾注、批注修订及除 v0.17 typed textbox 之外的 floating drawing；v0.18 SDT 使用与正文相同的 typed content-control lowering，并按 story 局部需求声明 `w14`/`w15` MCE。
+
+当前 v0.13 footnote/endnote story 垂直切片把注释声明为正文中的 typed inline reference，并把正文放入独立 story：
+
+```text
+paragraph [
+  正文说明 note(kind: footnote) {
+    paragraph [脚注正文，可含 **富文本** 与 {{ word.page_number() }}。]
+    list(kind: unordered) {
+      item [脚注中的列表项]
+    }
+  }。
+]
+
+paragraph [
+  补充说明 note(kind: endnote) {
+    paragraph [尾注正文。]
+  }。
+]
+```
+
+- `note` 只能出现在主文档的 inline content 中；唯一参数 `kind` 必填，取 `footnote|endnote`。缺失、重复、未知参数或非法值都在 emission 前返回稳定诊断，输出保持未写入。
+- `note` 使用“行内锚点 + 独立非空 block body”。body 复用当前 block grammar，可含 prose/paragraph、list、table、image 和 typed field；body 内不能声明 section/header/footer，也不能递归嵌套 `note`。
+- Core/HIR 保存一个按首次引用顺序注册的 `NoteCatalog`，正文只保存 typed note handle；每个 note body 在 HIR 中拥有独立 `Flow`，在 MIR 中成为独立 footnote/endnote `Story`，不会拼入 main story。
+- MIR → LIR 分别为脚注和尾注按 `1..` 独立分配稳定 OOXML ID；调用者不可传入 `w:id`。LIR 自动加入 ID `-1` 的 separator 与 ID `0` 的 continuation separator，并把普通条目分别装入 `word/footnotes.xml` 与 `word/endnotes.xml`。
+- emitter 在正文写 `w:footnoteReference`/`w:endnoteReference`，在注释正文首段写对应 reference marker；package plan 同步生成 main-document relationship、content type，以及注释 story 内图片的 part-local relationship。
+- 注释正文中的 dirty field 与其他 story 一样触发 `word/settings.xml` 的 `w:updateFields`。当前不开放自定义标记、编号格式/起始值/重启策略、节级 `footnotePr/endnotePr`、continuation notice 和跨 story note。
+
+当前 v0.14 bookmark/reference 垂直切片使用显式双中括号 range 语法与全命名参数，并把低层书签范围与未来的题注 label 分开：
+
+```text
+paragraph [
+  参见 {{ word.ref(name: "gross_margin") }}，
+  位于第 {{ word.page_ref(name: "gross_margin") }} 页。
+]
+
+paragraph [
+  [[bookmark(name: "gross_margin") [**毛利率**]]
+  是销售收入与销售成本之差。
+]
+```
+
+- `[[bookmark(name: "...") [inline content]]` 是明确包围 inline 内容的 range primitive。双中括号是 range 边界，内部单中括号承载正文；range 必须非空，且当前只能位于一个 inline sequence/段落内，不能跨段或跨 block。
+- bookmark 可声明在 main、header 或 footer story 中；逻辑符号表在这些非注释 story 间全局共享，因此引用可以前置，也可以跨 main/header/footer 解析。footnote/endnote story 禁止声明 bookmark，避免不可预测的 Word 引用作用域。
+- `name` 必填且必须是非空字符串；重复参数、未知参数、重复逻辑名和未定义引用都在 emission 前返回稳定诊断，并保持目标输出未写入。
+- 逻辑名只在 Core/HIR 中用于符号解析；HIR 使用 typed `HirBookmarkId`，MIR 使用同段 `RangeEvent` 与 run-boundary，LIR 再分配稳定 OOXML ID 和 `DslBookmarkN` lexical name。源码字符串不得直接拼入 field instruction。
+- `word.ref(name:)` 与 `word.page_ref(name:)` 是 typed field intent，不是另一套平行 inline 节点。当前分别生成 ` REF DslBookmarkN \h ` 与 ` PAGEREF DslBookmarkN \h ` 的 `w:fldSimple`，固定 `dirty=true`、可点击、无 cached result；`word/settings.xml` 按需启用 `w:updateFields`。
+- emitter 在 range 的 run boundary 写配对的 `w:bookmarkStart/@w:id,@w:name` 与 `w:bookmarkEnd/@w:id`。ID 从 `0`、lexical name 从 `DslBookmark1` 按声明顺序确定性分配；用户不能指定 OOXML ID 或 lexical name。
+- `label` 保留给未来 caption/`SEQ` 语义，不在本切片中把 standalone label 伪装成有文本结果的 REF target。当前也不开放空/跨段 range、任意 field switches、table/figure/caption label 与 `SEQ`。
+
+当前 v0.15 legacy comment 垂直切片继续复用显式 range 语法，但把锚定文本与独立批注正文分开：
+
+```text
+paragraph [
+  Before [[comment(author: "Alice", initials: "AL") [**reviewed text**] {
+    paragraph [Please revise this claim.]
+    list(kind: unordered) {
+      item [Check the source.]
+    }
+  }] after.
+]
+```
+
+- `[[comment(...) [anchor inline content] { body blocks }]` 表示一个传统 Word 批注。`anchor` 必须非空，当前只允许位于 main story 的单个 inline sequence/段落内；`body` 必须至少含一个 block。
+- `author` 是必填非空字符串；`initials` 是可选参数，但出现时也必须是非空字符串。缺失、重复、未知参数、非法参数类型、空 anchor/body、嵌套 comment，以及 header/footer、footnote/endnote story 中的 comment 都在 emission 前返回稳定诊断，输出保持未写入。
+- body 复用当前 block grammar，可含 prose/paragraph、list、table、image 和 typed field；不能声明 section/header/footer、note、bookmark 或另一个 comment。body 是独立 comment story，不与 anchor 的 main story 内容拼接。
+- Core 以 `CommentCatalog` 按源码声明顺序注册 typed comment handle；HIR 保存 author、可选 initials、独立 body `Flow` 与 anchor inline range；MIR 为 comment body 建立独立 story，并把 anchor 降为同段 `CommentStart`/`CommentEnd` run-boundary events。comment 与 bookmark 可共享同一 range-event seam，所有边界都是 run-merge barrier。
+- LIR 按声明顺序分配 `w:id = 0..`。emitter 在 anchor story 生成配对的 `w:commentRangeStart`/`w:commentRangeEnd`，紧随 end marker 生成带相同 ID 的 `w:commentReference` run；批注正文写入 `word/comments.xml` 的 `w:comment`，并按需生成 main-document relationship、content type 与 comment-body 图片的 part-local relationship。
+- 本切片只生成 legacy comments。它不伪造 `w:date`，也不生成 replies/thread、resolved 状态、people、commentsExtended、commentsIds、commentsExtensible、reaction 或 durable ID；这些属于未来 Word 365 profile。跨段 anchor、跨 story anchor 和无锚点批注同样未开放。
+
+当前 v0.16 insertion/deletion revision 垂直切片沿用同一显式 range seam，但只开放可确定生成的同段正文修订：
+
+```text
+paragraph [
+  Before [[revision(
+    kind: delete,
+    author: "Alice",
+    date: "2026-08-25T10:30:00Z",
+  ) [old **text**]]
+  [[revision(kind: insert, author: "Bob") [new **text**]] after.
+]
+```
+
+- `[[revision(kind:, author:, date:) [inline content]]` 表示正文中一个非空的 tracked insertion/deletion range。`kind` 必填且只能是裸枚举值 `insert|delete`；`author` 必填且是非空字符串；`date` 可选，但出现时必须是严格 RFC 3339 字符串。编译器绝不读取当前时钟或自动补日期。
+- 当前只允许 main story 内单个 inline sequence/段落的 range；内容可嵌套 `**`、`*`、`__`、`^`、`~`、`~~` 字符格式，但拒绝 field、bookmark、comment、note、nested revision，以及 header/footer/footnote/endnote/comment story。所有缺失、重复、未知、非法、空内容、嵌套和 story 错误都在 emission 前诊断，输出保持未写入。
+- Core、HIR、MIR 分别使用独立的 typed revision ID/catalog。MIR 把 range 降为段落 run-boundary `RevisionStart`/`RevisionEnd` 事件，并将边界设为 run-merge barrier；LIR 按源码注册顺序分配稳定 `w:id = 0..`，author/date 保留 source provenance 并执行 XML 1.0 字符校验。
+- emitter 对 insertion 生成 `w:ins/@w:id,@w:author` 和可选 `@w:date`，内部 run 仍写 `w:t`；对 deletion 生成对应 `w:del`，内部每个文本 run 必须写 `w:delText`，保留 run properties 与 `xml:space`。修订前后的普通 run 不得被跨边界合并。
+- v0.16 只持久化已有插入/删除 markup；不会自动生成 `word/settings.xml` 的 `w:trackRevisions`。是否让 Word 对后续用户编辑继续跟踪属于独立 document-policy 能力。move、属性/表格修订、rsid、接受/拒绝修订与 Word 365 协作元数据尚未开放，不能静默近似。
 
 
-当前 v0.7 section 垂直切片采用严格窄面：
-
-- 文件可直接包含一个或多个 `section { ... }`，也可把它们放在显式 `document { ... }` 中；同一 document 不允许同时出现 unscoped body block 和显式 section，避免隐式边界猜测。
-- `section` 当前只接受可选的 `page` 与 `columns` 参数，均不可重复；未知参数在 emission 前返回稳定诊断。
-- `page` 只接受 `(size: a4, margin: <length>)`；两个字段都必填且不可重复。`margin` 是四边统一、严格大于零的 `pt`/`mm`/`cm`/`in` 绝对长度。orientation、非 A4 纸型、四边独立边距、gutter、header/footer distance 和镜像边距尚未开放。
-- `columns` 只接受 `1..=65535` 的整数字面量；当前只生成等宽栏，不开放栏间距、分隔线和逐栏宽度。
-- 没有显式 section 时，正文仍进入 consumer-default 的隐式 section，并保持既有最小 DOCX 字节不变。显式 section 会形成 typed Core/HIR/MIR/LIR section plan；非末节写入该节末段落的 `w:pPr/w:sectPr` 并显式使用 `nextPage`，末节写入 `w:body/w:sectPr`。
 
 
 当前 v0.3 的可执行子集把 `image` 定义为 block constructor：
@@ -634,6 +1023,38 @@ image(
 - 当前 placement 固定为 block-level inline；`placement`、crop、rotation、effects、caption、外部 URL 和自动尺寸等参数显式拒绝。
 - 宿主通过 `Compiler::build_with_assets` 注入 `AssetStore`；`FileSystemAssetStore` 是受根目录约束的默认文件实现。相同图片字节在一个文档中共享媒体部件。
 - alt text 进入 DrawingML 非视觉属性并执行 XML 1.0 字符校验；任何语义、资产或格式错误都在 emitter 前返回，输出保持未写入。
+
+当前 v0.17 的可执行子集新增 block-level floating `textbox`：
+
+```text
+textbox(
+  width: 140pt,
+  height: 70pt,
+  x: -10pt,
+  y: 8pt,
+  horizontal_relative_to: margin,
+  vertical_relative_to: paragraph,
+  wrap: square,
+  wrap_margins: (top: 4pt, right: 5pt),
+  margins: (top: 3pt, right: 6pt, bottom: 3pt, left: 6pt),
+  z_index: 2,
+  allow_overlap: true,
+  lock_anchor: true,
+  lock_position: true,
+  lock_size: false,
+  visible: true,
+  name: "旁注",
+) {
+  paragraph [文本框是独立 story，可含普通 block。]
+}
+```
+
+- `width`/`height` 必填且必须为正绝对长度；`x`/`y` 接受 signed 绝对长度，默认 `0pt`。水平参考系为 `page|margin|column|character`，垂直参考系为 `page|margin|paragraph|line`，默认 `column`/`paragraph`。
+- `wrap` 为 `none|square|tight|through|top_and_bottom|behind_text|in_front_of_text`。square/tight/through 使用 `wrapText="bothSides"`；tight/through 生成确定矩形 `wp:wrapPolygon`；behind/in-front 共同使用 `wrapNone`，由 `behindDoc` 区分。
+- `margin`（统一值）与 `margins`（四边）互斥，表示 `wps:bodyPr` 内边距；都省略时固定写 Word 兼容默认 `left/right=0.1in`、`top/bottom=0.05in`。`wrap_margins` 表示对象与正文四边距离，省略的边为零。
+- `z_index` 映射 `relativeHeight`；`allow_overlap`、锚点/位置/尺寸锁和 `visible` 分别进入 `wp:anchor`、`wp:docPr`、`wps:cNvPr` 与 `a:spLocks`。默认名称按源码顺序为 `Text Box N`。
+- body 必须非空，可含 paragraph/prose、heading、list、table、image 与 typed field；禁止嵌套 textbox。HIR 用 `HirFlowId`，MIR 建立独立 textbox story，避免递归尺寸类型。
+- LIR 在所属 part 内让 textbox 与 inline image 共用 source-order drawing-ID 计数器；emitter 生成 `w:drawing/wp:anchor/a:graphic/wps:wsp/wps:txbx/w:txbxContent`，按需声明 `wp`/`a`/`wps` 命名空间并保持 nested image relationship 属于实际 story part。
 
 显式 heading：
 
@@ -662,7 +1083,7 @@ word.toc(
   hyperlinks: true,
 )
 
-paragraph [参见 {{ word.ref("sales_table") }}，位于第 {{ word.page_ref("sales_table") }} 页。]
+paragraph [参见 {{ word.ref(name: "sales_table") }}，位于第 {{ word.page_ref(name: "sales_table") }} 页。]
 
 paragraph [客户：{{ word.merge_field("CustomerName") }}]
 ```
@@ -672,8 +1093,8 @@ paragraph [客户：{{ word.merge_field("CustomerName") }}]
 | `word.page_number()` | PageNumber |
 | `word.page_count()` | PageCount |
 | `word.date(format:)` | Date field |
-| `word.ref(name)` | CrossReference |
-| `word.page_ref(name)` | PageReference |
+| `word.ref(name:)` | CrossReference |
+| `word.page_ref(name:)` | PageReference |
 | `word.toc(options)` | TableOfContents |
 | `word.merge_field(name)` | MergeField |
 | `word.document_variable(name)` | DocumentVariable |
@@ -696,22 +1117,35 @@ paragraph [客户：{{ word.merge_field("CustomerName") }}]
 
 ### 3.13 内容控件
 
-```text
-content_control(
-  kind: checkbox,
-  alias: "同意条款",
-  tag: "agree",
-  binding: (store: project, xpath: "/project/agree"),
-) [
-  我同意
-]
+v0.18 有四种 placement，全部归一化为同一份 typed properties：
 
-content_control(kind: plain_text, alias: "客户名") [
-  {{ params.customer }}
-]
+```text
+paragraph [Customer: content_control(
+  kind: plain_text,
+  alias: "Customer",
+  store: project,
+  xpath: "/project/customer",
+  prefix_mappings: "xmlns:p='urn:example:project'",
+)[Acme]]
+
+content_control(kind: rich_text, appearance: tags) {
+  paragraph [Rich body]
+}
+
+table(columns: [1in], rows: [
+  (content_control: (kind: group), cells: [
+    (content_control: (kind: plain_text), text: "cell"),
+  ]),
+])
 ```
 
-SDT 属性进入 ContentControlProperties；binding 引用 StoreId 与 XPath。控件显示内容可由 DSL 生成，运行期绑定仍由 Word 决定。
+- placement 为 inline、block、table row 或 table cell。inline 只包装同段非空 inline；block 可包装 rich blocks。`repeating_section` 与 `repeating_section_item` 只允许 block placement，并可按 Word 的结构嵌套。
+- 公共属性为 `id`、`alias`、`tag`、`lock`、`placeholder`、`temporary`、`appearance`、`color`、`store`、`xpath` 和 `prefix_mappings`。`store` 与 `xpath` 必须同时出现；prefix mappings 不能脱离绑定出现。
+- kind 为 `rich_text`、`plain_text`、`combo_box`、`drop_down_list`、`date`、`picture`、`checkbox`、`group`、`building_block`、`equation`、`citation`、`bibliography`、`repeating_section`、`repeating_section_item`。kind-specific 属性分别承载 multiline、choice items/last value、日期显示、checked 状态/符号/字体、building-block gallery/category 和 repeating-section 标题/插删策略。
+- 显式 `id` 范围为 `1..=0x3FFF_FFFF`；省略时按全 document source order 从 `0x4000_0000` 稳定分配并避开已占用值。ID、store binding 和 kind-specific 约束在 Core 前闭合，错误时不写 DOCX。
+- `checkbox` 使用 Word 2010 `w14`，appearance/color/repeating section 使用 Word 2012 `w15`；每个 main/header/footer/note/comment/textbox story 只在实际需要时声明 namespace 和 `mc:Ignorable`。
+- SDT 属性进入 `ContentControlProperties`；binding 在 Core/HIR/MIR/LIR 中始终引用 typed `CustomXmlStoreId`，只有 package emission 才解析为 custom XML part relationship。控件显示内容由 DSL 生成，运行期 binding 更新仍由 Word 决定。
+- v0.24 body grammar 通过 `row(content_control: (...))` 与 `cell(content_control: (...))` 直接表达同一两种 placement；展开实例中的动态 bool 属性先固化，再进入原有 `ContentControlProperties`，不会形成新的表格专用 SDT 模型。
 
 ### 3.14 unsafe 边界
 
@@ -855,7 +1289,7 @@ section(
     }
   }
 
-  label("sales_table", kind: table)
+  label(name: "sales_table", kind: table)
   table(
     columns: [auto, 40mm, 30mm],
     header: ["区域", "金额", "增长"],
@@ -885,7 +1319,7 @@ section(
     word.toc(levels: 1..=2, include_page_numbers: true, hyperlinks: true)
   }
 
-  结尾。参见 {{ word.ref("sales_table") }}，位于第 {{ word.page_ref("sales_table") }} 页。
+  结尾。参见 {{ word.ref(name: "sales_table") }}，位于第 {{ word.page_ref(name: "sales_table") }} 页。
 }
 ```
 
@@ -996,8 +1430,8 @@ markup_item       = prose_line | heading_line | unordered_list
                   | ordered_list | let_decl | if_markup | match_markup
                   | for_markup | call_statement | escaped_prose_line ;
 inline_item       = inline_text | interpolation | inline_constructor
-                  | strong_sugar | emphasis_sugar | underline_sugar
-                  | superscript_sugar | subscript_sugar
+                  | revision_range | strong_sugar | emphasis_sugar
+                  | underline_sugar | superscript_sugar | subscript_sugar
                   | strikethrough_sugar | code_sugar ;
 
 if_markup         = "if", expr, block_sequence,
@@ -1013,6 +1447,7 @@ call_content      = argument_list, [ inline_block | block_sequence ]
                   | inline_block | block_sequence ;
 inline_constructor = qualified_name, [ argument_list ], inline_block ;
 interpolation     = "{{", expr, "}}" ;
+revision_range    = "[[", "revision", argument_list, inline_block, "]" ;
 
 prose_line        = inline_sequence, [ newline ] ;
 escaped_prose_line = "\\", prose_text, [ newline ] ;
@@ -1135,7 +1570,7 @@ style_kind        = "paragraph" | "character" | "table" | "numbering" ;
 
 完成 desugar、resolve、typecheck 和 evaluate 后：
 
-- HIR 中没有 expression、未解析名称、模块别名、语法糖或 source spelling。
+- typed Core 与 HIR 中没有 params、host value、expression、interpolation、condition、loop binding、未解析名称、模块别名、语法糖或 source spelling。
 - 所有 style、symbol、asset、store、field 引用均为 typed ID。
 - 所有单位、enum、option 和 range 均已类型检查。
 - Word 动态域保留为 FieldIntent，不被 evaluator 替换为文本。
@@ -1218,6 +1653,7 @@ struct CoreNode {
 | label/caption/ref | 注册与解析 | SymbolId/FieldIntent |
 | word namespace | 不执行 | FieldIntent |
 | content_control/data_store | 解析绑定 | SDT/CustomDataStore |
+| revision range | 校验 kind/author/date、内容与 story 边界 | typed RevisionId/RevisionRange |
 | unsafe.ooxml | 校验最低不变量 | UncheckedRequest |
 
 ---

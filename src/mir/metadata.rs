@@ -34,6 +34,7 @@ impl CorePropertiesPlan {
     }
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct PropertyText {
     text: String,
     provenance: TextProvenance,

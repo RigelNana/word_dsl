@@ -1,4 +1,7 @@
-use super::InlineFieldIntent;
+use super::{
+    Bookmark, CharacterStyleId, CommentRange, InlineContentControl, InlineFieldIntent,
+    NoteReference, RevisionRange,
+};
 use crate::source::{SourceSpan, TextProvenance};
 
 pub(crate) struct InlineSequence {
@@ -23,6 +26,9 @@ impl InlineSequence {
 
     pub(crate) fn into_items(self) -> Vec<Inline> {
         self.items
+    }
+    pub(crate) const fn is_empty(&self) -> bool {
+        self.items.is_empty()
     }
 
     fn push_text(&mut self, fragment: TextFragment) {
@@ -63,9 +69,20 @@ pub(crate) enum Inline {
         content: InlineSequence,
         origin: SourceSpan,
     },
+    Span {
+        style: CharacterStyleId,
+        content: InlineSequence,
+        origin: SourceSpan,
+    },
+    ContentControl(InlineContentControl),
+    Bookmark(Bookmark),
+    Comment(CommentRange),
+    Revision(RevisionRange),
     Field(InlineFieldIntent),
+    NoteReference(NoteReference),
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct TextFragment {
     text: String,
     provenance: TextProvenance,

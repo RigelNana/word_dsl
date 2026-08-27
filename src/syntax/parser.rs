@@ -22,6 +22,13 @@ enum Event {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum BodyContext {
+    Document,
+    Table,
+    TableRow,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum MarkupLine {
     Prose,
     EscapedProse,
@@ -29,14 +36,24 @@ enum MarkupLine {
     Blank,
     Paragraph,
     Section,
+    Header,
+    Footer,
     Heading,
     UnorderedListItem,
     OrderedListItem,
     List,
     Table,
     Image,
+    Textbox,
     Toc,
     Item,
+    ContentControl,
+    Row,
+    Cell,
+    If,
+    For,
+    Match,
+    Call,
     CloseDocument,
     Other,
     End,
@@ -103,12 +120,28 @@ impl<'source, 'tokens> Parser<'source, 'tokens> {
         self.eat_root_layout();
         while matches!(
             self.current_kind(),
-            Some(SyntaxKind::MetadataKeyword | SyntaxKind::ThemeKeyword | SyntaxKind::StyleKeyword)
+            Some(
+                SyntaxKind::MetadataKeyword
+                    | SyntaxKind::ThemeKeyword
+                    | SyntaxKind::StyleKeyword
+                    | SyntaxKind::DataStoreKeyword
+                    | SyntaxKind::ParamsKeyword
+                    | SyntaxKind::EnumKeyword
+                    | SyntaxKind::LetKeyword
+                    | SyntaxKind::FnKeyword
+                    | SyntaxKind::ComponentKeyword
+            )
         ) {
             match self.current_kind() {
                 Some(SyntaxKind::MetadataKeyword) => self.parse_metadata(),
                 Some(SyntaxKind::ThemeKeyword) => self.parse_theme(),
                 Some(SyntaxKind::StyleKeyword) => self.parse_style(),
+                Some(SyntaxKind::DataStoreKeyword) => self.parse_data_store(),
+                Some(SyntaxKind::ParamsKeyword) => self.parse_params(),
+                Some(SyntaxKind::EnumKeyword) => self.parse_enum_declaration(),
+                Some(SyntaxKind::LetKeyword) => self.parse_let(),
+                Some(SyntaxKind::FnKeyword) => self.parse_function_declaration(),
+                Some(SyntaxKind::ComponentKeyword) => self.parse_component_declaration(),
                 _ => unreachable!("declaration loop only accepts declaration keywords"),
             }
             self.eat_root_layout();
@@ -160,14 +193,29 @@ impl<'source, 'tokens> Parser<'source, 'tokens> {
             Some(SyntaxKind::Newline) => MarkupLine::Blank,
             Some(SyntaxKind::ParagraphKeyword) => MarkupLine::Paragraph,
             Some(SyntaxKind::SectionKeyword) => MarkupLine::Section,
+            Some(SyntaxKind::HeaderKeyword) => MarkupLine::Header,
+            Some(SyntaxKind::FooterKeyword) => MarkupLine::Footer,
             Some(SyntaxKind::HeadingMarker | SyntaxKind::HeadingKeyword) => MarkupLine::Heading,
             Some(SyntaxKind::UnorderedListMarker) => MarkupLine::UnorderedListItem,
             Some(SyntaxKind::IntegerLiteral) => MarkupLine::OrderedListItem,
             Some(SyntaxKind::ListKeyword) => MarkupLine::List,
             Some(SyntaxKind::ItemKeyword) => MarkupLine::Item,
+            Some(SyntaxKind::IfKeyword) => MarkupLine::If,
+            Some(SyntaxKind::ForKeyword) => MarkupLine::For,
+            Some(SyntaxKind::MatchKeyword) => MarkupLine::Match,
+            Some(SyntaxKind::ContentControlKeyword) => MarkupLine::ContentControl,
             Some(SyntaxKind::TableKeyword) => MarkupLine::Table,
             Some(SyntaxKind::ImageKeyword) => MarkupLine::Image,
+            Some(SyntaxKind::TextboxKeyword) => MarkupLine::Textbox,
+            Some(SyntaxKind::RowKeyword) => MarkupLine::Row,
+            Some(SyntaxKind::CellKeyword) => MarkupLine::Cell,
             Some(SyntaxKind::Identifier) if self.is_word_toc_line(position) => MarkupLine::Toc,
+            Some(SyntaxKind::Identifier)
+                if self.kind_after_expression_layout(position + 1)
+                    == Some(SyntaxKind::LeftParen) =>
+            {
+                MarkupLine::Call
+            }
             Some(SyntaxKind::RightBrace) => MarkupLine::CloseDocument,
             None => MarkupLine::End,
             Some(_) => MarkupLine::Other,

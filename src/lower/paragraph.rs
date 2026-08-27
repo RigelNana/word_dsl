@@ -2,7 +2,19 @@ use super::*;
 
 impl MirLower {
     pub(super) fn lower_paragraph_format(format: mir::WordParagraphFormat) -> WordParagraphFormat {
-        let (alignment, indentation, spacing, pagination, tabs) = format.into_parts();
+        let (
+            alignment,
+            direction,
+            text_direction,
+            outline_level,
+            indentation,
+            spacing,
+            pagination,
+            typography,
+            borders,
+            shading,
+            tabs,
+        ) = format.into_parts();
         let (keep_with_next, keep_together, widow_control, page_break_before) =
             pagination.into_parts();
         let alignment = alignment.map(|alignment| match alignment {
@@ -10,13 +22,43 @@ impl MirLower {
             mir::WordParagraphAlignment::Center => WordParagraphAlignment::Center,
             mir::WordParagraphAlignment::Right => WordParagraphAlignment::Right,
             mir::WordParagraphAlignment::Justified => WordParagraphAlignment::Justified,
+            mir::WordParagraphAlignment::Distributed => WordParagraphAlignment::Distributed,
         });
-        let (start, end, first_line, hanging) = indentation.into_parts();
+        let direction = direction.map(|direction| match direction {
+            mir::WordParagraphDirection::Ltr => WordParagraphDirection::Ltr,
+            mir::WordParagraphDirection::Rtl => WordParagraphDirection::Rtl,
+        });
+        let text_direction = text_direction.map(|value| match value {
+            mir::WordTextDirection::Horizontal => WordTextDirection::Horizontal,
+            mir::WordTextDirection::Vertical => WordTextDirection::Vertical,
+            mir::WordTextDirection::BottomToTop => WordTextDirection::BottomToTop,
+            mir::WordTextDirection::HorizontalRotated => WordTextDirection::HorizontalRotated,
+            mir::WordTextDirection::VerticalRotated => WordTextDirection::VerticalRotated,
+            mir::WordTextDirection::VerticalLeftToRightRotated => {
+                WordTextDirection::VerticalLeftToRightRotated
+            }
+        });
+        let outline_level =
+            outline_level.map(|level| WordOutlineLevel::from_validated(level.value()));
+        let (
+            start,
+            start_chars,
+            end,
+            end_chars,
+            first_line,
+            first_line_chars,
+            hanging,
+            hanging_chars,
+        ) = indentation.into_parts();
         let indentation = WordParagraphIndentation::from_validated(
             start.map(|value| Twips::from_validated(value.value())),
+            start_chars,
             end.map(|value| Twips::from_validated(value.value())),
+            end_chars,
             first_line.map(|value| Twips::from_validated(value.value())),
+            first_line_chars,
             hanging.map(|value| Twips::from_validated(value.value())),
+            hanging_chars,
         );
         let (before, after, line) = spacing.into_parts();
         let line = line.map(|line| match line {
@@ -33,6 +75,48 @@ impl MirLower {
             after.map(|value| Twips::from_validated(value.value())),
             line,
         );
+        let (
+            snap_to_grid,
+            line_numbering,
+            hyphenation,
+            auto_space_latin_asian,
+            auto_space_asian_numbers,
+            kinsoku,
+            overflow_punctuation,
+            top_line_punctuation,
+            word_wrap,
+            adjust_right_indent,
+            contextual_spacing,
+            text_alignment,
+        ) = typography.into_parts();
+        let typography = WordParagraphTypography::new((
+            snap_to_grid,
+            line_numbering.map(|value| match value {
+                mir::WordLineNumbering::Include => WordLineNumbering::Include,
+                mir::WordLineNumbering::Suppress => WordLineNumbering::Suppress,
+            }),
+            hyphenation.map(|value| match value {
+                mir::WordHyphenation::Auto => WordHyphenation::Auto,
+                mir::WordHyphenation::None => WordHyphenation::None,
+            }),
+            auto_space_latin_asian,
+            auto_space_asian_numbers,
+            kinsoku,
+            overflow_punctuation,
+            top_line_punctuation,
+            word_wrap,
+            adjust_right_indent,
+            contextual_spacing,
+            text_alignment.map(|value| match value {
+                mir::WordTextAlignment::Auto => WordTextAlignment::Auto,
+                mir::WordTextAlignment::Top => WordTextAlignment::Top,
+                mir::WordTextAlignment::Center => WordTextAlignment::Center,
+                mir::WordTextAlignment::Baseline => WordTextAlignment::Baseline,
+                mir::WordTextAlignment::Bottom => WordTextAlignment::Bottom,
+            }),
+        ));
+        let borders = Self::lower_paragraph_borders(borders);
+        let shading = shading.map(Self::lower_paragraph_shading);
         let tabs = tabs
             .into_iter()
             .map(|tab| {
@@ -62,6 +146,9 @@ impl MirLower {
             .collect();
         WordParagraphFormat::new(
             alignment,
+            direction,
+            text_direction,
+            outline_level,
             indentation,
             spacing,
             WordParagraphPagination::from_validated(
@@ -70,7 +157,69 @@ impl MirLower {
                 widow_control,
                 page_break_before,
             ),
+            typography,
+            borders,
+            shading,
             tabs,
+        )
+    }
+
+    fn lower_paragraph_borders(borders: mir::WordParagraphBorders) -> WordParagraphBorders {
+        let (top, left, bottom, right, between, bar) = borders.into_parts();
+        WordParagraphBorders::new(
+            top.map(Self::lower_paragraph_border),
+            left.map(Self::lower_paragraph_border),
+            bottom.map(Self::lower_paragraph_border),
+            right.map(Self::lower_paragraph_border),
+            between.map(Self::lower_paragraph_border),
+            bar.map(Self::lower_paragraph_border),
+        )
+    }
+
+    pub(super) fn lower_paragraph_border(border: mir::WordParagraphBorder) -> WordParagraphBorder {
+        let (style, size, space, color) = border.into_parts();
+        WordParagraphBorder::from_validated(
+            match style {
+                mir::WordBorderStyle::None => WordBorderStyle::None,
+                mir::WordBorderStyle::Single => WordBorderStyle::Single,
+                mir::WordBorderStyle::Double => WordBorderStyle::Double,
+                mir::WordBorderStyle::Dotted => WordBorderStyle::Dotted,
+                mir::WordBorderStyle::Dashed => WordBorderStyle::Dashed,
+                mir::WordBorderStyle::Thick => WordBorderStyle::Thick,
+                mir::WordBorderStyle::Wave => WordBorderStyle::Wave,
+            },
+            size.map(|value| WordBorderSize::from_validated(value.value())),
+            space.map(|value| WordBorderSpace::from_validated(value.value())),
+            color.map(Self::lower_paragraph_color),
+        )
+    }
+
+    fn lower_paragraph_color(color: mir::WordParagraphColor) -> WordParagraphColor {
+        match color {
+            mir::WordParagraphColor::Rgb(value) => {
+                WordParagraphColor::Rgb(RgbColor::from_validated(value.value()))
+            }
+            mir::WordParagraphColor::Auto => WordParagraphColor::Auto,
+        }
+    }
+
+    pub(super) fn lower_paragraph_shading(
+        shading: mir::WordParagraphShading,
+    ) -> WordParagraphShading {
+        let (fill, color, pattern) = shading.into_parts();
+        WordParagraphShading::new(
+            fill.map(Self::lower_paragraph_color),
+            color.map(Self::lower_paragraph_color),
+            match pattern {
+                mir::WordShadingPattern::Clear => WordShadingPattern::Clear,
+                mir::WordShadingPattern::Solid => WordShadingPattern::Solid,
+                mir::WordShadingPattern::Percent5 => WordShadingPattern::Percent5,
+                mir::WordShadingPattern::Percent10 => WordShadingPattern::Percent10,
+                mir::WordShadingPattern::Percent20 => WordShadingPattern::Percent20,
+                mir::WordShadingPattern::Percent25 => WordShadingPattern::Percent25,
+                mir::WordShadingPattern::Percent50 => WordShadingPattern::Percent50,
+                mir::WordShadingPattern::Percent75 => WordShadingPattern::Percent75,
+            },
         )
     }
 }

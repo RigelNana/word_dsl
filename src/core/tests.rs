@@ -1,4 +1,4 @@
-use super::{Block, Inline, LengthUnit, PageSizePreset, SurfaceDesugar};
+use super::{Block, Inline, LengthUnit, PageSetupParts, PageSize, PageSizePreset, SurfaceDesugar};
 use crate::DiagnosticCode;
 use crate::source::{DocumentSyntaxOrigin, HeadingSyntaxOrigin, ParagraphSyntaxOrigin};
 use crate::syntax::Parse;
@@ -17,10 +17,16 @@ fn prose_desugars_with_segmented_source_provenance() {
         parse.metadata().collect(),
         parse.themes().collect(),
         parse.styles().collect(),
+        parse.data_stores().collect(),
     )
     .lower()
     .expect("valid source desugars");
-    let (sections, _, _, _, document_origin, document_syntax) = document.into_parts();
+    let super::DocumentParts {
+        sections,
+        origin: document_origin,
+        syntax: document_syntax,
+        ..
+    } = document.into_parts();
     let section = sections.into_iter().next().expect("one implicit section");
     assert_eq!(document_syntax, DocumentSyntaxOrigin::Implicit);
     assert_eq!(
@@ -79,10 +85,15 @@ fn explicit_surface_origin_survives_desugaring() {
         parse.metadata().collect(),
         parse.themes().collect(),
         parse.styles().collect(),
+        parse.data_stores().collect(),
     )
     .lower()
     .expect("valid source desugars");
-    let (sections, _, _, _, _, document_syntax) = document.into_parts();
+    let super::DocumentParts {
+        sections,
+        syntax: document_syntax,
+        ..
+    } = document.into_parts();
     let section = sections.into_iter().next().expect("one explicit section");
     assert_eq!(document_syntax, DocumentSyntaxOrigin::Explicit);
     let (blocks, _, _, _, _) = section.into_parts();
@@ -110,31 +121,50 @@ fn explicit_sections_desugar_to_typed_page_and_column_intent() {
         parse.metadata().collect(),
         parse.themes().collect(),
         parse.styles().collect(),
+        parse.data_stores().collect(),
     )
     .lower()
     .expect("valid sections desugar");
-    let (sections, _, _, _, _, _) = document.into_parts();
+    let super::DocumentParts { sections, .. } = document.into_parts();
     assert_eq!(sections.len(), 2);
 
     let mut sections = sections.into_iter();
-    let (first_blocks, first_page, first_columns, first_explicit, _) =
+    let (first_blocks, _, first_format, first_explicit, _) =
         sections.next().expect("first section").into_parts();
     assert_eq!(first_blocks.len(), 1);
     assert!(first_explicit);
-    assert_eq!(first_columns.expect("first column count").value(), 1);
-    let first_page = first_page.expect("first section page setup");
-    let (size, margin) = first_page.into_parts();
-    assert_eq!(size, PageSizePreset::A4);
-    assert_eq!(margin.into_parts(), (25, 1, LengthUnit::Millimeters));
+    let (first_page, first_columns, first_line_numbering) = first_format.into_parts();
+    assert!(first_line_numbering.is_none());
+    let (first_count, first_spacing, first_separator) =
+        first_columns.expect("first column layout").into_parts();
+    assert_eq!(first_count.value(), 1);
+    assert!(first_spacing.is_none());
+    assert!(first_separator.is_none());
+    let PageSetupParts { size, margins, .. } =
+        first_page.expect("first section page setup").into_parts();
+    assert_eq!(size, PageSize::Preset(PageSizePreset::A4));
+    let (top, right, bottom, left) = margins.into_parts();
+    for margin in [top, right, bottom, left] {
+        assert_eq!(margin.into_parts(), (25, 1, LengthUnit::Millimeters));
+    }
 
-    let (_, second_page, second_columns, second_explicit, _) =
+    let (_, _, second_format, second_explicit, _) =
         sections.next().expect("second section").into_parts();
     assert!(second_explicit);
-    assert_eq!(second_columns.expect("second column count").value(), 2);
-    let second_page = second_page.expect("second section page setup");
-    let (size, margin) = second_page.into_parts();
-    assert_eq!(size, PageSizePreset::A4);
-    assert_eq!(margin.into_parts(), (20, 1, LengthUnit::Millimeters));
+    let (second_page, second_columns, second_line_numbering) = second_format.into_parts();
+    assert!(second_line_numbering.is_none());
+    let (second_count, second_spacing, second_separator) =
+        second_columns.expect("second column layout").into_parts();
+    assert_eq!(second_count.value(), 2);
+    assert!(second_spacing.is_none());
+    assert!(second_separator.is_none());
+    let PageSetupParts { size, margins, .. } =
+        second_page.expect("second section page setup").into_parts();
+    assert_eq!(size, PageSize::Preset(PageSizePreset::A4));
+    let (top, right, bottom, left) = margins.into_parts();
+    for margin in [top, right, bottom, left] {
+        assert_eq!(margin.into_parts(), (20, 1, LengthUnit::Millimeters));
+    }
     assert!(sections.next().is_none());
 }
 
@@ -146,7 +176,7 @@ fn invalid_section_shapes_report_stable_diagnostics() {
             DiagnosticCode::InvalidSectionArgument,
         ),
         (
-            "section(page: (size: letter, margin: 25mm)) {}\n",
+            "section(page: (size: b4, margin: 25mm)) {}\n",
             DiagnosticCode::InvalidSectionArgument,
         ),
         (
@@ -167,6 +197,7 @@ fn invalid_section_shapes_report_stable_diagnostics() {
             parse.metadata().collect(),
             parse.themes().collect(),
             parse.styles().collect(),
+            parse.data_stores().collect(),
         )
         .lower()
         {
@@ -193,10 +224,11 @@ fn heading_forms_desugar_to_typed_core_headings() {
         parse.metadata().collect(),
         parse.themes().collect(),
         parse.styles().collect(),
+        parse.data_stores().collect(),
     )
     .lower()
     .expect("valid headings desugar");
-    let (sections, _, _, _, _, _) = document.into_parts();
+    let super::DocumentParts { sections, .. } = document.into_parts();
     let (blocks, _, _, _, _) = sections
         .into_iter()
         .next()
@@ -242,10 +274,11 @@ fn fixed_table_desugars_to_word_independent_core_values() {
         parse.metadata().collect(),
         parse.themes().collect(),
         parse.styles().collect(),
+        parse.data_stores().collect(),
     )
     .lower()
     .expect("valid fixed table desugars");
-    let (sections, _, _, _, _, _) = document.into_parts();
+    let super::DocumentParts { sections, .. } = document.into_parts();
     let (blocks, _, _, _, _) = sections
         .into_iter()
         .next()
@@ -254,7 +287,7 @@ fn fixed_table_desugars_to_word_independent_core_values() {
     let Some(Block::Table(table)) = blocks.into_iter().next() else {
         panic!("Core block was not a table");
     };
-    let (layout, width, columns, header, rows, _) = table.into_parts();
+    let (layout, width, columns, _, header, rows, _) = table.into_parts();
     assert_eq!(layout, None);
     assert_eq!(width, None);
     assert_eq!(columns.len(), 4);
@@ -275,12 +308,12 @@ fn fixed_table_desugars_to_word_independent_core_values() {
     );
     assert_eq!(absolute_parts(columns[3]), (1, 1, LengthUnit::Inches));
 
-    let (header_cells, _) = header.expect("header row").into_parts();
+    let (header_cells, _, _, _) = header.expect("header row").into_parts();
     assert_eq!(
         header_cells.into_iter().map(cell_text).collect::<Vec<_>>(),
         ["A", "引号: \"", "it's", "🙂"]
     );
-    let (row_cells, _) = rows.into_iter().next().expect("body row").into_parts();
+    let (row_cells, _, _, _) = rows.into_iter().next().expect("body row").into_parts();
     assert_eq!(
         row_cells.into_iter().map(cell_text).collect::<Vec<_>>(),
         ["line\nnext", "A & <B>", "中文", ""]
@@ -288,7 +321,14 @@ fn fixed_table_desugars_to_word_independent_core_values() {
 }
 
 fn cell_text(cell: super::TableCell) -> String {
-    let (content, _, _, _) = cell.into_parts();
+    let (mut blocks, _, _, _, _, _) = cell.into_parts();
+    let super::Block::Paragraph(paragraph) = blocks
+        .pop()
+        .expect("legacy table cell contains one paragraph")
+    else {
+        panic!("legacy table cell was not a paragraph");
+    };
+    let (content, _, _, _, _) = paragraph.into_parts();
     content
         .into_items()
         .into_iter()
@@ -300,8 +340,14 @@ fn cell_text(cell: super::TableCell) -> String {
             | Inline::Superscript { .. }
             | Inline::Subscript { .. }
             | Inline::Strikethrough { .. }
-            | Inline::Field(_) => {
-                panic!("fixed table string cell unexpectedly contained rich inline content")
+            | Inline::Span { .. }
+            | Inline::Bookmark(_)
+            | Inline::Comment(_)
+            | Inline::Revision(_)
+            | Inline::Field(_)
+            | Inline::NoteReference(_)
+            | Inline::ContentControl(_) => {
+                panic!("legacy table cell unexpectedly contained rich inline content")
             }
         })
         .collect()
@@ -318,6 +364,7 @@ fn invalid_explicit_heading_levels_report_their_literal_spans() {
         parse.metadata().collect(),
         parse.themes().collect(),
         parse.styles().collect(),
+        parse.data_stores().collect(),
     )
     .lower()
     {

@@ -1,4 +1,5 @@
 use super::*;
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct NamedArgument {
     syntax: SyntaxNode,
 }
@@ -22,6 +23,202 @@ impl NamedArgument {
         SourceSpan::from_range(self.syntax.text_range())
     }
 }
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct PositionalArgument {
+    syntax: SyntaxNode,
+}
+
+impl PositionalArgument {
+    pub(crate) fn cast(syntax: SyntaxNode) -> Option<Self> {
+        (syntax.kind() == SyntaxKind::PositionalArgument).then_some(Self { syntax })
+    }
+
+    pub(crate) fn value(&self) -> Option<Expression> {
+        self.syntax.children().find_map(Expression::cast)
+    }
+
+    pub(crate) fn origin(&self) -> SourceSpan {
+        SourceSpan::from_range(self.syntax.text_range())
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) enum CallArgument {
+    Positional(PositionalArgument),
+    Named(NamedArgument),
+}
+
+impl CallArgument {
+    pub(crate) fn cast(syntax: SyntaxNode) -> Option<Self> {
+        if let Some(argument) = PositionalArgument::cast(syntax.clone()) {
+            Some(Self::Positional(argument))
+        } else {
+            NamedArgument::cast(syntax).map(Self::Named)
+        }
+    }
+
+    pub(crate) fn name(&self) -> Option<SyntaxToken> {
+        match self {
+            Self::Positional(_) => None,
+            Self::Named(argument) => argument.name(),
+        }
+    }
+
+    pub(crate) fn value(&self) -> Option<Expression> {
+        match self {
+            Self::Positional(argument) => argument.value(),
+            Self::Named(argument) => argument.value(),
+        }
+    }
+
+    pub(crate) fn origin(&self) -> SourceSpan {
+        match self {
+            Self::Positional(argument) => argument.origin(),
+            Self::Named(argument) => argument.origin(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct CallExpression {
+    syntax: SyntaxNode,
+}
+
+impl CallExpression {
+    pub(crate) fn cast(syntax: SyntaxNode) -> Option<Self> {
+        (syntax.kind() == SyntaxKind::CallExpression).then_some(Self { syntax })
+    }
+
+    pub(crate) fn callee(&self) -> Option<SyntaxToken> {
+        self.syntax
+            .children_with_tokens()
+            .filter_map(|element| element.into_token())
+            .find(|token| token.kind() == SyntaxKind::Identifier)
+    }
+
+    pub(crate) fn arguments(&self) -> impl Iterator<Item = CallArgument> + '_ {
+        self.syntax
+            .children()
+            .find(|child| child.kind() == SyntaxKind::ArgumentList)
+            .into_iter()
+            .flat_map(|arguments| arguments.children().filter_map(CallArgument::cast))
+    }
+
+    pub(crate) fn origin(&self) -> SourceSpan {
+        SourceSpan::from_range(self.syntax.text_range())
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct IfExpression {
+    syntax: SyntaxNode,
+}
+
+impl IfExpression {
+    pub(crate) fn cast(syntax: SyntaxNode) -> Option<Self> {
+        (syntax.kind() == SyntaxKind::IfExpression).then_some(Self { syntax })
+    }
+
+    pub(crate) fn expressions(&self) -> impl Iterator<Item = Expression> + '_ {
+        self.syntax.children().filter_map(Expression::cast)
+    }
+
+    pub(crate) fn origin(&self) -> SourceSpan {
+        SourceSpan::from_range(self.syntax.text_range())
+    }
+}
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct MatchPattern {
+    syntax: SyntaxNode,
+}
+
+impl MatchPattern {
+    pub(crate) fn cast(syntax: SyntaxNode) -> Option<Self> {
+        (syntax.kind() == SyntaxKind::MatchPattern).then_some(Self { syntax })
+    }
+
+    pub(crate) fn identifiers(&self) -> Vec<SyntaxToken> {
+        self.syntax
+            .children_with_tokens()
+            .filter_map(|element| element.into_token())
+            .filter(|token| token.kind() == SyntaxKind::Identifier)
+            .collect()
+    }
+
+    pub(crate) fn token(&self) -> Option<SyntaxToken> {
+        self.syntax
+            .children_with_tokens()
+            .filter_map(|element| element.into_token())
+            .find(|token| {
+                matches!(
+                    token.kind(),
+                    SyntaxKind::Identifier | SyntaxKind::NoneKeyword | SyntaxKind::Underscore
+                )
+            })
+    }
+
+    pub(crate) fn origin(&self) -> SourceSpan {
+        SourceSpan::from_range(self.syntax.text_range())
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct MatchArm {
+    syntax: SyntaxNode,
+}
+
+impl MatchArm {
+    pub(crate) fn cast(syntax: SyntaxNode) -> Option<Self> {
+        (syntax.kind() == SyntaxKind::MatchArm).then_some(Self { syntax })
+    }
+
+    pub(crate) fn pattern(&self) -> Option<MatchPattern> {
+        self.syntax.children().find_map(MatchPattern::cast)
+    }
+
+    pub(crate) fn value(&self) -> Option<Expression> {
+        self.syntax.children().find_map(Expression::cast)
+    }
+
+    pub(crate) fn body_nodes(&self) -> impl Iterator<Item = SyntaxNode> + '_ {
+        self.syntax.children().filter(|child| {
+            !matches!(
+                child.kind(),
+                SyntaxKind::MatchPattern | SyntaxKind::Expression
+            )
+        })
+    }
+
+    pub(crate) fn origin(&self) -> SourceSpan {
+        SourceSpan::from_range(self.syntax.text_range())
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct MatchExpression {
+    syntax: SyntaxNode,
+}
+
+impl MatchExpression {
+    pub(crate) fn cast(syntax: SyntaxNode) -> Option<Self> {
+        (syntax.kind() == SyntaxKind::MatchExpression).then_some(Self { syntax })
+    }
+
+    pub(crate) fn scrutinee(&self) -> Option<Expression> {
+        self.syntax.children().find_map(Expression::cast)
+    }
+
+    pub(crate) fn arms(&self) -> impl Iterator<Item = MatchArm> + '_ {
+        self.syntax.children().filter_map(MatchArm::cast)
+    }
+
+    pub(crate) fn origin(&self) -> SourceSpan {
+        SourceSpan::from_range(self.syntax.text_range())
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct Expression {
     syntax: SyntaxNode,
 }
@@ -43,6 +240,7 @@ impl Expression {
                         | SyntaxKind::StringLiteral
                         | SyntaxKind::ColorLiteral
                         | SyntaxKind::LengthLiteral
+                        | SyntaxKind::NoneKeyword
                 )
             })
     }
@@ -80,17 +278,82 @@ impl Expression {
             .children()
             .find_map(IntegerRangeExpression::cast)
     }
+    pub(crate) fn call(&self) -> Option<CallExpression> {
+        self.syntax.children().find_map(CallExpression::cast)
+    }
+
+    pub(crate) fn if_expression(&self) -> Option<IfExpression> {
+        self.syntax.children().find_map(IfExpression::cast)
+    }
+
+    pub(crate) fn match_expression(&self) -> Option<MatchExpression> {
+        self.syntax.children().find_map(MatchExpression::cast)
+    }
+
+    pub(crate) fn calls(&self) -> impl Iterator<Item = CallExpression> + '_ {
+        self.syntax.descendants().filter_map(CallExpression::cast)
+    }
+
+    pub(crate) fn tokens(&self) -> impl Iterator<Item = SyntaxToken> + '_ {
+        self.syntax
+            .descendants_with_tokens()
+            .filter_map(|element| element.into_token())
+            .filter(|token| {
+                !matches!(
+                    token.kind(),
+                    SyntaxKind::Whitespace | SyntaxKind::Newline | SyntaxKind::LineComment
+                )
+            })
+    }
 
     pub(crate) fn origin(&self) -> SourceSpan {
         SourceSpan::from_range(self.syntax.text_range())
     }
 }
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct ListComprehension {
+    syntax: SyntaxNode,
+}
+
+impl ListComprehension {
+    pub(crate) fn cast(syntax: SyntaxNode) -> Option<Self> {
+        (syntax.kind() == SyntaxKind::ListComprehensionExpression).then_some(Self { syntax })
+    }
+
+    pub(crate) fn binding(&self) -> Option<SyntaxToken> {
+        self.syntax
+            .children_with_tokens()
+            .filter_map(|element| element.into_token())
+            .find(|token| token.kind() == SyntaxKind::Identifier)
+    }
+
+    pub(crate) fn element(&self) -> Option<Expression> {
+        self.syntax.children().find_map(Expression::cast)
+    }
+
+    pub(crate) fn iterable(&self) -> Option<Expression> {
+        self.syntax.children().filter_map(Expression::cast).nth(1)
+    }
+
+    pub(crate) fn filter(&self) -> Option<Expression> {
+        self.syntax.children().filter_map(Expression::cast).nth(2)
+    }
+
+    pub(crate) fn origin(&self) -> SourceSpan {
+        SourceSpan::from_range(self.syntax.text_range())
+    }
+}
+
 pub(crate) struct ListExpression {
     syntax: SyntaxNode,
 }
 impl ListExpression {
     pub(crate) fn cast(syntax: SyntaxNode) -> Option<Self> {
         (syntax.kind() == SyntaxKind::ListExpression).then_some(Self { syntax })
+    }
+
+    pub(crate) fn comprehension(&self) -> Option<ListComprehension> {
+        self.syntax.children().find_map(ListComprehension::cast)
     }
 
     pub(crate) fn items(&self) -> impl Iterator<Item = Expression> + '_ {

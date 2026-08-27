@@ -2,7 +2,13 @@ use std::fmt;
 
 use crate::source::SourceSpan;
 
+mod bookmark;
 mod code;
+mod comment;
+mod content_control;
+mod note;
+mod region;
+mod revision;
 mod table;
 pub use code::DiagnosticCode;
 
@@ -88,6 +94,452 @@ impl Diagnostic {
         Self {
             code: DiagnosticCode::InvalidStringEscape,
             message: format!("invalid string escape `{found}`"),
+            primary_span,
+        }
+    }
+
+    pub(crate) fn duplicate_params(primary_span: SourceSpan) -> Self {
+        Self::new_frontend(
+            DiagnosticCode::DuplicateParams,
+            "params may be declared only once".to_owned(),
+            primary_span,
+        )
+    }
+
+    pub(crate) fn invalid_parameter(name: &str, expected: &str, primary_span: SourceSpan) -> Self {
+        Self::new_frontend(
+            DiagnosticCode::InvalidParameter,
+            format!("parameter `{name}` must declare {expected}"),
+            primary_span,
+        )
+    }
+
+    pub(crate) fn duplicate_parameter(name: &str, primary_span: SourceSpan) -> Self {
+        Self::new_frontend(
+            DiagnosticCode::DuplicateParameter,
+            format!("parameter `{name}` may be declared only once"),
+            primary_span,
+        )
+    }
+
+    pub(crate) fn duplicate_enum(name: &str, primary_span: SourceSpan) -> Self {
+        Self::new_frontend(
+            DiagnosticCode::DuplicateEnum,
+            format!("enum `{name}` may be declared only once"),
+            primary_span,
+        )
+    }
+
+    pub(crate) fn duplicate_enum_variant(
+        enum_name: &str,
+        variant: &str,
+        primary_span: SourceSpan,
+    ) -> Self {
+        Self::new_frontend(
+            DiagnosticCode::DuplicateEnumVariant,
+            format!("enum `{enum_name}` declares variant `{variant}` more than once"),
+            primary_span,
+        )
+    }
+
+    pub(crate) fn unknown_type(name: &str, primary_span: SourceSpan) -> Self {
+        Self::new_frontend(
+            DiagnosticCode::UnknownType,
+            format!("unknown type `{name}`"),
+            primary_span,
+        )
+    }
+
+    pub(crate) fn invalid_enum_value(
+        path: &str,
+        enum_name: &str,
+        variant: &str,
+        primary_span: SourceSpan,
+    ) -> Self {
+        Self::new_frontend(
+            DiagnosticCode::InvalidEnumValue,
+            format!("parameter `{path}` requires a variant of `{enum_name}`, found `{variant}`"),
+            primary_span,
+        )
+    }
+
+    pub(crate) fn invalid_match_type(found: &str, primary_span: SourceSpan) -> Self {
+        Self::new_frontend(
+            DiagnosticCode::InvalidMatchType,
+            format!("match scrutinee must be enum or option, found {found}"),
+            primary_span,
+        )
+    }
+
+    pub(crate) fn unknown_match_variant(
+        enum_name: &str,
+        variant: &str,
+        primary_span: SourceSpan,
+    ) -> Self {
+        Self::new_frontend(
+            DiagnosticCode::UnknownMatchVariant,
+            format!("enum `{enum_name}` has no variant `{variant}`"),
+            primary_span,
+        )
+    }
+
+    pub(crate) fn duplicate_match_pattern(pattern: &str, primary_span: SourceSpan) -> Self {
+        Self::new_frontend(
+            DiagnosticCode::DuplicateMatchPattern,
+            format!("match pattern `{pattern}` is duplicated"),
+            primary_span,
+        )
+    }
+
+    pub(crate) fn non_exhaustive_match(missing: &str, primary_span: SourceSpan) -> Self {
+        Self::new_frontend(
+            DiagnosticCode::NonExhaustiveMatch,
+            format!("match is not exhaustive; missing {missing}"),
+            primary_span,
+        )
+    }
+
+    pub(crate) fn unreachable_match_pattern(primary_span: SourceSpan) -> Self {
+        Self::new_frontend(
+            DiagnosticCode::UnreachableMatchPattern,
+            "match arm is unreachable after `_`".to_owned(),
+            primary_span,
+        )
+    }
+
+    pub(crate) fn invalid_match_pattern(
+        expected: &str,
+        found: &str,
+        primary_span: SourceSpan,
+    ) -> Self {
+        Self::new_frontend(
+            DiagnosticCode::InvalidMatchPattern,
+            format!("match requires {expected}, found `{found}`"),
+            primary_span,
+        )
+    }
+
+    pub(crate) fn missing_input(name: &str, primary_span: SourceSpan) -> Self {
+        Self::new_frontend(
+            DiagnosticCode::MissingInput,
+            format!("required parameter `{name}` was not supplied"),
+            primary_span,
+        )
+    }
+
+    pub(crate) fn unknown_input(name: &str, primary_span: SourceSpan) -> Self {
+        Self::new_frontend(
+            DiagnosticCode::UnknownInput,
+            format!("host input `{name}` has no parameter declaration"),
+            primary_span,
+        )
+    }
+
+    pub(crate) fn duplicate_input(name: &str, primary_span: SourceSpan) -> Self {
+        Self::new_frontend(
+            DiagnosticCode::DuplicateInput,
+            format!("host input `{name}` may be supplied only once"),
+            primary_span,
+        )
+    }
+
+    pub(crate) fn input_type_mismatch(
+        name: &str,
+        expected: &str,
+        found: &str,
+        primary_span: SourceSpan,
+    ) -> Self {
+        Self::new_frontend(
+            DiagnosticCode::InputTypeMismatch,
+            format!("parameter `{name}` requires {expected}, found {found}"),
+            primary_span,
+        )
+    }
+
+    pub(crate) fn default_type_mismatch(
+        name: &str,
+        expected: &str,
+        found: &str,
+        primary_span: SourceSpan,
+    ) -> Self {
+        Self::new_frontend(
+            DiagnosticCode::DefaultTypeMismatch,
+            format!("default for parameter `{name}` requires {expected}, found {found}"),
+            primary_span,
+        )
+    }
+
+    pub(crate) fn runtime_default_reference(primary_span: SourceSpan) -> Self {
+        Self::new_frontend(
+            DiagnosticCode::RuntimeDefaultReference,
+            "parameter defaults cannot reference runtime values".to_owned(),
+            primary_span,
+        )
+    }
+
+    pub(crate) fn duplicate_binding(name: &str, primary_span: SourceSpan) -> Self {
+        Self::new_frontend(
+            DiagnosticCode::DuplicateBinding,
+            format!("binding `{name}` may be declared only once"),
+            primary_span,
+        )
+    }
+
+    pub(crate) fn undefined_name(name: &str, primary_span: SourceSpan) -> Self {
+        Self::new_frontend(
+            DiagnosticCode::UndefinedName,
+            format!("undefined expression name `{name}`"),
+            primary_span,
+        )
+    }
+
+    pub(crate) fn unknown_member(name: &str, primary_span: SourceSpan) -> Self {
+        Self::new_frontend(
+            DiagnosticCode::UnknownMember,
+            format!("unknown parameter member `{name}`"),
+            primary_span,
+        )
+    }
+
+    pub(crate) fn invalid_expression_type(
+        operator: &str,
+        expected: &str,
+        found: &str,
+        primary_span: SourceSpan,
+    ) -> Self {
+        Self::new_frontend(
+            DiagnosticCode::InvalidExpressionType,
+            format!("operator `{operator}` requires {expected}, found {found}"),
+            primary_span,
+        )
+    }
+
+    pub(crate) fn expression_overflow(primary_span: SourceSpan) -> Self {
+        Self::new_frontend(
+            DiagnosticCode::ExpressionOverflow,
+            "expression overflows its exact numeric type".to_owned(),
+            primary_span,
+        )
+    }
+
+    pub(crate) fn non_boolean_condition(found: &str, primary_span: SourceSpan) -> Self {
+        Self::new_frontend(
+            DiagnosticCode::NonBooleanCondition,
+            format!("if condition must be bool, found {found}"),
+            primary_span,
+        )
+    }
+
+    pub(crate) fn invalid_interpolation_type(found: &str, primary_span: SourceSpan) -> Self {
+        Self::new_frontend(
+            DiagnosticCode::InvalidInterpolationType,
+            format!("inline interpolation requires string, int, or decimal, found {found}"),
+            primary_span,
+        )
+    }
+
+    pub(crate) fn unsupported_runtime_expression(primary_span: SourceSpan) -> Self {
+        Self::new_frontend(
+            DiagnosticCode::UnsupportedRuntimeExpression,
+            "runtime constructor expressions are currently supported only for boolean content-control properties".to_owned(),
+            primary_span,
+        )
+    }
+
+    pub(crate) fn expression_budget_exceeded(primary_span: SourceSpan) -> Self {
+        Self::new_frontend(
+            DiagnosticCode::ExpressionBudgetExceeded,
+            "expression exceeds the deterministic evaluation budget".to_owned(),
+            primary_span,
+        )
+    }
+
+    pub(crate) fn non_iterable_expression(found: &str, primary_span: SourceSpan) -> Self {
+        Self::new_frontend(
+            DiagnosticCode::NonIterableExpression,
+            format!("for iterable must be a list, found {found}"),
+            primary_span,
+        )
+    }
+
+    pub(crate) fn collection_budget_exceeded(primary_span: SourceSpan) -> Self {
+        Self::new_frontend(
+            DiagnosticCode::CollectionBudgetExceeded,
+            "collection data exceeds the deterministic item budget".to_owned(),
+            primary_span,
+        )
+    }
+
+    pub(crate) fn expansion_budget_exceeded(primary_span: SourceSpan) -> Self {
+        Self::new_frontend(
+            DiagnosticCode::ExpansionBudgetExceeded,
+            "block expansion exceeds the deterministic output-node budget".to_owned(),
+            primary_span,
+        )
+    }
+
+    pub(crate) fn missing_input_field(path: &str, primary_span: SourceSpan) -> Self {
+        Self::new_frontend(
+            DiagnosticCode::MissingInputField,
+            format!("required parameter field `{path}` was not supplied"),
+            primary_span,
+        )
+    }
+
+    pub(crate) fn unknown_input_field(path: &str, primary_span: SourceSpan) -> Self {
+        Self::new_frontend(
+            DiagnosticCode::UnknownInputField,
+            format!("host input field `{path}` has no declaration"),
+            primary_span,
+        )
+    }
+
+    pub(crate) fn duplicate_input_field(path: &str, primary_span: SourceSpan) -> Self {
+        Self::new_frontend(
+            DiagnosticCode::DuplicateInputField,
+            format!("host input field `{path}` may be supplied only once"),
+            primary_span,
+        )
+    }
+
+    pub(crate) fn duplicate_callable(name: &str, primary_span: SourceSpan) -> Self {
+        Self::new_frontend(
+            DiagnosticCode::DuplicateCallable,
+            format!("callable `{name}` may be declared only once"),
+            primary_span,
+        )
+    }
+
+    pub(crate) fn duplicate_callable_parameter(name: &str, primary_span: SourceSpan) -> Self {
+        Self::new_frontend(
+            DiagnosticCode::DuplicateCallableParameter,
+            format!("callable parameter `{name}` may be declared only once"),
+            primary_span,
+        )
+    }
+
+    pub(crate) fn unknown_callable(name: &str, primary_span: SourceSpan) -> Self {
+        Self::new_frontend(
+            DiagnosticCode::UnknownCallable,
+            format!("unknown callable `{name}`"),
+            primary_span,
+        )
+    }
+
+    pub(crate) fn missing_callable_argument(
+        callable: &str,
+        argument: &str,
+        primary_span: SourceSpan,
+    ) -> Self {
+        Self::new_frontend(
+            DiagnosticCode::MissingCallableArgument,
+            format!("callable `{callable}` requires argument `{argument}`"),
+            primary_span,
+        )
+    }
+
+    pub(crate) fn unknown_callable_argument(
+        callable: &str,
+        argument: &str,
+        primary_span: SourceSpan,
+    ) -> Self {
+        Self::new_frontend(
+            DiagnosticCode::UnknownCallableArgument,
+            format!("callable `{callable}` has no argument `{argument}`"),
+            primary_span,
+        )
+    }
+
+    pub(crate) fn duplicate_callable_argument(
+        callable: &str,
+        argument: &str,
+        primary_span: SourceSpan,
+    ) -> Self {
+        Self::new_frontend(
+            DiagnosticCode::DuplicateCallableArgument,
+            format!("callable `{callable}` argument `{argument}` may be supplied only once"),
+            primary_span,
+        )
+    }
+
+    pub(crate) fn invalid_callable_argument_order(primary_span: SourceSpan) -> Self {
+        Self::new_frontend(
+            DiagnosticCode::InvalidCallableArgumentOrder,
+            "positional arguments must precede named arguments".to_owned(),
+            primary_span,
+        )
+    }
+
+    pub(crate) fn callable_argument_type_mismatch(
+        callable: &str,
+        argument: &str,
+        expected: &str,
+        found: &str,
+        primary_span: SourceSpan,
+    ) -> Self {
+        Self::new_frontend(
+            DiagnosticCode::CallableArgumentTypeMismatch,
+            format!(
+                "callable `{callable}` argument `{argument}` requires {expected}, found {found}"
+            ),
+            primary_span,
+        )
+    }
+
+    pub(crate) fn callable_return_type_mismatch(
+        callable: &str,
+        expected: &str,
+        found: &str,
+        primary_span: SourceSpan,
+    ) -> Self {
+        Self::new_frontend(
+            DiagnosticCode::CallableReturnTypeMismatch,
+            format!("function `{callable}` returns {found}, but declares {expected}"),
+            primary_span,
+        )
+    }
+
+    pub(crate) fn callable_kind_mismatch(
+        callable: &str,
+        expected: &str,
+        found: &str,
+        primary_span: SourceSpan,
+    ) -> Self {
+        Self::new_frontend(
+            DiagnosticCode::CallableKindMismatch,
+            format!("callable `{callable}` is {found}; {expected} is required here"),
+            primary_span,
+        )
+    }
+
+    pub(crate) fn recursive_callable(cycle: &str, primary_span: SourceSpan) -> Self {
+        Self::new_frontend(
+            DiagnosticCode::RecursiveCallable,
+            format!("recursive callable cycle is forbidden: {cycle}"),
+            primary_span,
+        )
+    }
+
+    pub(crate) fn callable_budget_exceeded(primary_span: SourceSpan) -> Self {
+        Self::new_frontend(
+            DiagnosticCode::CallableBudgetExceeded,
+            "callable analysis or execution exceeds the deterministic budget".to_owned(),
+            primary_span,
+        )
+    }
+
+    pub(crate) fn invalid_callable(name: &str, expected: &str, primary_span: SourceSpan) -> Self {
+        Self::new_frontend(
+            DiagnosticCode::InvalidCallable,
+            format!("callable `{name}` requires {expected}"),
+            primary_span,
+        )
+    }
+
+    fn new_frontend(code: DiagnosticCode, message: String, primary_span: SourceSpan) -> Self {
+        Self {
+            code,
+            message,
             primary_span,
         }
     }
@@ -228,7 +680,7 @@ impl Diagnostic {
         Self {
             code: DiagnosticCode::UnsupportedFieldCall,
             message: format!(
-                "unsupported field call `{found}`; expected `word.page_number()` or `word.page_count()`"
+                "unsupported field call `{found}`; expected `word.page_number()`, `word.page_count()`, `word.ref(name:)`, or `word.page_ref(name:)`"
             ),
             primary_span,
         }
@@ -300,7 +752,7 @@ impl Diagnostic {
     pub(crate) fn duplicate_style(name: &str, primary_span: SourceSpan) -> Self {
         Self {
             code: DiagnosticCode::DuplicateStyle,
-            message: format!("paragraph style `{name}` may be declared only once"),
+            message: format!("style `{name}` may be declared only once"),
             primary_span,
         }
     }
@@ -364,7 +816,74 @@ impl Diagnostic {
     pub(crate) fn unsupported_style_kind(name: &str, primary_span: SourceSpan) -> Self {
         Self {
             code: DiagnosticCode::UnsupportedStyleKind,
-            message: format!("style kind `{name}` is not supported; expected `paragraph`"),
+            message: format!(
+                "style kind `{name}` is not supported; expected `paragraph` or `character`"
+            ),
+            primary_span,
+        }
+    }
+
+    pub(crate) fn missing_span_style_argument(primary_span: SourceSpan) -> Self {
+        Self {
+            code: DiagnosticCode::MissingSpanStyleArgument,
+            message: "span requires `style`".to_owned(),
+            primary_span,
+        }
+    }
+
+    pub(crate) fn duplicate_span_argument(name: &str, primary_span: SourceSpan) -> Self {
+        Self {
+            code: DiagnosticCode::DuplicateSpanArgument,
+            message: format!("span argument `{name}` may appear only once"),
+            primary_span,
+        }
+    }
+
+    pub(crate) fn invalid_span_argument(
+        name: &str,
+        expected: &str,
+        primary_span: SourceSpan,
+    ) -> Self {
+        Self {
+            code: DiagnosticCode::InvalidSpanArgument,
+            message: format!("span argument `{name}` must be {expected}"),
+            primary_span,
+        }
+    }
+
+    pub(crate) fn unsupported_span_argument(name: &str, primary_span: SourceSpan) -> Self {
+        Self {
+            code: DiagnosticCode::UnsupportedSpanArgument,
+            message: format!("span does not support argument `{name}`"),
+            primary_span,
+        }
+    }
+
+    pub(crate) fn empty_span(primary_span: SourceSpan) -> Self {
+        Self {
+            code: DiagnosticCode::EmptySpan,
+            message: "span must contain inline content".to_owned(),
+            primary_span,
+        }
+    }
+
+    pub(crate) fn unknown_character_style(name: &str, primary_span: SourceSpan) -> Self {
+        Self {
+            code: DiagnosticCode::UnknownCharacterStyle,
+            message: format!("unknown character style `{name}`"),
+            primary_span,
+        }
+    }
+
+    pub(crate) fn wrong_style_kind(
+        name: &str,
+        found: &str,
+        expected: &str,
+        primary_span: SourceSpan,
+    ) -> Self {
+        Self {
+            code: DiagnosticCode::WrongStyleKind,
+            message: format!("style `{name}` is a {found} style; a {expected} style is required"),
             primary_span,
         }
     }
@@ -401,6 +920,59 @@ impl Diagnostic {
         Self {
             code: DiagnosticCode::MixedSectionContent,
             message: "document blocks cannot be mixed with explicit sections".to_owned(),
+            primary_span,
+        }
+    }
+
+    pub(crate) fn missing_textbox_argument(name: &str, primary_span: SourceSpan) -> Self {
+        Self {
+            code: DiagnosticCode::MissingTextboxArgument,
+            message: format!("textbox requires `{name}`"),
+            primary_span,
+        }
+    }
+
+    pub(crate) fn duplicate_textbox_argument(name: &str, primary_span: SourceSpan) -> Self {
+        Self {
+            code: DiagnosticCode::DuplicateTextboxArgument,
+            message: format!("textbox argument `{name}` may appear only once"),
+            primary_span,
+        }
+    }
+
+    pub(crate) fn invalid_textbox_argument(
+        constructor: &str,
+        name: &str,
+        expected: &str,
+        primary_span: SourceSpan,
+    ) -> Self {
+        Self {
+            code: DiagnosticCode::InvalidTextboxArgument,
+            message: format!("{constructor} argument `{name}` must be {expected}"),
+            primary_span,
+        }
+    }
+
+    pub(crate) fn unsupported_textbox_argument(name: &str, primary_span: SourceSpan) -> Self {
+        Self {
+            code: DiagnosticCode::UnsupportedTextboxArgument,
+            message: format!("textbox argument `{name}` is not supported"),
+            primary_span,
+        }
+    }
+
+    pub(crate) fn empty_textbox_body(primary_span: SourceSpan) -> Self {
+        Self {
+            code: DiagnosticCode::EmptyTextboxBody,
+            message: "textbox requires at least one block in its body".to_owned(),
+            primary_span,
+        }
+    }
+
+    pub(crate) fn nested_textbox(primary_span: SourceSpan) -> Self {
+        Self {
+            code: DiagnosticCode::NestedTextbox,
+            message: "a textbox cannot be nested inside another textbox".to_owned(),
             primary_span,
         }
     }

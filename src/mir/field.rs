@@ -1,12 +1,14 @@
 use crate::source::SourceSpan;
 
-use super::Run;
+use super::{MirBookmarkId, Run};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum FieldInstruction {
     PageNumber,
     PageCount,
     TableOfContents(TocOptions),
+    Reference(MirBookmarkId),
+    PageReference(MirBookmarkId),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -69,6 +71,21 @@ impl WordFieldPlan {
     pub(crate) const fn page_count(origin: SourceSpan) -> Self {
         Self::new(
             FieldInstruction::PageCount,
+            FieldRepresentation::Simple,
+            origin,
+        )
+    }
+    pub(crate) const fn reference(bookmark: MirBookmarkId, origin: SourceSpan) -> Self {
+        Self::new(
+            FieldInstruction::Reference(bookmark),
+            FieldRepresentation::Simple,
+            origin,
+        )
+    }
+
+    pub(crate) const fn page_reference(bookmark: MirBookmarkId, origin: SourceSpan) -> Self {
+        Self::new(
+            FieldInstruction::PageReference(bookmark),
             FieldRepresentation::Simple,
             origin,
         )

@@ -1,9 +1,12 @@
+use super::BookmarkName;
 use crate::source::SourceSpan;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum InlineFieldKind {
     PageNumber,
     PageCount,
+    Reference(BookmarkName),
+    PageReference(BookmarkName),
 }
 
 pub(crate) struct InlineFieldIntent {
@@ -16,7 +19,7 @@ impl InlineFieldIntent {
         Self { kind, origin }
     }
 
-    pub(crate) const fn into_parts(self) -> (InlineFieldKind, SourceSpan) {
+    pub(crate) fn into_parts(self) -> (InlineFieldKind, SourceSpan) {
         (self.kind, self.origin)
     }
 }

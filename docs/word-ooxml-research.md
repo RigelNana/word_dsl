@@ -203,6 +203,8 @@ Microsoft 通过 [MS-OFFSTANDLP：Office Standards 总目录](https://learn.micr
 | 文档属性域 | `DOCPROPERTY`、`STYLEREF`、`USERNAME`… | 同域通用 | 低 | M |
 | 索引/引文目录 | `INDEX`、`TOA`、`TOC \h \z \u` 变体 | 与 TOC 类似 | 中 | L |
 
+**项目 v0.14 可执行边界**：DSL 的逻辑 bookmark 名先解析为 typed handle，不直接成为 `w:name`。LIR 按声明顺序生成 `w:id="0"..` 和 `w:name="DslBookmark1"..`，在同一段落的 run boundary 写配对的 `w:bookmarkStart`/`w:bookmarkEnd`；marker 可位于 main、header、footer story，footnote/endnote 禁止声明。`word.ref`/`word.page_ref` 分别生成带 `\h` 的 dirty `REF`/`PAGEREF` simple field，不伪造 cached result，并按现有规则请求 `w:updateFields`。书签 marker 本身属于 containing story XML，不新增 part、relationship 或 content type；跨段 range、用户 lexical name、任意 switch、题注 `SEQ`/label 尚未开放。
+
 ### 3.4 注释与协作
 
 | 用户功能 | 承载 | 生成难点 | 保真风险 | 优先级 |
@@ -213,6 +215,14 @@ Microsoft 通过 [MS-OFFSTANDLP：Office Standards 总目录](https://learn.micr
 | 修订（跟踪更改） | `w:ins`/`w:del`/`w:moveFrom`/`w:moveTo`；`w:rPrChange`/`w:pPrChange`/`w:tblPrChange`/`w:sectPrChange`/`w:cellIns`/`w:cellDel`/`w:cellMerge` | 修订嵌套与撤销语义 | **高**（Word 对修订的合并规则复杂） | L |
 | rsid（会话标识） | `w:rsidR`、`w:rsidRPr`、`w:rsidDel`、`w:rsidP`、`w:rsidTr`、`w:rsidSect`；`w:settings/w:rsids` | 生成器可省略，Word 会补 | 低 | M |
 | 批注/修订人员 | `word/people.xml`（`w15:person`） | 与 commentsExtended 联动 | 中 | L |
+
+**项目 v0.15 可执行边界**：DSL 以 `[[comment(author:, initials:) [anchor] { body }]]` 表达传统批注；anchor 是 main story 内单段、非空的 inline range，body 是独立、非空的 comment story。LIR 按源码声明顺序分配 `w:id="0"..`，正文生成同 ID 的 `w:commentRangeStart`/`w:commentRangeEnd`，并在 end 后立即生成 `w:commentReference`；`word/comments.xml` 保存同 ID 的 `w:comment@author`、可选 `@w:initials` 与 block body。package 按需加入 comments content type、main-document relationship，以及 body 图片的 comments-part 局部 relationship；body 中 dirty field 参与现有 `w:updateFields` 聚合。
+
+该 profile 故意不伪造 `w:date`，也不生成 reply/thread、resolved 状态、people、commentsExtended、commentsIds、commentsExtensible、reaction 或 durable ID。comment 禁止出现在 header/footer、footnote/endnote 与 comment body，且当前不开放跨段/跨 story anchor；这些限制在 emission 前诊断。现代批注必须作为显式 Word 365 extension profile 后续实现，不能由 legacy comment 数据静默推导。
+
+**项目 v0.16 可执行边界**：DSL 以 `[[revision(kind: insert|delete, author:, date:) [content]]` 表达已有的 insertion/deletion markup；range 必须是 main story 内单段、非空的 inline 内容，允许现有字符格式但拒绝 field、bookmark、comment、note、nested revision 和其他 story。Core/HIR/MIR 使用各自 typed revision ID/catalog，MIR 在 containing story 中生成配对 run-boundary events；LIR 按源码注册顺序稳定分配 `w:id="0"..`，保留 author 与可选的严格 RFC 3339 date。emitter 对 insert 写 `w:ins` 且内部保持 `w:t`，对 delete 写 `w:del` 且将内部文本 run 改写为 `w:delText`，run properties 与 `xml:space` 继续保留。
+
+该 profile 只持久化已有修订，不自动生成 `w:settings/w:trackRevisions`；后者是控制 Word 后续编辑行为的独立 document policy。moveFrom/moveTo、run/paragraph/table/row/cell/section/numbering property changes、`cellIns`/`cellDel`/`cellMerge`、rsid、接受/拒绝修订及现代协作 metadata 仍未开放，不能由 insert/delete 数据静默推导。
 
 ### 3.5 保护、权限与安全
 
@@ -479,6 +489,8 @@ w:r (CT_R) ── w:rPr + 内容：w:t | w:br | w:tab | w:noBreakHyphen | w:soft
 - **脚注/尾注**：`word/footnotes.xml`/`endnotes.xml` 是独立故事，含特殊类型元素：`w:footnote w:type="separator"`（分隔符）、`continuationSeparator`、`continuationNotice`，正文用 `w:footnoteReference`/`w:endnoteReference`（`w:id`）引用；`w:footnotePr`/`w:endnotePr`（`w:pos`、`w:numFmt`、`w:numStart`、`w:numRestart`）可在节级覆盖。**分隔符/续注提示是容易漏的长尾**。
 - **传统批注**：`word/comments.xml` 的 `w:comment`（`w:id`/`w:author`/`w:date`/`w:initials`）；正文用 `w:commentRangeStart`/`w:commentRangeEnd`（`w:id`）圈定范围 + `w:commentReference` 放置锚点。
 - **现代批注（分版本扩展）**：主批注仍存 `comments.xml`；`commentsExtended.xml`（Word 2013+）以 `w15:commentEx@paraId` 对应批注末段，`paraIdParent` 表示回复，`done` 表示已解决；`people.xml` 保存作者；`commentsIds.xml`（Word 2016+）以 `w16cid:commentId@paraId/@durableId` 建立稳定 ID；`commentsExtensible.xml`（Word 2019+）以 `w16cex:commentExtensible@durableId/@dateUtc` 补充 UTC 时间与扩展列表。reactions（表情回应）另由 [MS-OREACTXML](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-offstandlp/d5784a8b-7070-466b-befa-b7bf3724c6f0) 定义。**这些均为 Microsoft 扩展，且不能混用前缀/ID 作用域**（[MS-DOCX §2.1.2–2.1.5](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-docx/b839fe1f-e1ca-4fa6-8c26-5954d0abbccd)）。
+
+**当前 emitter 的配对约束**：同一个 typed comment handle 同时驱动 anchor start/end、reference 和 `comments.xml` entry，禁止在 XML 写出阶段分别分配 ID。`w:commentReference` 是 end marker 后的独立 run content；range boundary 同时是 run-merge barrier，避免相邻同格式文本合并后越过 anchor。该实现已覆盖确定性 package 生成与 OOXML schema 验证，但这不等于支持现代批注扩展。
 
 ### 5.7 修订与 rsid
 
@@ -832,6 +844,18 @@ graph LR
   - `word-transitional`：Word 默认 Transitional 输出（v1 目标档）；
   - `word365-ext`：现代批注、wps 形状、c15/c16 扩展与 cx ChartEx 图表等（长尾档）。
 - **每个 DSL 功能标注支持态**：`Native`（IR 原生建模）/ `Fallback`（降级表示，如 SDT → 普通段落）/ `Passthrough`（opaque 透传）/ `Unsupported`（显式报错或 escape hatch）。**禁止静默丢弃**。
+
+#### 13.2.1 当前 v0.17 create-new capability
+
+当前 Rust 实现已经把本文档中的一组高频/长尾格式能力落到 typed `word-transitional` 输出：
+
+- **字符/样式**：paragraph/character 两类 typed style catalog；`w:rStyle` span；`w:rFonts` 的 ascii/hAnsi/eastAsia/cs literal/theme 四槽；中文字号到 half-points；`w:w`、`w:spacing`、`w:position`、`w:kern`；underline color、highlight、caps/smallCaps、strike/dstrike、outline/shadow/emboss/imprint/vanish。相互冲突的 UI effects 在 Core 拒绝，不依赖 Word 的隐式优先级。
+- **段落**：`w:jc=distribute`、`w:bidi` 阅读顺序、六态 `w:textDirection` 水平/垂直文字流、`w:outlineLvl`、twips 与 hundredth-character 两组 `w:ind` 属性、三种 line-spacing rule、pagination、tabs、`w:pBdr`、`w:shd`、grid/line-number suppression、hyphenation、CJK punctuation/auto-spacing/text-alignment 开关。paragraph style 与 direct paragraph 复用同一 typed format，显式 false 生成 `w:val="0"`。
+- **节级行号**：typed `countBy/start/restart/distance` 在 `w:sectPr` 中生成 `w:lnNumType`；paragraph include/suppress 与 section numbering plan 分离。
+- **floating textbox**：semantic anchor/wrap/insets/z-order/locks 经独立 HIR flow 和 MIR story 降为 `w:drawing/wp:anchor/a:graphic/wps:wsp/wps:txbx/w:txbxContent`。square/tight/through 显式携带必需的 `wrapText`；tight/through 生成 wrap polygon；drawing ID 与 nested image 在所属 part 内统一分配；`wp/a/wps` namespace 按需声明。
+- 每条新路径都保持 deterministic bytes、error-with-zero-output 与 OOXML schema closure；集成测试使用 `ooxmlsdk 0.13` 的 `mce + validators` profile 验证生成包。
+
+这里的 `wps` 是 Microsoft Word 2010 extension namespace，因此该文本框切片不是 Strict-Core 输出。当前只生成无填充矩形文本框，不宣称覆盖自由形状、shape fill/stroke/effects、rotation、group/canvas、VML fallback、linked textboxes、layout engine 或 round-trip preservation；这些仍按本研究的 capability profile 单独建模，不能由 textbox 支持推断为“全部 floating drawing 已实现”。
 
 ### 13.3 数据模型硬约束（来自第 5–12 节事实）
 

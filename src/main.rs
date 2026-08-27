@@ -8,7 +8,9 @@ use std::process::ExitCode;
 use annotate_snippets::{AnnotationKind, Level, Renderer, Snippet};
 use clap::{Parser, ValueEnum};
 use tempfile::NamedTempFile;
-use word_dsl::{BuildError, Compiler, Diagnostic, EmitError, FileSystemAssetStore};
+use word_dsl::{
+    BuildError, Compiler, Diagnostic, EmitError, FileSystemAssetStore, InputJsonError, InputValues,
+};
 
 #[derive(Debug, Parser)]
 #[command(
@@ -28,6 +30,9 @@ struct Cli {
     /// Root directory for image paths. Defaults to the input file's directory.
     #[arg(long, value_name = "DIR")]
     asset_root: Option<PathBuf>,
+    /// JSON object containing immutable values for the source `params` declaration.
+    #[arg(long, value_name = "FILE")]
+    params: Option<PathBuf>,
 
     /// Diagnostic color mode.
     #[arg(long, value_enum, default_value_t)]
@@ -71,6 +76,10 @@ enum CliError {
         path: PathBuf,
         source: io::Error,
     },
+    Parameters {
+        path: PathBuf,
+        source: InputJsonError,
+    },
     Emit(EmitError),
 }
 
@@ -101,6 +110,11 @@ impl fmt::Display for CliError {
                 "failed to {operation} `{}`: {source}",
                 path.display()
             ),
+            Self::Parameters { path, source } => write!(
+                formatter,
+                "failed to parse parameter file `{}`: {source}",
+                path.display()
+            ),
             Self::Emit(source) => write!(formatter, "failed to emit DOCX: {source}"),
         }
     }
@@ -110,6 +124,7 @@ impl Error for CliError {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         match self {
             Self::Io { source, .. } => Some(source),
+            Self::Parameters { source, .. } => Some(source),
             Self::Emit(source) => Some(source),
             Self::SameInputAndOutput { .. } => None,
         }
@@ -154,11 +169,21 @@ fn compile_file(cli: &Cli) -> Result<PathBuf, RunError> {
         .unwrap_or_else(|| parent_or_current(&cli.input).to_path_buf());
     let assets = FileSystemAssetStore::new(&asset_root)
         .map_err(|error| CliError::io("open asset root", &asset_root, error))?;
+    let inputs = if let Some(path) = &cli.params {
+        let json = fs::read_to_string(path)
+            .map_err(|error| CliError::io("read parameter file", path, error))?;
+        InputValues::from_json_str(&json).map_err(|source| CliError::Parameters {
+            path: path.clone(),
+            source,
+        })?
+    } else {
+        InputValues::new()
+    };
 
     let output_directory = parent_or_current(&output);
     let temporary = NamedTempFile::new_in(output_directory)
         .map_err(|error| CliError::io("create temporary output in", output_directory, error))?;
-    let compiled = match Compiler::new().build_with_assets(&source, &assets, temporary) {
+    let compiled = match Compiler::new().build_with_inputs(&source, &inputs, &assets, temporary) {
         Ok(success) => success.into_output(),
         Err(BuildError::InvalidSource(failure)) => {
             let diagnostics = failure.diagnostics().to_vec();

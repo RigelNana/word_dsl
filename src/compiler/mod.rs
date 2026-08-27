@@ -3,13 +3,13 @@ use std::fmt;
 use std::io::{Seek, Write};
 
 use crate::asset::AssetStore;
-use crate::core::SurfaceDesugar;
 use crate::diagnostic::Diagnostic;
 use crate::emit::{EmitError, EmitManifest, EmitOutcome, Emitter};
+use crate::frontend::{Frontend, InputValues};
 use crate::hir::CoreLower;
 use crate::lower::MirLower;
 use crate::mir::HirLower;
-use crate::source::{SourceFile, SourceSpan};
+use crate::source::SourceFile;
 use crate::syntax::Parse;
 
 /// Compiles Word DSL source through the typed IR pipeline.
@@ -56,6 +56,26 @@ impl Compiler {
         W: Write + Seek,
         S: AssetStore + ?Sized,
     {
+        self.build_with_inputs(source, &InputValues::new(), assets, output)
+    }
+
+    /// Compiles `source` with immutable host parameters and assets supplied explicitly.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BuildError::InvalidSource`] when source syntax, host inputs, evaluation, or an
+    /// asset is invalid. Returns [`BuildError::Emit`] when package writing fails.
+    pub fn build_with_inputs<W, S>(
+        &self,
+        source: &str,
+        inputs: &InputValues,
+        assets: &S,
+        output: W,
+    ) -> Result<BuildSuccess<W>, BuildError<W>>
+    where
+        W: Write + Seek,
+        S: AssetStore + ?Sized,
+    {
         let Some(source) = SourceFile::new(source) else {
             return Err(BuildError::InvalidSource(BuildFailure::new(
                 output,
@@ -71,20 +91,7 @@ impl Compiler {
             )));
         }
 
-        let Some(document) = parse.document() else {
-            return Err(BuildError::InvalidSource(BuildFailure::new(
-                output,
-                vec![Diagnostic::internal_invariant(
-                    "parser succeeded without a document node",
-                    SourceSpan::empty(0),
-                )],
-            )));
-        };
-        let metadata = parse.metadata().collect();
-        let themes = parse.themes().collect();
-        let styles = parse.styles().collect();
-
-        let core = match SurfaceDesugar::new(document, metadata, themes, styles).lower() {
+        let core = match Frontend::new(&parse, inputs).lower() {
             Ok(core) => core,
             Err(diagnostics) => {
                 return Err(BuildError::InvalidSource(BuildFailure::new(
@@ -93,7 +100,15 @@ impl Compiler {
                 )));
             }
         };
-        let hir = CoreLower::new(core).lower();
+        let hir = match CoreLower::new(core).lower() {
+            Ok(hir) => hir,
+            Err(diagnostics) => {
+                return Err(BuildError::InvalidSource(BuildFailure::new(
+                    output,
+                    diagnostics,
+                )));
+            }
+        };
         let mir = match HirLower::new(hir).lower(assets) {
             Ok(mir) => mir,
             Err(diagnostics) => {

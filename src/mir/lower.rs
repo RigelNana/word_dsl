@@ -5,19 +5,38 @@ use crate::source::{ParagraphSyntaxOrigin, SourceSpan};
 
 mod inline;
 mod paragraph;
+mod story;
 mod table;
 
 use super::{
-    AlternativeText, Block, CorePropertiesPlan, Document, DrawingParagraph, Emu, EmuSize,
-    ImageFormat, ImageResourceCatalog, LanguageTag, NumberingCatalog, NumberingKind, Paragraph,
-    ParagraphProperties, PropertyText, Run, RunProperties, Section, SectionBreakKind,
-    SectionPropertiesPlan, Story, Table, TableCell, TableGrid, TableRow, TocOptions, Twips,
-    WordBaselinePosition, WordColor, WordColorIntent, WordColumnPlan, WordEmphasisMark,
-    WordFieldPlan, WordFontFamilyIntent, WordFontSize, WordLineSpacing, WordPageMargins,
-    WordPagePlan, WordPageSize, WordParagraphAlignment, WordParagraphFormat,
-    WordParagraphIndentation, WordParagraphPagination, WordParagraphSpacing, WordParagraphStyle,
-    WordParagraphStyleBase, WordParagraphStyleId, WordParagraphStyleProperties, WordStyleCatalog,
-    WordStyleFont, WordTabAlignment, WordTabLeader, WordTabStop, WordTheme, WordUnderlineStyle,
+    AlternativeText, Block, BookmarkCatalog, BookmarkSymbol, Comment, CommentAuthor,
+    CommentCatalog, CorePropertiesPlan, Document, DrawingParagraph, Emu, EmuSize,
+    HeaderFooterReferences, ImageFormat, ImageResourceCatalog, ImageResourceId, LanguageTag,
+    MirBookmarkId, MirCommentId, MirNoteId, MirRevisionId, Note, NoteCatalog, NoteKind,
+    NoteReference, NumberingCatalog, NumberingKind, Paragraph, ParagraphProperties, PropertyText,
+    RangeEvent, Revision, RevisionCatalog, RevisionKind, Run, RunProperties, Section,
+    SectionBreakKind, SectionPropertiesPlan, Story, StoryArena, StoryKind, Table, TableCell,
+    TableGrid, TableRow, Textbox, TocOptions, Twips, WordBaselineOffset, WordBaselinePosition,
+    WordBorderSize, WordBorderSpace, WordBorderStyle, WordCharSpacing, WordCharacterStyle,
+    WordCharacterStyleId, WordCharacterStyleProperties, WordChoiceItem, WordColor, WordColorIntent,
+    WordColumnPlan, WordContentControl, WordContentControlAppearance, WordContentControlId,
+    WordContentControlKind, WordContentControlLock, WordContentControlProperties,
+    WordCustomXmlStore, WordCustomXmlStoreCatalog, WordCustomXmlStoreId, WordDataBinding,
+    WordEmphasisMark, WordFieldPlan, WordFontFamilyIntent, WordFontFamilyPlan,
+    WordFontScalePercent, WordFontSize, WordHighlightColor, WordHorizontalRelativeTo,
+    WordHyphenation, WordKerning, WordLineNumberCountBy, WordLineNumberRestart,
+    WordLineNumberStart, WordLineNumbering, WordLineNumberingPlan, WordLineSpacing,
+    WordOutlineLevel, WordPageMargins, WordPageOrientation, WordPagePlan, WordPageSize,
+    WordParagraphAlignment, WordParagraphBorder, WordParagraphBorders, WordParagraphColor,
+    WordParagraphDirection, WordParagraphFormat, WordParagraphIndentation, WordParagraphPagination,
+    WordParagraphShading, WordParagraphSpacing, WordParagraphStyle, WordParagraphStyleBase,
+    WordParagraphStyleId, WordParagraphStyleProperties, WordParagraphTypography,
+    WordShadingPattern, WordStyleCatalog, WordStyleFont, WordTabAlignment, WordTabLeader,
+    WordTabStop, WordTableAlignment, WordTableBorders, WordTableCellBorders, WordTableCellFormat,
+    WordTableCellMargins, WordTableCellVerticalAlignment, WordTableDirection, WordTableFormat,
+    WordTableRowFormat, WordTableRowHeight, WordTextAlignment, WordTextDirection,
+    WordTextboxMargins, WordTextboxWrap, WordTheme, WordUnderlineColor, WordUnderlineStyle,
+    WordVerticalRelativeTo,
 };
 
 pub(crate) struct HirLower {
@@ -33,11 +52,58 @@ impl HirLower {
     where
         S: AssetStore + ?Sized,
     {
-        let (hir_sections, metadata, theme, styles, hir_assets, origin, syntax) =
-            self.document.into_parts();
+        let hir::DocumentParts {
+            sections: hir_sections,
+            metadata,
+            theme,
+            styles,
+            flows: hir_flows,
+            regions: hir_regions,
+            assets: hir_assets,
+            notes: hir_notes,
+            symbols,
+            comments: hir_comments,
+            revisions: hir_revisions,
+            custom_xml: hir_custom_xml,
+            origin,
+            syntax,
+        } = self.document.into_parts();
+        let custom_xml = Self::lower_custom_xml_stores(hir_custom_xml);
         let core_properties = metadata.map(Self::lower_core_properties);
         let theme = theme.map(Self::lower_theme);
-        let paragraph_styles = Self::lower_styles(styles);
+        let (paragraph_styles, character_styles) = Self::lower_styles(styles);
+        let bookmarks = BookmarkCatalog::new(
+            symbols
+                .into_bookmarks()
+                .into_iter()
+                .map(|bookmark| {
+                    let (_, origin) = bookmark.into_parts();
+                    BookmarkSymbol::new(origin)
+                })
+                .collect(),
+        );
+        let revisions = RevisionCatalog::new(
+            hir_revisions
+                .into_revisions()
+                .into_iter()
+                .map(|revision| {
+                    let (kind, author, date, revision_origin) = revision.into_parts();
+                    let lower_text = |text: hir::TextFragment| {
+                        let (text, provenance, origin) = text.into_parts();
+                        PropertyText::new(text, provenance, origin)
+                    };
+                    Revision::new(
+                        match kind {
+                            hir::RevisionKind::Insert => RevisionKind::Insert,
+                            hir::RevisionKind::Delete => RevisionKind::Delete,
+                        },
+                        lower_text(author),
+                        date.map(lower_text),
+                        revision_origin,
+                    )
+                })
+                .collect(),
+        );
         let mut images = ImageResourceCatalog::new();
         let mut resource_by_asset = Vec::new();
         let mut diagnostics = Vec::new();
@@ -64,142 +130,478 @@ impl HirLower {
             resource_by_asset.push(resource);
         }
 
+        let mut flows: Vec<_> = hir_flows.into_flows().into_iter().map(Some).collect();
+        let mut regions: Vec<_> = hir_regions.into_regions().into_iter().map(Some).collect();
         let mut includes_headings = false;
         let mut numbering = NumberingCatalog::new();
+        let mut stories = StoryArena::new(origin);
+        let mut notes = NoteCatalog::new();
+        for (index, note) in hir_notes.into_notes().into_iter().enumerate() {
+            let (kind, content, note_origin) = note.into_parts();
+            let (blocks, _) = flows[content.index()]
+                .take()
+                .expect("each HIR note flow must have exactly one owner")
+                .into_parts();
+            let blocks = Self::lower_flow(
+                blocks,
+                &resource_by_asset,
+                &mut includes_headings,
+                &mut numbering,
+                &mut flows,
+                &mut stories,
+                &mut diagnostics,
+            );
+            let (kind, story_kind) = match kind {
+                hir::NoteKind::Footnote => (NoteKind::Footnote, StoryKind::Footnotes),
+                hir::NoteKind::Endnote => (NoteKind::Endnote, StoryKind::Endnotes),
+            };
+            let story = stories.register(Story::new(story_kind, blocks, note_origin));
+            let id = notes.register(Note::new(kind, story, note_origin));
+            debug_assert_eq!(id, MirNoteId::from_index(index));
+        }
+        let mut comments = CommentCatalog::new();
+        for (index, comment) in hir_comments.into_comments().into_iter().enumerate() {
+            let (author, content, comment_origin) = comment.into_parts();
+            let (name, initials) = author.into_parts();
+            let (blocks, _) = flows[content.index()]
+                .take()
+                .expect("each HIR comment flow must have exactly one owner")
+                .into_parts();
+            let blocks = Self::lower_flow(
+                blocks,
+                &resource_by_asset,
+                &mut includes_headings,
+                &mut numbering,
+                &mut flows,
+                &mut stories,
+                &mut diagnostics,
+            );
+            let story = stories.register(Story::new(StoryKind::Comments, blocks, comment_origin));
+            let id = comments.register(Comment::new(
+                CommentAuthor::new(
+                    Self::lower_property_text(name),
+                    initials.map(Self::lower_property_text),
+                ),
+                story,
+                comment_origin,
+            ));
+            debug_assert_eq!(id, MirCommentId::from_index(index));
+        }
+        let main_story = stories.main();
         let mut sections = Vec::with_capacity(hir_sections.len());
         for section in hir_sections {
-            let (hir_blocks, page, columns, explicit, section_origin) = section.into_parts();
-            let mut blocks = Vec::new();
-            for block in hir_blocks {
-                match block {
-                    hir::Block::Paragraph(paragraph) => {
-                        let (content, role, style, direct, paragraph_origin, paragraph_syntax) =
-                            paragraph.into_parts();
-                        let properties = match role {
-                            hir::ParagraphRole::Body => style
-                                .map_or_else(ParagraphProperties::default, |style| {
-                                    ParagraphProperties::custom_style(Self::lower_style_id(style))
-                                })
-                                .with_direct(Self::lower_paragraph_format(direct)),
-                            hir::ParagraphRole::Heading(level) => {
-                                includes_headings = true;
-                                ParagraphProperties::heading(level.value())
-                            }
-                        };
-                        blocks.push(Block::Paragraph(Self::lower_paragraph(
-                            content,
-                            properties,
-                            paragraph_origin,
-                            paragraph_syntax,
-                        )));
-                    }
-                    hir::Block::List(list) => {
-                        let (kind, start, items, _list_origin, list_syntax) = list.into_parts();
-                        let kind = match kind {
-                            hir::ListKind::Unordered => NumberingKind::Bullet,
-                            hir::ListKind::Ordered => NumberingKind::Decimal,
-                        };
-                        let reference = numbering.register_list(kind, start.value());
-                        for item in items {
-                            let (content, item_origin) = item.into_parts();
-                            blocks.push(Block::Paragraph(Self::lower_paragraph(
-                                content,
-                                ParagraphProperties::numbered(reference),
-                                item_origin,
-                                ParagraphSyntaxOrigin::ListItem(list_syntax),
-                            )));
-                        }
-                    }
-                    hir::Block::Table(table) => {
-                        if let Some(table) = Self::lower_table(table, &mut diagnostics) {
-                            blocks.push(Block::Table(table));
-                        }
-                    }
-                    hir::Block::Figure(figure) => {
-                        let (asset, width, height, alt_text, figure_origin) = figure.into_parts();
-                        let Some(resource) =
-                            resource_by_asset.get(asset.index()).copied().flatten()
-                        else {
-                            continue;
-                        };
-                        let (text, provenance, text_origin) = alt_text.into_parts();
-                        blocks.push(Block::Drawing(DrawingParagraph::new(
-                            resource,
-                            EmuSize::new(Self::lower_emu(width), Self::lower_emu(height)),
-                            AlternativeText::new(text, provenance, text_origin),
-                            figure_origin,
-                        )));
-                    }
-                    hir::Block::TableOfContents(toc) => {
-                        let (levels, include_page_numbers, hyperlinks, toc_origin) =
-                            toc.into_parts();
-                        let (level_start, level_end) = levels.into_parts();
-                        let field = WordFieldPlan::table_of_contents(
-                            TocOptions::from_validated(
-                                level_start,
-                                level_end,
-                                include_page_numbers,
-                                hyperlinks,
-                            ),
-                            toc_origin,
-                        );
-                        blocks.push(Block::Paragraph(Paragraph::new(
-                            vec![Run::field(
-                                field,
-                                RunProperties::default(),
-                                Some(toc_origin),
-                            )],
-                            ParagraphProperties::default(),
-                            toc_origin,
-                            ParagraphSyntaxOrigin::TableOfContents,
-                        )));
-                    }
+            let (content, format, header_footer, explicit, section_origin) = section.into_parts();
+            let (flow, _) = flows[content.index()]
+                .take()
+                .expect("each HIR flow must have exactly one owner")
+                .into_parts();
+            let main_blocks = Self::lower_flow(
+                flow,
+                &resource_by_asset,
+                &mut includes_headings,
+                &mut numbering,
+                &mut flows,
+                &mut stories,
+                &mut diagnostics,
+            );
+            let block_count = stories.append_main(main_blocks);
+            let (headers, footers) = header_footer.into_parts();
+            let mut references = HeaderFooterReferences::inherited();
+            for (slot_index, binding) in headers.into_iter().enumerate() {
+                let slot = Self::header_footer_slot(slot_index);
+                if let Some(story) = Self::lower_region_story(
+                    binding,
+                    hir::HeaderFooterKind::Header,
+                    slot,
+                    &mut regions,
+                    &mut flows,
+                    &resource_by_asset,
+                    &mut includes_headings,
+                    &mut numbering,
+                    &mut stories,
+                    &mut diagnostics,
+                ) {
+                    let story = stories.register(story);
+                    references.bind_header(Self::mir_header_footer_slot(slot), story);
                 }
             }
-            let properties = explicit.then(|| Self::lower_section_properties(page, columns));
-            sections.push(Section::new(Story::new(blocks), properties, section_origin));
+            for (slot_index, binding) in footers.into_iter().enumerate() {
+                let slot = Self::header_footer_slot(slot_index);
+                if let Some(story) = Self::lower_region_story(
+                    binding,
+                    hir::HeaderFooterKind::Footer,
+                    slot,
+                    &mut regions,
+                    &mut flows,
+                    &resource_by_asset,
+                    &mut includes_headings,
+                    &mut numbering,
+                    &mut stories,
+                    &mut diagnostics,
+                ) {
+                    let story = stories.register(story);
+                    references.bind_footer(Self::mir_header_footer_slot(slot), story);
+                }
+            }
+            let properties = explicit.then(|| Self::lower_section_properties(format));
+            sections.push(Section::new(
+                main_story,
+                block_count,
+                properties,
+                references,
+                section_origin,
+            ));
         }
         if diagnostics.is_empty() {
-            Ok(Document::new(
+            Ok(Document::new(super::DocumentParts {
                 core_properties,
                 sections,
-                WordStyleCatalog::new(includes_headings, theme, paragraph_styles),
+                stories,
+                styles: WordStyleCatalog::new(
+                    includes_headings,
+                    theme,
+                    paragraph_styles,
+                    character_styles,
+                ),
                 numbering,
                 images,
+                notes,
+                bookmarks,
+                comments,
+                revisions,
+                custom_xml,
                 origin,
                 syntax,
-            ))
+            }))
         } else {
             Err(diagnostics)
         }
     }
 
-    fn lower_section_properties(
-        page: hir::PageIntent,
-        columns: Option<hir::ColumnCount>,
-    ) -> SectionPropertiesPlan {
+    fn lower_flow(
+        hir_blocks: Vec<hir::Block>,
+        resource_by_asset: &[Option<ImageResourceId>],
+        includes_headings: &mut bool,
+        numbering: &mut NumberingCatalog,
+        flows: &mut [Option<hir::Flow>],
+        stories: &mut StoryArena,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) -> Vec<Block> {
+        let mut blocks = Vec::new();
+        for block in hir_blocks {
+            match block {
+                hir::Block::Paragraph(paragraph) => {
+                    let (content, role, style, direct, paragraph_origin, paragraph_syntax) =
+                        paragraph.into_parts();
+                    let properties = match role {
+                        hir::ParagraphRole::Body => style
+                            .map_or_else(ParagraphProperties::default, |style| {
+                                ParagraphProperties::custom_style(Self::lower_style_id(style))
+                            })
+                            .with_direct(Self::lower_paragraph_format(direct)),
+                        hir::ParagraphRole::Heading(level) => {
+                            *includes_headings = true;
+                            ParagraphProperties::heading(level.value())
+                        }
+                    };
+                    blocks.push(Block::Paragraph(Self::lower_paragraph(
+                        content,
+                        properties,
+                        paragraph_origin,
+                        paragraph_syntax,
+                    )));
+                }
+                hir::Block::List(list) => {
+                    let (kind, start, items, _list_origin, list_syntax) = list.into_parts();
+                    let kind = match kind {
+                        hir::ListKind::Unordered => NumberingKind::Bullet,
+                        hir::ListKind::Ordered => NumberingKind::Decimal,
+                    };
+                    let reference = numbering.register_list(kind, start.value());
+                    for item in items {
+                        let (content, item_origin) = item.into_parts();
+                        blocks.push(Block::Paragraph(Self::lower_paragraph(
+                            content,
+                            ParagraphProperties::numbered(reference),
+                            item_origin,
+                            ParagraphSyntaxOrigin::ListItem(list_syntax),
+                        )));
+                    }
+                }
+                hir::Block::Table(table) => {
+                    if let Some(table) = Self::lower_table(
+                        table,
+                        resource_by_asset,
+                        includes_headings,
+                        numbering,
+                        flows,
+                        stories,
+                        diagnostics,
+                    ) {
+                        blocks.push(Block::Table(table));
+                    }
+                }
+                hir::Block::ContentControl(content_control) => {
+                    let (properties, content, content_control_origin) =
+                        content_control.into_parts();
+                    let (content_blocks, _) = flows[content.index()]
+                        .take()
+                        .expect("each HIR content control flow must have exactly one owner")
+                        .into_parts();
+                    let content_blocks = Self::lower_flow(
+                        content_blocks,
+                        resource_by_asset,
+                        includes_headings,
+                        numbering,
+                        flows,
+                        stories,
+                        diagnostics,
+                    );
+                    blocks.push(Block::ContentControl(WordContentControl::new(
+                        Self::lower_content_control_properties(properties),
+                        content_blocks,
+                        content_control_origin,
+                    )));
+                }
+                hir::Block::Figure(figure) => {
+                    let (asset, width, height, alt_text, figure_origin) = figure.into_parts();
+                    let Some(resource) = resource_by_asset.get(asset.index()).copied().flatten()
+                    else {
+                        continue;
+                    };
+                    let (text, provenance, text_origin) = alt_text.into_parts();
+                    blocks.push(Block::Drawing(DrawingParagraph::new(
+                        resource,
+                        EmuSize::new(Self::lower_emu(width), Self::lower_emu(height)),
+                        AlternativeText::new(text, provenance, text_origin),
+                        figure_origin,
+                    )));
+                }
+                hir::Block::Textbox(textbox) => {
+                    let (
+                        width,
+                        height,
+                        x,
+                        y,
+                        horizontal_relative_to,
+                        vertical_relative_to,
+                        wrap,
+                        margins,
+                        wrap_margins,
+                        z_index,
+                        allow_overlap,
+                        lock_anchor,
+                        lock_position,
+                        lock_size,
+                        visible,
+                        name,
+                        content,
+                        textbox_origin,
+                    ) = textbox.into_parts();
+                    let (content_blocks, _) = flows[content.index()]
+                        .take()
+                        .expect("each HIR textbox flow must have exactly one owner")
+                        .into_parts();
+                    let content_blocks = Self::lower_flow(
+                        content_blocks,
+                        resource_by_asset,
+                        includes_headings,
+                        numbering,
+                        flows,
+                        stories,
+                        diagnostics,
+                    );
+                    let story = stories.register(Story::new(
+                        StoryKind::TextBox,
+                        content_blocks,
+                        textbox_origin,
+                    ));
+                    let (x_negative, x_length) = x.into_parts();
+                    let (y_negative, y_length) = y.into_parts();
+                    let lower_margins = |margins: hir::TextboxMargins| {
+                        let (top, right, bottom, left) = margins.into_parts();
+                        WordTextboxMargins::new(
+                            Self::lower_emu(top),
+                            Self::lower_emu(right),
+                            Self::lower_emu(bottom),
+                            Self::lower_emu(left),
+                        )
+                    };
+                    let margins = match margins {
+                        Some(margins) => lower_margins(margins),
+                        None => WordTextboxMargins::word_default(),
+                    };
+                    let signed_emu = |negative: bool, length: hir::Length| {
+                        let value = Self::lower_emu(length);
+                        if negative {
+                            Emu::from_rounded(-value.value())
+                        } else {
+                            value
+                        }
+                    };
+                    blocks.push(Block::Textbox(Textbox::new(
+                        EmuSize::new(Self::lower_emu(width), Self::lower_emu(height)),
+                        signed_emu(x_negative, x_length),
+                        signed_emu(y_negative, y_length),
+                        match horizontal_relative_to {
+                            hir::TextboxHorizontalRelativeTo::Page => {
+                                WordHorizontalRelativeTo::Page
+                            }
+                            hir::TextboxHorizontalRelativeTo::Margin => {
+                                WordHorizontalRelativeTo::Margin
+                            }
+                            hir::TextboxHorizontalRelativeTo::Column => {
+                                WordHorizontalRelativeTo::Column
+                            }
+                            hir::TextboxHorizontalRelativeTo::Character => {
+                                WordHorizontalRelativeTo::Character
+                            }
+                        },
+                        match vertical_relative_to {
+                            hir::TextboxVerticalRelativeTo::Page => WordVerticalRelativeTo::Page,
+                            hir::TextboxVerticalRelativeTo::Margin => {
+                                WordVerticalRelativeTo::Margin
+                            }
+                            hir::TextboxVerticalRelativeTo::Paragraph => {
+                                WordVerticalRelativeTo::Paragraph
+                            }
+                            hir::TextboxVerticalRelativeTo::Line => WordVerticalRelativeTo::Line,
+                        },
+                        match wrap {
+                            hir::TextboxWrap::None => WordTextboxWrap::None,
+                            hir::TextboxWrap::Square => WordTextboxWrap::Square,
+                            hir::TextboxWrap::Tight => WordTextboxWrap::Tight,
+                            hir::TextboxWrap::Through => WordTextboxWrap::Through,
+                            hir::TextboxWrap::TopAndBottom => WordTextboxWrap::TopAndBottom,
+                            hir::TextboxWrap::BehindText => WordTextboxWrap::BehindText,
+                            hir::TextboxWrap::InFrontOfText => WordTextboxWrap::InFrontOfText,
+                        },
+                        margins,
+                        lower_margins(wrap_margins),
+                        z_index,
+                        allow_overlap,
+                        lock_anchor,
+                        lock_position,
+                        lock_size,
+                        visible,
+                        name,
+                        story,
+                        textbox_origin,
+                    )));
+                }
+                hir::Block::TableOfContents(toc) => {
+                    let (levels, include_page_numbers, hyperlinks, toc_origin) = toc.into_parts();
+                    let (level_start, level_end) = levels.into_parts();
+                    let field = WordFieldPlan::table_of_contents(
+                        TocOptions::from_validated(
+                            level_start,
+                            level_end,
+                            include_page_numbers,
+                            hyperlinks,
+                        ),
+                        toc_origin,
+                    );
+                    blocks.push(Block::Paragraph(Paragraph::new(
+                        vec![Run::field(
+                            field,
+                            RunProperties::default(),
+                            Some(toc_origin),
+                        )],
+                        Vec::new(),
+                        ParagraphProperties::default(),
+                        toc_origin,
+                        ParagraphSyntaxOrigin::TableOfContents,
+                    )));
+                }
+            }
+        }
+        blocks
+    }
+
+    fn lower_section_properties(format: hir::SectionFormat) -> SectionPropertiesPlan {
+        let (page, columns, line_numbering) = format.into_parts();
         let page = match page {
             hir::PageIntent::ConsumerDefault => None,
-            hir::PageIntent::Preset { size, margins } => {
+            hir::PageIntent::Explicit(page) => {
+                let hir::PageSetupParts {
+                    size,
+                    orientation,
+                    margins,
+                    header_distance,
+                    footer_distance,
+                    gutter,
+                    mirror_margins,
+                } = page.into_parts();
+                let orientation = orientation.map(|value| match value {
+                    hir::PageOrientation::Portrait => WordPageOrientation::Portrait,
+                    hir::PageOrientation::Landscape => WordPageOrientation::Landscape,
+                });
                 let size = match size {
-                    hir::PageSizePreset::A4 => {
-                        WordPageSize::new(Twips::from_rounded(11_906), Twips::from_rounded(16_838))
+                    hir::PageSize::Preset(preset) => {
+                        let (width, height) = match preset {
+                            hir::PageSizePreset::A3 => (16_838, 23_811),
+                            hir::PageSizePreset::A4 => (11_906, 16_838),
+                            hir::PageSizePreset::A5 => (8_391, 11_906),
+                            hir::PageSizePreset::Letter => (12_240, 15_840),
+                            hir::PageSizePreset::Legal => (12_240, 20_160),
+                            hir::PageSizePreset::Tabloid => (15_840, 24_480),
+                        };
+                        let (width, height) = if orientation == Some(WordPageOrientation::Landscape)
+                        {
+                            (height, width)
+                        } else {
+                            (width, height)
+                        };
+                        WordPageSize::new(
+                            Twips::from_rounded(width),
+                            Twips::from_rounded(height),
+                            orientation,
+                        )
                     }
+                    hir::PageSize::Custom { width, height } => WordPageSize::new(
+                        Self::lower_twips(width),
+                        Self::lower_twips(height),
+                        orientation,
+                    ),
                 };
                 let (top, right, bottom, left) = margins.into_parts();
                 Some(WordPagePlan::new(
                     size,
                     WordPageMargins::new(
-                        Self::lower_twips(top),
-                        Self::lower_twips(right),
-                        Self::lower_twips(bottom),
-                        Self::lower_twips(left),
+                        Self::lower_nonnegative_twips(top),
+                        Self::lower_nonnegative_twips(right),
+                        Self::lower_nonnegative_twips(bottom),
+                        Self::lower_nonnegative_twips(left),
+                        Self::lower_nonnegative_twips(header_distance),
+                        Self::lower_nonnegative_twips(footer_distance),
+                        Self::lower_nonnegative_twips(gutter),
                     ),
+                    mirror_margins,
                 ))
             }
         };
-        let columns = columns.map(|value| WordColumnPlan::from_validated(value.value()));
-        SectionPropertiesPlan::new(page, columns, SectionBreakKind::NextPage)
+        let columns = columns.map(|columns| {
+            let (count, spacing, separator) = columns.into_parts();
+            WordColumnPlan::from_validated(
+                count.value(),
+                spacing.map(Self::lower_nonnegative_twips),
+                separator,
+            )
+        });
+        let line_numbering = line_numbering.map(|line_numbering| {
+            let (count_by, start, restart, distance) = line_numbering.into_parts();
+            WordLineNumberingPlan::new(
+                WordLineNumberCountBy::from_validated(count_by.value()),
+                WordLineNumberStart::from_validated(start.value()),
+                match restart {
+                    hir::LineNumberRestart::Continuous => WordLineNumberRestart::Continuous,
+                    hir::LineNumberRestart::Page => WordLineNumberRestart::Page,
+                    hir::LineNumberRestart::Section => WordLineNumberRestart::Section,
+                },
+                distance.map(Self::lower_nonnegative_twips),
+            )
+        });
+        SectionPropertiesPlan::new(page, columns, line_numbering, SectionBreakKind::NextPage)
     }
 
     fn lower_theme(theme: hir::Theme) -> WordTheme {
@@ -213,9 +615,11 @@ impl HirLower {
         )
     }
 
-    fn lower_styles(styles: hir::StyleCatalog) -> Vec<WordParagraphStyle> {
-        styles
-            .into_paragraph_styles()
+    fn lower_styles(
+        styles: hir::StyleCatalog,
+    ) -> (Vec<WordParagraphStyle>, Vec<WordCharacterStyle>) {
+        let (source_paragraphs, source_characters) = styles.into_parts();
+        let paragraph_styles = source_paragraphs
             .into_iter()
             .enumerate()
             .map(|(index, style)| {
@@ -231,22 +635,109 @@ impl HirLower {
                     origin,
                 )
             })
-            .collect()
+            .collect();
+        let character_styles = source_characters
+            .into_iter()
+            .enumerate()
+            .map(|(index, style)| {
+                let (name, properties, origin) = style.into_parts();
+                WordCharacterStyle::new(
+                    WordCharacterStyleId::from_validated(index as u32),
+                    name,
+                    Self::lower_character_style_properties(properties),
+                    origin,
+                )
+            })
+            .collect();
+        (paragraph_styles, character_styles)
+    }
+
+    fn lower_character_style_properties(
+        properties: hir::CharacterStyleProperties,
+    ) -> WordCharacterStyleProperties {
+        let (font, color) = properties.into_parts();
+        WordCharacterStyleProperties::new(
+            Self::lower_style_font(font),
+            color.map(|color| match color {
+                hir::ColorIntent::Rgb(value) => {
+                    WordColorIntent::Rgb(WordColor::from_validated(value.value()))
+                }
+                hir::ColorIntent::ThemePrimary => WordColorIntent::ThemePrimary,
+            }),
+        )
     }
 
     fn lower_style_properties(
         properties: hir::ParagraphStyleProperties,
     ) -> WordParagraphStyleProperties {
-        let (font, color, alignment, before, after, keep_next, keep_together) =
-            properties.into_parts();
-        let (family, size, bold, italic, underline, baseline, strikethrough, emphasis_mark) =
-            font.into_parts();
-        let family = family.map(|family| match family {
-            hir::FontFamilyIntent::Literal(value) => {
-                WordFontFamilyIntent::Literal(Self::lower_property_text(value))
+        let (font, color, paragraph) = properties.into_parts();
+        let font = Self::lower_style_font(font);
+        let color = color.map(|color| match color {
+            hir::ColorIntent::Rgb(value) => {
+                WordColorIntent::Rgb(WordColor::from_validated(value.value()))
             }
-            hir::FontFamilyIntent::ThemeMajor => WordFontFamilyIntent::ThemeMajor,
-            hir::FontFamilyIntent::ThemeMinor => WordFontFamilyIntent::ThemeMinor,
+            hir::ColorIntent::ThemePrimary => WordColorIntent::ThemePrimary,
+        });
+        WordParagraphStyleProperties::new(font, color, Self::lower_paragraph_format(paragraph))
+    }
+
+    fn lower_style_font(font: hir::FontProperties) -> WordStyleFont {
+        let (
+            family,
+            size,
+            bold,
+            italic,
+            underline,
+            baseline,
+            strikethrough,
+            emphasis_mark,
+            scale,
+            spacing,
+            position,
+            double_strikethrough,
+            all_caps,
+            small_caps,
+            outline,
+            shadow,
+            emboss,
+            imprint,
+            hidden,
+            kerning,
+            underline_color,
+            highlight,
+        ) = font.into_parts();
+        let family = family.map(|family| {
+            let (ascii, high_ansi, east_asia, complex_script) = family.into_parts();
+            WordFontFamilyPlan::new((
+                ascii.map(|intent| match intent {
+                    hir::FontFamilyIntent::Literal(value) => {
+                        WordFontFamilyIntent::Literal(Self::lower_property_text(value))
+                    }
+                    hir::FontFamilyIntent::ThemeMajor => WordFontFamilyIntent::ThemeMajor,
+                    hir::FontFamilyIntent::ThemeMinor => WordFontFamilyIntent::ThemeMinor,
+                }),
+                high_ansi.map(|intent| match intent {
+                    hir::FontFamilyIntent::Literal(value) => {
+                        WordFontFamilyIntent::Literal(Self::lower_property_text(value))
+                    }
+                    hir::FontFamilyIntent::ThemeMajor => WordFontFamilyIntent::ThemeMajor,
+                    hir::FontFamilyIntent::ThemeMinor => WordFontFamilyIntent::ThemeMinor,
+                }),
+                east_asia.map(|intent| match intent {
+                    hir::FontFamilyIntent::Literal(value) => {
+                        WordFontFamilyIntent::Literal(Self::lower_property_text(value))
+                    }
+                    hir::FontFamilyIntent::ThemeMajor => WordFontFamilyIntent::ThemeMajor,
+                    hir::FontFamilyIntent::ThemeMinor => WordFontFamilyIntent::ThemeMinor,
+                }),
+                complex_script.map(|intent| match intent {
+                    hir::FontFamilyIntent::Literal(value) => {
+                        WordFontFamilyIntent::Literal(Self::lower_property_text(value))
+                    }
+                    hir::FontFamilyIntent::ThemeMajor => WordFontFamilyIntent::ThemeMajor,
+                    hir::FontFamilyIntent::ThemeMinor => WordFontFamilyIntent::ThemeMinor,
+                }),
+            ))
         });
         let underline = underline.map(|value| match value {
             hir::UnderlineStyle::None => WordUnderlineStyle::None,
@@ -280,7 +771,32 @@ impl HirLower {
             hir::EmphasisMark::Circle => WordEmphasisMark::Circle,
             hir::EmphasisMark::UnderDot => WordEmphasisMark::UnderDot,
         });
-        let font = WordStyleFont::new((
+        let underline_color = underline_color.map(|value| match value {
+            hir::UnderlineColor::Auto => WordUnderlineColor::Auto,
+            hir::UnderlineColor::Rgb(value) => {
+                WordUnderlineColor::Rgb(WordColor::from_validated(value.value()))
+            }
+        });
+        let highlight = highlight.map(|value| match value {
+            hir::HighlightColor::None => WordHighlightColor::None,
+            hir::HighlightColor::Black => WordHighlightColor::Black,
+            hir::HighlightColor::Blue => WordHighlightColor::Blue,
+            hir::HighlightColor::Cyan => WordHighlightColor::Cyan,
+            hir::HighlightColor::Green => WordHighlightColor::Green,
+            hir::HighlightColor::Magenta => WordHighlightColor::Magenta,
+            hir::HighlightColor::Red => WordHighlightColor::Red,
+            hir::HighlightColor::Yellow => WordHighlightColor::Yellow,
+            hir::HighlightColor::White => WordHighlightColor::White,
+            hir::HighlightColor::DarkBlue => WordHighlightColor::DarkBlue,
+            hir::HighlightColor::DarkCyan => WordHighlightColor::DarkCyan,
+            hir::HighlightColor::DarkGreen => WordHighlightColor::DarkGreen,
+            hir::HighlightColor::DarkMagenta => WordHighlightColor::DarkMagenta,
+            hir::HighlightColor::DarkRed => WordHighlightColor::DarkRed,
+            hir::HighlightColor::DarkYellow => WordHighlightColor::DarkYellow,
+            hir::HighlightColor::DarkGray => WordHighlightColor::DarkGray,
+            hir::HighlightColor::LightGray => WordHighlightColor::LightGray,
+        });
+        WordStyleFont::new((
             family,
             size.map(|value| WordFontSize::from_validated(value.half_points())),
             bold,
@@ -289,28 +805,21 @@ impl HirLower {
             baseline,
             strikethrough,
             emphasis_mark,
-        ));
-        let color = color.map(|color| match color {
-            hir::ColorIntent::Rgb(value) => {
-                WordColorIntent::Rgb(WordColor::from_validated(value.value()))
-            }
-            hir::ColorIntent::ThemePrimary => WordColorIntent::ThemePrimary,
-        });
-        let alignment = alignment.map(|alignment| match alignment {
-            hir::ParagraphAlignment::Left => WordParagraphAlignment::Left,
-            hir::ParagraphAlignment::Center => WordParagraphAlignment::Center,
-            hir::ParagraphAlignment::Right => WordParagraphAlignment::Right,
-            hir::ParagraphAlignment::Justified => WordParagraphAlignment::Justified,
-        });
-        WordParagraphStyleProperties::new(
-            font,
-            color,
-            alignment,
-            before.map(Self::lower_twips),
-            after.map(Self::lower_twips),
-            keep_next,
-            keep_together,
-        )
+            scale.map(|value| WordFontScalePercent::from_validated(value.percent())),
+            spacing.map(|value| WordCharSpacing::from_validated(value.twips())),
+            position.map(|value| WordBaselineOffset::from_validated(value.half_points())),
+            double_strikethrough,
+            all_caps,
+            small_caps,
+            outline,
+            shadow,
+            emboss,
+            imprint,
+            hidden,
+            kerning.map(|value| WordKerning::from_validated(value.half_points())),
+            underline_color,
+            highlight,
+        ))
     }
 
     fn lower_style_id(id: hir::ParagraphStyleId) -> WordParagraphStyleId {
@@ -330,6 +839,129 @@ impl HirLower {
     fn lower_property_text(value: hir::TextFragment) -> PropertyText {
         let (text, provenance, origin) = value.into_parts();
         PropertyText::new(text, provenance, origin)
+    }
+
+    fn lower_custom_xml_stores(catalog: hir::CustomXmlCatalog) -> WordCustomXmlStoreCatalog {
+        let mut stores = WordCustomXmlStoreCatalog::new();
+        for store in catalog.into_stores() {
+            let (item_id, xml, schemas, origin) = store.into_parts();
+            let xml = xml.into_parts();
+            stores.register(WordCustomXmlStore::new(item_id, xml, schemas, origin));
+        }
+        stores
+    }
+
+    fn lower_content_control_properties(
+        properties: hir::ContentControlProperties,
+    ) -> WordContentControlProperties {
+        let (id, alias, tag, lock, placeholder, temporary, appearance, color, binding, kind) =
+            properties.into_parts();
+        WordContentControlProperties::new(
+            WordContentControlId::from_validated(id),
+            alias,
+            tag,
+            match lock {
+                hir::ContentControlLock::Unlocked => WordContentControlLock::Unlocked,
+                hir::ContentControlLock::Content => WordContentControlLock::Content,
+                hir::ContentControlLock::Control => WordContentControlLock::Control,
+                hir::ContentControlLock::Both => WordContentControlLock::Both,
+            },
+            placeholder,
+            temporary,
+            appearance.map(|appearance| match appearance {
+                hir::ContentControlAppearance::BoundingBox => {
+                    WordContentControlAppearance::BoundingBox
+                }
+                hir::ContentControlAppearance::Tags => WordContentControlAppearance::Tags,
+                hir::ContentControlAppearance::Hidden => WordContentControlAppearance::Hidden,
+            }),
+            color.map(|color| WordColor::from_validated(color.value())),
+            binding.map(|binding| {
+                let (store, xpath, prefix_mappings) = binding.into_parts();
+                WordDataBinding::new(
+                    WordCustomXmlStoreId::from_index(store.index() as u32),
+                    xpath,
+                    prefix_mappings,
+                )
+            }),
+            Self::lower_content_control_kind(kind),
+        )
+    }
+
+    fn lower_content_control_kind(kind: hir::ContentControlKind) -> WordContentControlKind {
+        match kind {
+            hir::ContentControlKind::RichText { multiline } => {
+                WordContentControlKind::RichText { multiline }
+            }
+            hir::ContentControlKind::PlainText { multiline } => {
+                WordContentControlKind::PlainText { multiline }
+            }
+            hir::ContentControlKind::ComboBox { items, last_value } => {
+                WordContentControlKind::ComboBox {
+                    items: items.into_iter().map(Self::lower_choice_item).collect(),
+                    last_value,
+                }
+            }
+            hir::ContentControlKind::DropDownList { items, last_value } => {
+                WordContentControlKind::DropDownList {
+                    items: items.into_iter().map(Self::lower_choice_item).collect(),
+                    last_value,
+                }
+            }
+            hir::ContentControlKind::Date {
+                full_date,
+                date_format,
+                language,
+            } => WordContentControlKind::Date {
+                full_date,
+                date_format,
+                language,
+            },
+            hir::ContentControlKind::Picture => WordContentControlKind::Picture,
+            hir::ContentControlKind::Group => WordContentControlKind::Group,
+            hir::ContentControlKind::Equation => WordContentControlKind::Equation,
+            hir::ContentControlKind::Citation => WordContentControlKind::Citation,
+            hir::ContentControlKind::Bibliography => WordContentControlKind::Bibliography,
+            hir::ContentControlKind::RepeatingSectionItem => {
+                WordContentControlKind::RepeatingSectionItem
+            }
+            hir::ContentControlKind::Checkbox {
+                checked,
+                checked_symbol,
+                checked_font,
+                unchecked_symbol,
+                unchecked_font,
+            } => WordContentControlKind::Checkbox {
+                checked,
+                checked_symbol,
+                checked_font,
+                unchecked_symbol,
+                unchecked_font,
+            },
+            hir::ContentControlKind::BuildingBlock {
+                gallery,
+                category,
+                section_title,
+                allow_insert_delete,
+            } => WordContentControlKind::BuildingBlock {
+                gallery,
+                category,
+                section_title,
+                allow_insert_delete,
+            },
+            hir::ContentControlKind::RepeatingSection {
+                section_title,
+                allow_insert_delete,
+            } => WordContentControlKind::RepeatingSection {
+                section_title,
+                allow_insert_delete,
+            },
+        }
+    }
+
+    fn lower_choice_item(item: hir::ChoiceItem) -> WordChoiceItem {
+        let (display, value) = item.into_parts();
+        WordChoiceItem::new(display, value)
     }
 
     fn lower_emu(length: hir::Length) -> Emu {
@@ -352,8 +984,23 @@ impl HirLower {
                 .expect("Surface validation guarantees representable absolute lengths"),
         )
     }
+    fn lower_nonnegative_twips(length: hir::Length) -> Twips {
+        let (numerator, denominator, unit) = length.into_parts();
+        Twips::from_rounded(
+            Self::length_to_nonnegative_twips(numerator, denominator, unit)
+                .expect("Surface validation guarantees representable nonnegative lengths"),
+        )
+    }
 
     fn length_to_twips(numerator: u128, denominator: u128, unit: hir::LengthUnit) -> Option<u32> {
+        Self::length_to_nonnegative_twips(numerator, denominator, unit).filter(|value| *value > 0)
+    }
+
+    fn length_to_nonnegative_twips(
+        numerator: u128,
+        denominator: u128,
+        unit: hir::LengthUnit,
+    ) -> Option<u32> {
         let (factor_numerator, factor_denominator) = match unit {
             hir::LengthUnit::Points => (20_u128, 1_u128),
             hir::LengthUnit::Millimeters => (7_200, 127),
@@ -362,8 +1009,7 @@ impl HirLower {
         };
         let rounded =
             Self::round_scaled(numerator, denominator, factor_numerator, factor_denominator)?;
-        let rounded = u32::try_from(rounded).ok()?;
-        (rounded > 0).then_some(rounded)
+        u32::try_from(rounded).ok()
     }
 
     fn round_scaled(

@@ -1,5 +1,110 @@
 use super::*;
 
+struct InlineRunBuilder {
+    runs: Vec<Run>,
+    range_events: Vec<RangeEvent>,
+    merge_allowed: bool,
+}
+
+impl InlineRunBuilder {
+    const fn new() -> Self {
+        Self {
+            runs: Vec::new(),
+            range_events: Vec::new(),
+            merge_allowed: true,
+        }
+    }
+
+    fn push_text(&mut self, run: Run) {
+        if self.merge_allowed {
+            let properties = run.properties();
+            if let Some(previous) = self
+                .runs
+                .last_mut()
+                .filter(|previous| previous.is_text() && previous.properties() == properties)
+            {
+                previous.append(run);
+                return;
+            }
+        }
+        self.runs.push(run);
+        self.merge_allowed = true;
+    }
+
+    fn push_atomic(&mut self, run: Run) {
+        self.runs.push(run);
+        self.merge_allowed = true;
+    }
+
+    /// Forbids merging the next text run with the previous one, forming a
+    /// run boundary at a span edge.
+    fn prevent_merge(&mut self) {
+        self.merge_allowed = false;
+    }
+
+    fn bookmark_start(&mut self, bookmark: MirBookmarkId, origin: SourceSpan) {
+        self.range_events.push(RangeEvent::bookmark_start(
+            self.runs.len(),
+            bookmark,
+            origin,
+        ));
+        self.merge_allowed = false;
+    }
+
+    fn bookmark_end(&mut self, bookmark: MirBookmarkId, origin: SourceSpan) {
+        self.range_events
+            .push(RangeEvent::bookmark_end(self.runs.len(), bookmark, origin));
+        self.merge_allowed = false;
+    }
+    fn comment_start(&mut self, comment: MirCommentId, origin: SourceSpan) {
+        self.range_events
+            .push(RangeEvent::comment_start(self.runs.len(), comment, origin));
+        self.merge_allowed = false;
+    }
+
+    fn comment_end(&mut self, comment: MirCommentId, origin: SourceSpan) {
+        self.range_events
+            .push(RangeEvent::comment_end(self.runs.len(), comment, origin));
+        self.merge_allowed = false;
+    }
+    fn revision_start(&mut self, revision: MirRevisionId, origin: SourceSpan) {
+        self.range_events.push(RangeEvent::revision_start(
+            self.runs.len(),
+            revision,
+            origin,
+        ));
+        self.merge_allowed = false;
+    }
+
+    fn revision_end(&mut self, revision: MirRevisionId, origin: SourceSpan) {
+        self.range_events
+            .push(RangeEvent::revision_end(self.runs.len(), revision, origin));
+        self.merge_allowed = false;
+    }
+    fn content_control_start(
+        &mut self,
+        properties: WordContentControlProperties,
+        origin: SourceSpan,
+    ) {
+        self.range_events.push(RangeEvent::content_control_start(
+            self.runs.len(),
+            properties,
+            origin,
+        ));
+        self.merge_allowed = false;
+    }
+
+    fn content_control_end(&mut self, id: WordContentControlId, origin: SourceSpan) {
+        self.range_events
+            .push(RangeEvent::content_control_end(self.runs.len(), id, origin));
+        self.merge_allowed = false;
+    }
+
+    fn into_parts(self) -> (Vec<Run>, Vec<RangeEvent>) {
+        (self.runs, self.range_events)
+    }
+}
+
 impl HirLower {
     pub(super) fn lower_paragraph(
         content: hir::InlineSequence,
@@ -7,15 +112,17 @@ impl HirLower {
         origin: SourceSpan,
         syntax: ParagraphSyntaxOrigin,
     ) -> Paragraph {
-        let mut runs = Vec::new();
-        Self::lower_inline_sequence(content, RunProperties::default(), None, &mut runs);
-        Paragraph::new(runs, properties, origin, syntax)
+        let mut builder = InlineRunBuilder::new();
+        Self::lower_inline_sequence(content, RunProperties::default(), None, &mut builder);
+        let (runs, range_events) = builder.into_parts();
+        Paragraph::new(runs, range_events, properties, origin, syntax)
     }
-    pub(super) fn lower_inline_sequence(
+
+    fn lower_inline_sequence(
         sequence: hir::InlineSequence,
         properties: RunProperties,
         style_origin: Option<SourceSpan>,
-        runs: &mut Vec<Run>,
+        builder: &mut InlineRunBuilder,
     ) {
         for inline in sequence.into_items() {
             match inline {
@@ -25,51 +132,88 @@ impl HirLower {
                         continue;
                     }
                     let origin = Self::cover_origins(text_origin, style_origin);
-                    let run = Run::new(text, properties, provenance, origin);
-                    if let Some(previous) = runs.last_mut().filter(|previous| {
-                        previous.is_text() && previous.properties() == properties
-                    }) {
-                        previous.append(run);
-                    } else {
-                        runs.push(run);
-                    }
+                    builder.push_text(Run::new(text, properties, provenance, origin));
                 }
                 hir::Inline::Strong { content, origin } => Self::lower_inline_sequence(
                     content,
                     properties.with_bold(),
                     Self::cover_origins(style_origin, Some(origin)),
-                    runs,
+                    builder,
                 ),
                 hir::Inline::Emphasis { content, origin } => Self::lower_inline_sequence(
                     content,
                     properties.with_italic(),
                     Self::cover_origins(style_origin, Some(origin)),
-                    runs,
+                    builder,
                 ),
                 hir::Inline::Underline { content, origin } => Self::lower_inline_sequence(
                     content,
                     properties.with_underline(),
                     Self::cover_origins(style_origin, Some(origin)),
-                    runs,
+                    builder,
                 ),
                 hir::Inline::Superscript { content, origin } => Self::lower_inline_sequence(
                     content,
                     properties.with_superscript(),
                     Self::cover_origins(style_origin, Some(origin)),
-                    runs,
+                    builder,
                 ),
                 hir::Inline::Subscript { content, origin } => Self::lower_inline_sequence(
                     content,
                     properties.with_subscript(),
                     Self::cover_origins(style_origin, Some(origin)),
-                    runs,
+                    builder,
                 ),
                 hir::Inline::Strikethrough { content, origin } => Self::lower_inline_sequence(
                     content,
                     properties.with_strikethrough(),
                     Self::cover_origins(style_origin, Some(origin)),
-                    runs,
+                    builder,
                 ),
+                hir::Inline::Span {
+                    style,
+                    content,
+                    origin,
+                } => {
+                    let style = WordCharacterStyleId::from_validated(style.value());
+                    builder.prevent_merge();
+                    Self::lower_inline_sequence(
+                        content,
+                        properties.with_character_style(style),
+                        Self::cover_origins(style_origin, Some(origin)),
+                        builder,
+                    );
+                    builder.prevent_merge();
+                }
+                hir::Inline::Bookmark(bookmark) => {
+                    let (bookmark, content, origin) = bookmark.into_parts();
+                    let bookmark = MirBookmarkId::from_index(bookmark.index());
+                    builder.bookmark_start(bookmark, origin);
+                    Self::lower_inline_sequence(content, properties, style_origin, builder);
+                    builder.bookmark_end(bookmark, origin);
+                }
+                hir::Inline::Comment(comment) => {
+                    let (comment, content, origin) = comment.into_parts();
+                    let comment = MirCommentId::from_index(comment.index());
+                    builder.comment_start(comment, origin);
+                    Self::lower_inline_sequence(content, properties, style_origin, builder);
+                    builder.comment_end(comment, origin);
+                }
+                hir::Inline::Revision(revision) => {
+                    let (revision, content, origin) = revision.into_parts();
+                    let revision = MirRevisionId::from_index(revision.index());
+                    builder.revision_start(revision, origin);
+                    Self::lower_inline_sequence(content, properties, style_origin, builder);
+                    builder.revision_end(revision, origin);
+                }
+                hir::Inline::ContentControl(content_control) => {
+                    let (control_properties, content, origin) = content_control.into_parts();
+                    let plan = Self::lower_content_control_properties(control_properties);
+                    let id = plan.id();
+                    builder.content_control_start(plan, origin);
+                    Self::lower_inline_sequence(content, properties, style_origin, builder);
+                    builder.content_control_end(id, origin);
+                }
                 hir::Inline::Field(field) => {
                     let (kind, field_origin) = field.into_parts();
                     let plan = match kind {
@@ -77,16 +221,35 @@ impl HirLower {
                             WordFieldPlan::page_number(field_origin)
                         }
                         hir::InlineFieldKind::PageCount => WordFieldPlan::page_count(field_origin),
+                        hir::InlineFieldKind::Reference(bookmark) => WordFieldPlan::reference(
+                            MirBookmarkId::from_index(bookmark.index()),
+                            field_origin,
+                        ),
+                        hir::InlineFieldKind::PageReference(bookmark) => {
+                            WordFieldPlan::page_reference(
+                                MirBookmarkId::from_index(bookmark.index()),
+                                field_origin,
+                            )
+                        }
                     };
-                    runs.push(Run::field(
+                    builder.push_atomic(Run::field(
                         plan,
                         properties,
                         Self::cover_origins(Some(field_origin), style_origin),
                     ));
                 }
+                hir::Inline::NoteReference(reference) => {
+                    let reference_origin = reference.origin();
+                    builder.push_atomic(Run::note_reference(
+                        NoteReference::new(MirNoteId::from_index(reference.note().index())),
+                        properties,
+                        Self::cover_origins(Some(reference_origin), style_origin),
+                    ));
+                }
             }
         }
     }
+
     pub(super) fn cover_origins(
         left: Option<SourceSpan>,
         right: Option<SourceSpan>,

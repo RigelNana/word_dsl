@@ -4,25 +4,36 @@ use std::io::{self, Seek, Write};
 
 use quick_xml::Writer;
 use quick_xml::events::{BytesDecl, BytesEnd, BytesStart, BytesText, Event};
+mod comment;
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, DateTime, ZipWriter};
 
 mod document;
+mod note;
 mod numbering;
 mod package;
 mod paragraph;
+mod sdt;
 mod style;
+mod table;
 mod theme;
 mod xml;
 
 use crate::lir::{
-    BuiltinParagraphStyle, CoreProperties, DocumentBlock, FieldRepresentation, InlineImage,
-    NumberingKind, PackagePlan, Paragraph, ParagraphStyleReference, Part, PartBody, PartId,
-    PartKind, RelationshipSource, RelationshipTarget, Run, SectionBreakKind, SectionProperties,
-    Table, TableRow, Text, WordBaselinePosition, WordColorIntent, WordDocument, WordEmphasisMark,
-    WordField, WordFontFamilyIntent, WordLineSpacing, WordNumbering, WordParagraphAlignment,
-    WordParagraphStyle, WordSettings, WordStyles, WordTabAlignment, WordTabLeader, WordTableLayout,
-    WordTableWidth, WordTheme, WordUnderlineStyle, WordVerticalMerge,
+    BuiltinParagraphStyle, CoreProperties, DocumentBlock, FieldRepresentation, HeaderFooterKind,
+    HeaderFooterPart, InlineImage, LineNumberRestart, MceNamespaces, NumberingKind, PackagePlan,
+    PageOrientation, Paragraph, ParagraphStyleReference, Part, PartBody, PartId, PartKind,
+    RangeMarkerKind, RelationshipSource, RelationshipTarget, Run, SectionBreakKind,
+    SectionProperties, Table, TableCell, TableRow, Text, WordBaselinePosition, WordBorderStyle,
+    WordCharacterStyle, WordChoiceItem, WordColorIntent, WordComments, WordContentControl,
+    WordContentControlKind, WordContentControlProperties, WordCustomXmlProperties,
+    WordCustomXmlStore, WordDocument, WordEmphasisMark, WordField, WordFontFamilyIntent,
+    WordFontFamilyPlan, WordHighlightColor, WordHyphenation, WordLineNumbering, WordLineSpacing,
+    WordNote, WordNoteBody, WordNoteKind, WordNotes, WordNumbering, WordOutlineLevel,
+    WordParagraphAlignment, WordParagraphColor, WordParagraphDirection, WordParagraphStyle,
+    WordSettings, WordShadingPattern, WordStyleFont, WordStyles, WordTabAlignment, WordTabLeader,
+    WordTableLayout, WordTableWidth, WordTextAlignment, WordTextDirection, WordTheme,
+    WordUnderlineColor, WordUnderlineStyle, WordVerticalMerge, blocks_mce_namespaces,
 };
 
 const CONTENT_TYPES_ENTRY: &str = "[Content_Types].xml";
@@ -44,6 +55,14 @@ const DRAWINGML_NAMESPACE: &str = "http://schemas.openxmlformats.org/drawingml/2
 const DRAWINGML_PICTURE_NAMESPACE: &str =
     "http://schemas.openxmlformats.org/drawingml/2006/picture";
 const DRAWINGML_PICTURE_URI: &str = "http://schemas.openxmlformats.org/drawingml/2006/picture";
+const WORDPROCESSING_SHAPE_NAMESPACE: &str =
+    "http://schemas.microsoft.com/office/word/2010/wordprocessingShape";
+const MARKUP_COMPATIBILITY_NAMESPACE: &str =
+    "http://schemas.openxmlformats.org/markup-compatibility/2006";
+const WORDPROCESSING_2010_NAMESPACE: &str = "http://schemas.microsoft.com/office/word/2010/wordml";
+const WORDPROCESSING_2012_NAMESPACE: &str = "http://schemas.microsoft.com/office/word/2012/wordml";
+const CUSTOM_XML_NAMESPACE: &str =
+    "http://schemas.openxmlformats.org/officeDocument/2006/customXml";
 const RELATIONSHIPS_CONTENT_TYPE: &str = "application/vnd.openxmlformats-package.relationships+xml";
 
 /// Streams a validated package plan into a deterministic DOCX archive.
@@ -97,11 +116,12 @@ where
         manifest.push(PACKAGE_RELATIONSHIPS_ENTRY);
 
         for (index, part) in package.parts().iter().enumerate() {
+            let part_id = PartId::from_index(index as u32);
             Self::start_entry(&mut archive, part.name().zip_name())?;
-            Self::write_part(&mut archive, package, part)?;
+            Self::write_part(&mut archive, package, part_id, part)?;
             manifest.push(part.name().zip_name());
 
-            let source = RelationshipSource::Part(PartId::from_index(index as u32));
+            let source = RelationshipSource::Part(part_id);
             if package.relationships_from(source).next().is_some() {
                 let entry = part.name().relationships_zip_name();
                 Self::start_entry(&mut archive, &entry)?;

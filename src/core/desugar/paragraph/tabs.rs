@@ -1,17 +1,14 @@
 use super::*;
 
 impl SurfaceDesugar {
-    pub(super) fn lower_paragraph_tabs(
+    pub(crate) fn lower_paragraph_tabs(
         expression: syntax::Expression,
+        reporter: DiagnosticReporter,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Vec<TabStop> {
         let origin = expression.origin();
         let Some(list) = expression.list() else {
-            diagnostics.push(Diagnostic::invalid_paragraph_argument(
-                "tabs",
-                "a list of tab-stop records",
-                origin,
-            ));
+            diagnostics.push(reporter.invalid("tabs", "a list of tab-stop records", origin));
             return Vec::new();
         };
         let mut tabs = Vec::new();
@@ -19,7 +16,7 @@ impl SurfaceDesugar {
         for (index, item) in list.items().enumerate() {
             let item_origin = item.origin();
             let Some(record) = item.record() else {
-                diagnostics.push(Diagnostic::invalid_paragraph_argument(
+                diagnostics.push(reporter.invalid(
                     &format!("tabs[{index}]"),
                     "`(position: <length>, alignment: <kind>, leader: <kind>)`",
                     item_origin,
@@ -42,10 +39,7 @@ impl SurfaceDesugar {
                 let name = name_token.text();
                 let qualified = format!("tabs[{index}].{name}");
                 if seen.insert(name.to_owned(), ()).is_some() {
-                    diagnostics.push(Diagnostic::duplicate_paragraph_argument(
-                        &qualified,
-                        field_origin,
-                    ));
+                    diagnostics.push(reporter.duplicate(&qualified, field_origin));
                     continue;
                 }
                 let Some(value) = field.value() else {
@@ -57,30 +51,29 @@ impl SurfaceDesugar {
                 };
                 match name {
                     "position" => {
-                        position = Self::lower_paragraph_length(value, &qualified, diagnostics);
+                        position =
+                            Self::lower_paragraph_length(value, &qualified, reporter, diagnostics);
                     }
                     "alignment" => {
                         if let Some(value) =
-                            Self::lower_tab_alignment(value, &qualified, diagnostics)
+                            Self::lower_tab_alignment(value, &qualified, reporter, diagnostics)
                         {
                             alignment = value;
                         }
                     }
                     "leader" => {
-                        if let Some(value) = Self::lower_tab_leader(value, &qualified, diagnostics)
+                        if let Some(value) =
+                            Self::lower_tab_leader(value, &qualified, reporter, diagnostics)
                         {
                             leader = value;
                         }
                     }
-                    unsupported => diagnostics.push(Diagnostic::unsupported_paragraph_argument(
-                        &format!("tabs[{index}].{unsupported}"),
-                        field_origin,
-                    )),
+                    _ => diagnostics.push(reporter.unsupported(&qualified, field_origin)),
                 }
             }
             let Some(position) = position else {
                 if !seen.contains_key("position") {
-                    diagnostics.push(Diagnostic::invalid_paragraph_argument(
+                    diagnostics.push(reporter.invalid(
                         &format!("tabs[{index}].position"),
                         "a required positive absolute length",
                         item_origin,
@@ -90,7 +83,7 @@ impl SurfaceDesugar {
             };
             let position_twips = Self::validated_length_twips(position);
             if positions.insert(position_twips, ()).is_some() {
-                diagnostics.push(Diagnostic::invalid_paragraph_argument(
+                diagnostics.push(reporter.invalid(
                     &format!("tabs[{index}].position"),
                     "unique within the paragraph tab list",
                     item_origin,
@@ -106,6 +99,7 @@ impl SurfaceDesugar {
     fn lower_tab_alignment(
         expression: syntax::Expression,
         name: &str,
+        reporter: DiagnosticReporter,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Option<TabAlignment> {
         let identifier = Self::paragraph_identifier(&expression);
@@ -119,7 +113,7 @@ impl SurfaceDesugar {
             _ => None,
         });
         if value.is_none() {
-            diagnostics.push(Diagnostic::invalid_paragraph_argument(
+            diagnostics.push(reporter.invalid(
                 name,
                 "`start`, `center`, `end`, `decimal`, `bar`, or `clear`",
                 expression.origin(),
@@ -131,6 +125,7 @@ impl SurfaceDesugar {
     fn lower_tab_leader(
         expression: syntax::Expression,
         name: &str,
+        reporter: DiagnosticReporter,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Option<TabLeader> {
         let identifier = Self::paragraph_identifier(&expression);
@@ -144,7 +139,7 @@ impl SurfaceDesugar {
             _ => None,
         });
         if value.is_none() {
-            diagnostics.push(Diagnostic::invalid_paragraph_argument(
+            diagnostics.push(reporter.invalid(
                 name,
                 "`none`, `dot`, `hyphen`, `underscore`, `heavy`, or `middle_dot`",
                 expression.origin(),

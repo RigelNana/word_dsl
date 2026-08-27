@@ -1,40 +1,73 @@
+mod bookmark;
+mod comment;
+mod content_control;
 mod document;
 mod field;
 mod image;
 mod lower;
 mod metadata;
+mod note;
 mod numbering;
 mod paragraph;
+mod revision;
 mod run;
+mod story;
 mod style;
 mod table;
 #[cfg(test)]
 mod tests;
+mod textbox;
 
+pub(crate) use bookmark::{
+    BookmarkCatalog, BookmarkSymbol, MirBookmarkId, RangeEvent, RangeEventKind,
+};
+pub(crate) use comment::{Comment, CommentAuthor, CommentCatalog, MirCommentId};
+pub(crate) use content_control::{
+    WordChoiceItem, WordContentControl, WordContentControlAppearance, WordContentControlId,
+    WordContentControlKind, WordContentControlLock, WordContentControlProperties,
+    WordCustomXmlStore, WordCustomXmlStoreCatalog, WordCustomXmlStoreId, WordDataBinding,
+};
 pub(crate) use document::{
-    Block, Document, Paragraph, ParagraphProperties, Section, SectionBreakKind,
-    SectionPropertiesPlan, Story, Twips, WordColumnPlan, WordPageMargins, WordPagePlan,
-    WordPageSize,
+    Block, Document, DocumentParts, Paragraph, ParagraphProperties, Section, SectionBreakKind,
+    SectionPropertiesPlan, Twips, WordColumnPlan, WordLineNumberCountBy, WordLineNumberRestart,
+    WordLineNumberStart, WordLineNumberingPlan, WordOutlineLevel, WordPageMargins,
+    WordPageOrientation, WordPagePlan, WordPageSize,
 };
 pub(crate) use field::{FieldInstruction, FieldRepresentation, TocOptions, WordFieldPlan};
 pub(crate) use image::{
     AlternativeText, DrawingParagraph, Emu, EmuSize, ImageFormat, ImageResourceCatalog,
+    ImageResourceId,
 };
 pub(crate) use lower::HirLower;
 pub(crate) use metadata::{CorePropertiesPlan, LanguageTag, PropertyText};
+pub(crate) use note::{MirNoteId, Note, NoteCatalog, NoteKind, NoteReference};
 pub(crate) use numbering::{NumberingCatalog, NumberingKind, NumberingReference};
 pub(crate) use paragraph::{
-    WordLineSpacing, WordParagraphFormat, WordParagraphIndentation, WordParagraphPagination,
-    WordParagraphSpacing, WordTabAlignment, WordTabLeader, WordTabStop,
+    WordBorderSize, WordBorderSpace, WordBorderStyle, WordHyphenation, WordLineNumbering,
+    WordLineSpacing, WordParagraphBorder, WordParagraphBorders, WordParagraphColor,
+    WordParagraphDirection, WordParagraphFormat, WordParagraphIndentation, WordParagraphPagination,
+    WordParagraphShading, WordParagraphSpacing, WordParagraphTypography, WordShadingPattern,
+    WordTabAlignment, WordTabLeader, WordTabStop, WordTextAlignment, WordTextDirection,
 };
+pub(crate) use revision::{MirRevisionId, Revision, RevisionCatalog, RevisionKind};
 pub(crate) use run::{Run, RunContent, RunProperties};
+pub(crate) use story::{
+    HeaderFooterReferences, HeaderFooterSlot, Story, StoryArena, StoryBinding, StoryId, StoryKind,
+};
 pub(crate) use style::{
-    BuiltinParagraphStyle, ParagraphStyleReference, WordBaselinePosition, WordColor,
-    WordColorIntent, WordEmphasisMark, WordFontFamilyIntent, WordFontSize, WordParagraphAlignment,
+    BuiltinParagraphStyle, ParagraphStyleReference, WordBaselineOffset, WordBaselinePosition,
+    WordCharSpacing, WordCharacterStyle, WordCharacterStyleId, WordCharacterStyleProperties,
+    WordColor, WordColorIntent, WordEmphasisMark, WordFontFamilyIntent, WordFontFamilyPlan,
+    WordFontScalePercent, WordFontSize, WordHighlightColor, WordKerning, WordParagraphAlignment,
     WordParagraphStyle, WordParagraphStyleBase, WordParagraphStyleId, WordParagraphStyleProperties,
-    WordStyleCatalog, WordStyleFont, WordTheme, WordUnderlineStyle,
+    WordStyleCatalog, WordStyleFont, WordTheme, WordUnderlineColor, WordUnderlineStyle,
 };
 pub(crate) use table::{
     CellOccupancy, PercentFiftieths, Table, TableCell, TableCellId, TableGrid, TableRow,
-    WordTableLayout, WordTableWidth, WordVerticalMerge,
+    WordTableAlignment, WordTableBorders, WordTableCellBorders, WordTableCellFormat,
+    WordTableCellMargins, WordTableCellVerticalAlignment, WordTableDirection, WordTableFormat,
+    WordTableLayout, WordTableRowFormat, WordTableRowHeight, WordTableWidth, WordVerticalMerge,
+};
+pub(crate) use textbox::{
+    Textbox, WordHorizontalRelativeTo, WordTextboxMargins, WordTextboxWrap, WordVerticalRelativeTo,
 };

@@ -13,7 +13,7 @@ impl SurfaceDesugar {
                 .map(|number| (number, LengthUnit::Inches))
         }
     }
-    pub(super) fn parse_positive_decimal(raw: &str) -> Option<(u128, u128)> {
+    pub(super) fn parse_unsigned_decimal(raw: &str) -> Option<(u128, u128)> {
         let (whole, fraction) = raw.split_once('.').unwrap_or((raw, ""));
         let denominator = 10_u128.checked_pow(u32::try_from(fraction.len()).ok()?)?;
         let whole = whole.parse::<u128>().ok()?;
@@ -23,7 +23,38 @@ impl SurfaceDesugar {
             fraction.parse::<u128>().ok()?
         };
         let numerator = whole.checked_mul(denominator)?.checked_add(fraction)?;
+        Some((numerator, denominator))
+    }
+    pub(super) fn parse_positive_decimal(raw: &str) -> Option<(u128, u128)> {
+        let (numerator, denominator) = Self::parse_unsigned_decimal(raw)?;
         (numerator > 0).then_some((numerator, denominator))
+    }
+    pub(super) fn parse_nonnegative_decimal(raw: &str) -> Option<(u128, u128)> {
+        let (whole, fraction) = raw.split_once('.').unwrap_or((raw, ""));
+        let denominator = 10_u128.checked_pow(u32::try_from(fraction.len()).ok()?)?;
+        let whole = whole.parse::<u128>().ok()?;
+        let fraction = if fraction.is_empty() {
+            0
+        } else {
+            fraction.parse::<u128>().ok()?
+        };
+        let numerator = whole.checked_mul(denominator)?.checked_add(fraction)?;
+        Some((numerator, denominator))
+    }
+    pub(super) fn length_to_nonnegative_twips(
+        numerator: u128,
+        denominator: u128,
+        unit: LengthUnit,
+    ) -> Option<u32> {
+        let (factor_numerator, factor_denominator) = match unit {
+            LengthUnit::Points => (20_u128, 1_u128),
+            LengthUnit::Millimeters => (7_200, 127),
+            LengthUnit::Centimeters => (72_000, 127),
+            LengthUnit::Inches => (1_440, 1),
+        };
+        let rounded =
+            Self::round_scaled(numerator, denominator, factor_numerator, factor_denominator)?;
+        u32::try_from(rounded).ok()
     }
     pub(super) fn length_to_twips(
         numerator: u128,

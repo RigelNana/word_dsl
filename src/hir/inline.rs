@@ -1,4 +1,7 @@
-use super::InlineFieldIntent;
+use super::{
+    Bookmark, CharacterStyleId, CommentRange, InlineContentControl, InlineFieldIntent,
+    NoteReference, RevisionRange,
+};
 use crate::source::{SourceSpan, TextProvenance};
 
 pub(crate) struct InlineSequence {
@@ -41,9 +44,20 @@ pub(crate) enum Inline {
         content: InlineSequence,
         origin: SourceSpan,
     },
+    Span {
+        style: CharacterStyleId,
+        content: InlineSequence,
+        origin: SourceSpan,
+    },
+    Bookmark(Bookmark),
+    Comment(CommentRange),
+    Revision(RevisionRange),
     Field(InlineFieldIntent),
+    NoteReference(NoteReference),
+    ContentControl(InlineContentControl),
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct TextFragment {
     text: String,
     provenance: TextProvenance,

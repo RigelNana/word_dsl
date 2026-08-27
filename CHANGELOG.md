@@ -1,0 +1,94 @@
+# Changelog
+
+## Unreleased
+
+### Added
+
+- Completed the v0.14 bookmark/reference vertical slice.
+- Added lossless `[[bookmark(name: "...") [inline content]]` ranges in main, header, and footer stories, with note-story declarations rejected before emission.
+- Added document-wide logical bookmark resolution with forward references, duplicate-name diagnostics, and typed IDs across Core, HIR, MIR, and LIR.
+- Added `word.ref(name:)` and `word.page_ref(name:)` as typed, clickable, dirty simple fields without fabricated cached results.
+- Added deterministic OOXML bookmark IDs and generated lexical names, paired `w:bookmarkStart`/`w:bookmarkEnd` markers at run boundaries, and schema-valid `REF`/`PAGEREF` instructions.
+- Added end-to-end coverage for marker ordering, multiple IDs, cross-story references, invalid arguments, duplicate and undefined symbols, note-story rejection, deterministic output, package closure, and OOXML validation.
+
+- Completed the v0.15 legacy comment vertical slice.
+- Added lossless `[[comment(author:, initials:) [anchor] { body }]]` syntax with typed author metadata, non-empty same-paragraph anchors, and independent block-body stories.
+- Added typed comment IDs and catalogs across Core, HIR, MIR, and LIR; shared run-boundary range events; deterministic `w:id` allocation; paired anchor markers; and immediate `w:commentReference` runs.
+- Added on-demand `word/comments.xml`, content type, main-document relationship, field-update aggregation, and comment-body-local image relationships.
+- Added stable diagnostics for invalid arguments, empty anchors/bodies, nested comments, and unsupported header/footer/note stories without partial output.
+- Added end-to-end coverage for rich anchors and bodies, multiple IDs, marker ordering, deterministic bytes, local image relationships, package closure, CLI generation, and OOXML schema validation.
+
+- Completed the v0.16 insertion/deletion revision vertical slice.
+- Added lossless `[[revision(kind: insert|delete, author:, date:) [inline content]]` syntax with required typed kind/author metadata, optional strict RFC 3339 dates, non-empty same-paragraph ranges, and no ambient-clock defaults.
+- Added independent typed revision IDs and catalogs across Core, HIR, MIR, and LIR; shared run-boundary events; stable source-order `w:id` allocation; and revision-aware run-merge barriers.
+- Added schema-valid `w:ins`/`w:del` wrappers, preserving rich run properties and `xml:space`, with deletion text emitted as `w:delText` and insertion text retained as `w:t`.
+- Added stable diagnostics for invalid metadata, empty/nested ranges, unsupported inline constructs, and unsupported stories without partial output.
+- Added deterministic, schema-valid library and CLI coverage while keeping `w:trackRevisions` as a separate, not-yet-enabled document policy.
+
+- Completed the v0.17 formatting and floating-textbox vertical slice.
+- Added paragraph and character style catalogs, typed `span(style:)` ranges, four-script literal/theme font families, the complete Chinese size mapping, horizontal scale, character spacing, baseline position, kerning, underline color, highlight, and standard Word font effects.
+- Expanded direct paragraphs and paragraph styles with distributed alignment, independent bidirectional reading order and all six standard horizontal/vertical text-flow directions, outline levels, physical and hundredth-character indentation, all three line-spacing rules, pagination, tabs, borders, shading, grid/line-number suppression, hyphenation, CJK spacing/punctuation controls, and section-level line numbering.
+- Added typed floating textboxes with signed positioning, page/margin/column/character and page/margin/paragraph/line anchors, all wrap families, body/wrap margins, z-order, overlap, visibility and lock controls, independent textbox stories, nested rich blocks/images, and part-local drawing-ID allocation.
+- Added stable wrong-style-kind, span, formatting, line-numbering, border/shading, and textbox diagnostics with zero-output failures, deterministic bytes, canonical `CT_RPr`/`CT_PPr` order, and OOXML SDK schema validation.
+
+- Completed the v0.18 structured-document-tag and Custom XML vertical slice.
+- Added top-level `data_store` declarations with canonical GUIDs, well-formed XML validation, optional schema references, typed store handles, deterministic `customXml/itemN.xml` and `itemPropsN.xml` parts, relationships, and content types.
+- Added typed inline, block, table-row, and table-cell content controls across Surface/Core/HIR/MIR/LIR, covering rich/plain text, combo box, drop-down list, date, picture, checkbox, group, building block, equation, citation, bibliography, repeating section, and repeating-section item kinds.
+- Added deterministic conflict-free SDT IDs, typed locks/appearance/color/placeholders/data binding, all supported stories including textboxes, conditional `w14`/`w15` MCE declarations, stable invalid-scope/property/binding diagnostics, zero-output failures, deterministic bytes, CLI generation, and OOXML SDK schema validation.
+
+- Completed the v0.19 parameterized-document pure-front-end vertical slice.
+- Added typed immutable host inputs through library `InputValues` and CLI `--params` JSON objects, with exact string/bool/i64/decimal validation, defaults, duplicate-key preservation, and stable input diagnostics.
+- Added lossless `params`/top-level `let`, a bounded pure exact evaluator, inline value interpolation, nested block `if/else` specialization, and selected dynamic content-control bool constructor arguments.
+- Kept params, bindings, expressions, interpolation, and conditional nodes out of typed Core/HIR/MIR/LIR; invalid source or inputs leave output untouched, while identical source/input pairs remain byte deterministic.
+- Added end-to-end coverage for defaults and overrides, every v0.19 operator, branch specialization across nested block containers, stable diagnostic codes/spans, CLI parameter files, deterministic DOCX bytes, and OOXML SDK validation.
+
+- Completed the v0.20 finite collection-expansion vertical slice.
+- Added recursive `list<T>` and structural-record parameter schemas, exact recursive JSON object/array decoding with nested duplicate preservation, schema-order normalization, list/record literals, record member access, and lexical loop locals.
+- Added lossless single-binding block `for`, nested `if`/`for` specialization with per-iteration `ExpansionId` isolation, source-order and empty-list semantics, all block-story coverage, and deterministic collection/output budgets.
+- Split the pure frontend into input, evaluator, expansion-planner, and orchestration/schema modules while keeping params, host values, expressions, conditions, loops, and expansion identities out of typed Core/HIR/MIR/LIR.
+- Added stable nested-schema, non-iterable, collection-budget, and expansion-budget diagnostics; deterministic DOCX and OOXML SDK coverage includes main, header/footer, note, comment, textbox, and content-control stories.
+
+- Completed the v0.21 static callable and document-component vertical slice.
+- Added lossless typed `fn`, `blocks`/`inline` `component`, call expressions, positional/named/default arguments, conditional expressions, and checked `*` for int/decimal evaluation.
+- Added a static callable catalog with duplicate/name/kind/argument/return-type diagnostics, lexical default validation, non-recursive call-DAG enforcement, deterministic declaration/parameter/edge/call/depth budgets, and runtime type rechecks.
+- Added per-call `ExpansionId` isolation for nested block and typed inline component expansion across existing stories; callable syntax and evaluator state disappear before Core/HIR/MIR/LIR.
+- Added deterministic end-to-end coverage for nested functions/components, exact defaults, loop-local record arguments, wrong contexts and types, missing/unknown/duplicate arguments, recursion rejection, no-write failures, DOCX content, and lossless CST typing.
+
+- Completed the v0.22 typed-expression-plan and finite-list-comprehension vertical slice.
+- Added lossless single-binding list comprehensions with optional bool filters, lexical shadowing, empty/source-order semantics, inclusive integer ranges, and top-level binding calls to declared data functions.
+- Replaced the duplicate static/runtime token evaluators with one typed expression lowering for literals, names/members, collections, conditionals, operators, calls, ranges, and comprehensions; runtime plans are cached by source span.
+- Unified generated-collection, comprehension/block-loop iteration, callable invocation, and depth limits in the Pure Frontend; stable type/non-iterable/filter/budget diagnostics still prevent Core construction and output writes.
+- Added deterministic, schema-valid coverage for comprehension filtering/mapping, range evaluation, empty results, function/component/loop-local interaction, shadow restoration, budget failures, lossless CST typing, and CLI DOCX generation.
+
+- Completed the v0.23 nominal-enum, option, and exhaustive-match vertical slice.
+- Added lossless payload-free `enum`, recursive nominal type references, single-layer `option<T>`, `none`, expression/block `match`, `??`, and `?.`, with enum/option types available across params, records, functions, components, bindings, and comprehensions.
+- Added shared private `TypeCatalog` and `ResolvedMatchPlan` seams for enum/host normalization, pattern resolution, exhaustiveness/unreachability checks, arm-local binding types, and deterministic selected-arm evaluation/expansion without Core/HIR/MIR/LIR leakage.
+- Added stable duplicate/unknown enum and variant, invalid enum/null/nested-option, invalid/non-exhaustive/unreachable match diagnostics; invalid builds preserve no-write behavior while valid output remains byte-deterministic and schema-valid.
+
+- Completed the v0.24 dynamic table row/cell vertical slice.
+- Added lossless `table { header/row { cell } }` grammar with inline and rich-block cells, mutually exclusive legacy arguments, explicit header placement, and table/row-context `if`/`match`/`for` expansion.
+- Reused the Pure Frontend typed evaluator, lexical locals, match plans, `ExpansionId`, constructor bool values, and finite expansion budgets for nested table structures without adding control-flow state to Core/HIR/MIR/LIR.
+- Unified body and legacy tables in the existing typed span/width/occupancy pipeline, extended Core through LIR table cells to rich block vectors, preserved row/cell content controls, and capped occupancy allocation at 1,000,000 slots.
+- Added deterministic, schema-valid coverage for JSON-driven rows, nested table/row control flow, inline components, lists and multiple paragraphs in cells, row/column spans, content controls, header-only empty input, header/mixing failures, expansion and occupancy budgets, wide grids, CLI generation, and no-write failures.
+
+- Completed the v0.25 table/row/cell direct-formatting vertical slice.
+- Added typed table alignment/indent/direction/cell spacing/default margins/borders/shading, row exact/at-least height and split control, and cell margins/borders/shading/vertical alignment/text direction/wrap/fit-text across independent Core, HIR, MIR, and LIR models.
+- Reused the validated paragraph border/shading/text-direction value domains, normalized table measurements to Word twips, preserved source-cell formatting across vertical continuations, and kept named table styles/conditional banding out of this direct-format slice.
+- Added schema-ordered `tblPr`/`trPr`/`tcPr` emission with repeat-header ownership, inverse `cantSplit`/`noWrap` semantics, explicit false preservation, deterministic DOCX output, schema validation, CLI generation, and no-write diagnostics for malformed formats.
+
+- Completed the v0.26 page/section standard-layout vertical slice.
+- Expanded `page` with A3/A4/A5/Letter/Legal/Tabloid and custom sizes, portrait/landscape orientation, uniform or four-side margins, header/footer distance, gutter, and mirror margins; expanded `columns` with a typed count/spacing/separator record while retaining the scalar shorthand.
+- Added independent Core/HIR/MIR/LIR `SectionFormat` and page/column value models, Word-twips normalization, canonical preset dimensions, landscape swapping, explicit-false preservation, and the Word column-count limit of 45.
+- Added schema-ordered `pgSz`/`pgMar`/`mirrorMargins`/`lnNumType`/`cols` emission, legacy XML regression coverage, preset/custom layout tests, stable invalid no-write diagnostics, deterministic library and CLI DOCX bytes, and OOXML SDK schema validation.
+
+### Documentation
+
+- Updated the DSL language design, DSL/IR architecture, and IR model with the v0.18 SDT/Custom XML executable syntax, typed catalogs and stories, schema mappings, package plan, MCE boundary, and current capability limits; the existing OOXML research notes remain the normative vocabulary/source map.
+- Updated the DSL language design, DSL/IR architecture, and IR model with the v0.19 pure-front-end seam, executable parameter/evaluator subset, expansion boundary, deterministic host-input contract, and current dynamic-constructor limit.
+- Updated the DSL language design, DSL/IR architecture, and IR model with the v0.20 recursive host-value contract, finite `for` semantics, lexical scoping, expansion-instance plan, all-story erasure boundary, and exact security budgets.
+- Updated the DSL language design, DSL/IR architecture, and IR model with the v0.21 callable grammar, static catalog/DAG/type boundary, function evaluator, block/inline component instance plan, current limits, and Core-erasure invariant.
+- Updated the DSL language design, DSL/IR architecture, and IR model with the v0.22 `TypedExprPlan` seam, comprehension/range grammar and lexical scope, two-stage callable catalog, shared evaluation budgets, plan erasure boundary, and current finite-subset limits.
+- Updated the DSL language design, DSL/IR architecture, and IR model with the v0.23 enum/option host contract, expression and block match grammar, shared nominal-type/match-plan seams, selected-arm semantics, option sugar, diagnostics, and Core-erasure invariant.
+- Updated the DSL language design, DSL/IR architecture, and IR model with the v0.24 table/header/row/cell grammar, context-aware finite expansion model, rich-cell block propagation, legacy cutover rules, occupancy allocation cap, zero-row semantics, and Core-erasure invariant.
+- Updated the DSL language design, DSL/IR architecture, and IR model with the v0.25 table/row/cell format grammar, typed per-layer format propagation, MIR twips/continuation normalization, schema-ordered OOXML mappings, direct-format limits, and next page/section slice.
+- Updated the DSL language design, DSL/IR architecture, and IR model with the v0.26 page/section grammar, per-layer `SectionFormat` seam, page/column value domains, MIR twips/orientation normalization, schema-ordered OOXML mappings, equal-column limit, compatibility defaults, and next numbering slice.

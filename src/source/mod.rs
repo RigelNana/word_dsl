@@ -164,6 +164,7 @@ pub(crate) enum ParagraphSyntaxOrigin {
     TableOfContents,
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct TextProvenance {
     segments: Vec<TextSegment>,
 }
@@ -215,6 +216,7 @@ impl TextProvenance {
     }
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
 struct TextSegment {
     output_start: usize,
     output_length: usize,

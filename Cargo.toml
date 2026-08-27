@@ -22,9 +22,12 @@ lsp-types = "0.97"
 petgraph = { version = "0.8", default-features = false, features = ["std"] }
 quick-xml = "0.42"
 rowan = "0.17"
+serde = "1.0"
+serde_json = { version = "1.0", features = ["arbitrary_precision", "raw_value"] }
 tempfile = "3.27"
 text-size = "1.1"
 unicode-ident = "1.0"
+time = { version = "0.3", default-features = false, features = ["parsing"] }
 unicode-normalization = "0.1"
 zip = { version = "8.6", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 

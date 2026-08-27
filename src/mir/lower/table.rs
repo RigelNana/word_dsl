@@ -7,8 +7,12 @@ use crate::mir::{
 
 use super::*;
 
+const MAX_TABLE_OCCUPANCY_SLOTS: usize = 1_000_000;
+
 struct PendingCell {
-    content: Option<hir::InlineSequence>,
+    content: Option<Vec<hir::Block>>,
+    format: hir::TableCellFormat,
+    control: Option<hir::ContentControlProperties>,
     row_span: NonZeroUsize,
     column_span: NonZeroUsize,
     grid_start: usize,
@@ -16,11 +20,17 @@ struct PendingCell {
 }
 
 impl HirLower {
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn lower_table(
         table: hir::Table,
+        resource_by_asset: &[Option<ImageResourceId>],
+        includes_headings: &mut bool,
+        numbering: &mut NumberingCatalog,
+        flows: &mut [Option<hir::Flow>],
+        stories: &mut StoryArena,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Option<Table> {
-        let (layout, width, columns, header, rows, origin) = table.into_parts();
+        let (layout, width, columns, format, header, rows, origin) = table.into_parts();
         let conversion_start = diagnostics.len();
         let columns: Vec<_> = columns
             .into_iter()
@@ -65,6 +75,7 @@ impl HirLower {
             return None;
         }
         let width = width.expect("successful width conversion produces a table width");
+        let format = Self::lower_table_format(format);
         let has_header = header.is_some();
         let mut semantic_rows = Vec::with_capacity(rows.len() + usize::from(has_header));
         if let Some(header) = header {
@@ -92,20 +103,32 @@ impl HirLower {
                 return None;
             }
         };
+        if slot_count > MAX_TABLE_OCCUPANCY_SLOTS {
+            diagnostics.push(Diagnostic::invalid_table_span(
+                "the table occupancy grid exceeds 1,000,000 slots",
+                origin,
+            ));
+            return None;
+        }
         let mut occupancy = vec![None; slot_count];
         let mut pending = Vec::new();
         let mut row_origins = Vec::with_capacity(row_count);
+        let mut row_controls = Vec::with_capacity(row_count);
+        let mut row_formats = Vec::with_capacity(row_count);
         let grid_diagnostic_start = diagnostics.len();
 
         for (row_index, row) in semantic_rows.into_iter().enumerate() {
-            let (cells, row_origin) = row.into_parts();
+            let (cells, row_format, row_control, row_origin) = row.into_parts();
+            row_formats.push(Self::lower_table_row_format(row_format));
+            row_controls.push(row_control);
             row_origins.push(row_origin);
             let source_cell_count = cells.len();
             let mut cursor = 0;
             let mut row_failed = false;
 
             for cell in cells {
-                let (content, row_span, column_span, cell_origin) = cell.into_parts();
+                let (content, row_span, column_span, format, control, cell_origin) =
+                    cell.into_parts();
                 let row_offset = row_index * column_count;
                 let Some(grid_start) =
                     (cursor..column_count).find(|column| occupancy[row_offset + column].is_none())
@@ -190,6 +213,8 @@ impl HirLower {
                 }
                 pending.push(PendingCell {
                     content: Some(content),
+                    format,
+                    control,
                     row_span,
                     column_span,
                     grid_start,
@@ -230,7 +255,14 @@ impl HirLower {
             column_count,
             &occupancy,
             &row_origins,
+            row_controls,
+            row_formats,
             &mut pending,
+            resource_by_asset,
+            includes_headings,
+            numbering,
+            flows,
+            stories,
             diagnostics,
         )?;
         let mut normalized_rows = normalized_rows.into_iter();
@@ -245,6 +277,7 @@ impl HirLower {
             layout,
             width,
             TableGrid::new(columns, row_count, occupancy),
+            format,
             header,
             rows,
             origin,
@@ -284,6 +317,116 @@ impl HirLower {
         }
     }
 
+    fn lower_table_cell_margins(margins: hir::TableCellMargins) -> WordTableCellMargins {
+        let (top, right, bottom, left) = margins.into_parts();
+        WordTableCellMargins::new(
+            top.map(Self::lower_twips),
+            right.map(Self::lower_twips),
+            bottom.map(Self::lower_twips),
+            left.map(Self::lower_twips),
+        )
+    }
+
+    fn lower_table_borders(borders: hir::TableBorders) -> WordTableBorders {
+        let (top, left, bottom, right, inside_horizontal, inside_vertical) = borders.into_parts();
+        WordTableBorders::new(
+            top.map(Self::lower_paragraph_border),
+            left.map(Self::lower_paragraph_border),
+            bottom.map(Self::lower_paragraph_border),
+            right.map(Self::lower_paragraph_border),
+            inside_horizontal.map(Self::lower_paragraph_border),
+            inside_vertical.map(Self::lower_paragraph_border),
+        )
+    }
+
+    fn lower_table_cell_borders(borders: hir::TableCellBorders) -> WordTableCellBorders {
+        let (
+            top,
+            left,
+            bottom,
+            right,
+            inside_horizontal,
+            inside_vertical,
+            diagonal_down,
+            diagonal_up,
+        ) = borders.into_parts();
+        WordTableCellBorders::new(
+            top.map(Self::lower_paragraph_border),
+            left.map(Self::lower_paragraph_border),
+            bottom.map(Self::lower_paragraph_border),
+            right.map(Self::lower_paragraph_border),
+            inside_horizontal.map(Self::lower_paragraph_border),
+            inside_vertical.map(Self::lower_paragraph_border),
+            diagonal_down.map(Self::lower_paragraph_border),
+            diagonal_up.map(Self::lower_paragraph_border),
+        )
+    }
+
+    fn lower_table_format(format: hir::TableFormat) -> WordTableFormat {
+        let (alignment, indent, direction, cell_spacing, cell_margins, borders, shading) =
+            format.into_parts();
+        WordTableFormat::new(
+            alignment.map(|value| match value {
+                hir::TableAlignment::Start => WordTableAlignment::Start,
+                hir::TableAlignment::Center => WordTableAlignment::Center,
+                hir::TableAlignment::End => WordTableAlignment::End,
+            }),
+            indent.map(Self::lower_twips),
+            direction.map(|value| match value {
+                hir::TableDirection::Ltr => WordTableDirection::Ltr,
+                hir::TableDirection::Rtl => WordTableDirection::Rtl,
+            }),
+            cell_spacing.map(Self::lower_twips),
+            cell_margins.map(Self::lower_table_cell_margins),
+            Self::lower_table_borders(borders),
+            shading.map(Self::lower_paragraph_shading),
+        )
+    }
+
+    fn lower_table_row_format(format: hir::TableRowFormat) -> WordTableRowFormat {
+        let (height, allow_split) = format.into_parts();
+        WordTableRowFormat::new(
+            height.map(|height| match height {
+                hir::TableRowHeight::AtLeast(value) => {
+                    WordTableRowHeight::AtLeast(Self::lower_twips(value))
+                }
+                hir::TableRowHeight::Exact(value) => {
+                    WordTableRowHeight::Exact(Self::lower_twips(value))
+                }
+            }),
+            allow_split,
+        )
+    }
+
+    fn lower_table_cell_format(format: hir::TableCellFormat) -> WordTableCellFormat {
+        let (margins, borders, shading, vertical_alignment, text_direction, wrap, fit_text) =
+            format.into_parts();
+        WordTableCellFormat::new(
+            margins.map(Self::lower_table_cell_margins),
+            Self::lower_table_cell_borders(borders),
+            shading.map(Self::lower_paragraph_shading),
+            vertical_alignment.map(|value| match value {
+                hir::TableCellVerticalAlignment::Top => WordTableCellVerticalAlignment::Top,
+                hir::TableCellVerticalAlignment::Center => WordTableCellVerticalAlignment::Center,
+                hir::TableCellVerticalAlignment::Bottom => WordTableCellVerticalAlignment::Bottom,
+            }),
+            text_direction.map(|value| match value {
+                hir::ParagraphTextDirection::Horizontal => WordTextDirection::Horizontal,
+                hir::ParagraphTextDirection::Vertical => WordTextDirection::Vertical,
+                hir::ParagraphTextDirection::BottomToTop => WordTextDirection::BottomToTop,
+                hir::ParagraphTextDirection::HorizontalRotated => {
+                    WordTextDirection::HorizontalRotated
+                }
+                hir::ParagraphTextDirection::VerticalRotated => WordTextDirection::VerticalRotated,
+                hir::ParagraphTextDirection::VerticalLeftToRightRotated => {
+                    WordTextDirection::VerticalLeftToRightRotated
+                }
+            }),
+            wrap,
+            fit_text,
+        )
+    }
+
     fn combine_widths(widths: &[WordTableWidth]) -> Result<Option<WordTableWidth>, ()> {
         let Some(first) = widths.first() else {
             return Ok(None);
@@ -318,21 +461,34 @@ impl HirLower {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn lower_table_grid_rows(
         columns: &[WordTableWidth],
         column_count: usize,
         occupancy: &[CellOccupancy],
         row_origins: &[SourceSpan],
+        row_controls: Vec<Option<hir::ContentControlProperties>>,
+        row_formats: Vec<WordTableRowFormat>,
         pending: &mut [PendingCell],
+        resource_by_asset: &[Option<ImageResourceId>],
+        includes_headings: &mut bool,
+        numbering: &mut NumberingCatalog,
+        flows: &mut [Option<hir::Flow>],
+        stories: &mut StoryArena,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Option<Vec<TableRow>> {
         let mut rows = Vec::with_capacity(row_origins.len());
-        for (row_index, row_origin) in row_origins.iter().enumerate() {
+        for (row_index, ((row_origin, row_format), row_control)) in row_origins
+            .iter()
+            .zip(row_formats)
+            .zip(row_controls)
+            .enumerate()
+        {
             let mut cells = Vec::new();
             let mut column = 0;
             while column < column_count {
                 let occupancy = occupancy[row_index * column_count + column];
-                let (id, vertical_merge, content) = match occupancy {
+                let (id, vertical_merge, source_blocks, control) = match occupancy {
                     CellOccupancy::Start(id) => {
                         let cell = &mut pending[id.index()];
                         let vertical_merge = if cell.row_span.get() > 1 {
@@ -346,13 +502,12 @@ impl HirLower {
                             cell.content
                                 .take()
                                 .expect("a starting table cell owns its content"),
+                            cell.control.take(),
                         )
                     }
-                    CellOccupancy::VerticalContinuation(id) => (
-                        id,
-                        WordVerticalMerge::Continue,
-                        hir::InlineSequence::new(Vec::new()),
-                    ),
+                    CellOccupancy::VerticalContinuation(id) => {
+                        (id, WordVerticalMerge::Continue, Vec::new(), None)
+                    }
                     CellOccupancy::HorizontalContinuation(_)
                     | CellOccupancy::BothContinuation(_) => {
                         unreachable!("table row iteration skips horizontal continuations")
@@ -371,22 +526,40 @@ impl HirLower {
                         return None;
                     }
                 };
-                let paragraph = Self::lower_paragraph(
-                    content,
-                    ParagraphProperties::default(),
-                    cell.origin,
-                    ParagraphSyntaxOrigin::TableCell,
+                let mut blocks = Self::lower_flow(
+                    source_blocks,
+                    resource_by_asset,
+                    includes_headings,
+                    numbering,
+                    flows,
+                    stories,
+                    diagnostics,
                 );
+                if !matches!(blocks.last(), Some(Block::Paragraph(_))) {
+                    blocks.push(Block::Paragraph(Self::lower_paragraph(
+                        hir::InlineSequence::new(Vec::new()),
+                        ParagraphProperties::default(),
+                        cell.origin,
+                        ParagraphSyntaxOrigin::TableCell,
+                    )));
+                }
                 cells.push(TableCell::new(
                     width,
                     grid_span,
                     vertical_merge,
-                    paragraph,
+                    Self::lower_table_cell_format(cell.format),
+                    control.map(Self::lower_content_control_properties),
+                    blocks,
                     cell.origin,
                 ));
                 column += grid_span.get();
             }
-            rows.push(TableRow::new(cells, *row_origin));
+            rows.push(TableRow::new(
+                cells,
+                row_format,
+                row_control.map(Self::lower_content_control_properties),
+                *row_origin,
+            ));
         }
         Some(rows)
     }

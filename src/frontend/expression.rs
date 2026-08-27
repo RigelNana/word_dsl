@@ -1,0 +1,1133 @@
+use indexmap::IndexMap;
+
+use crate::diagnostic::Diagnostic;
+use crate::source::SourceSpan;
+use crate::syntax::{self, SyntaxKind};
+
+use super::InputType;
+use super::callable::{CallableCatalog, validate_argument_shape};
+use super::input::{DecimalValue, EnumValue, InputValue};
+use super::match_plan::ResolvedMatchPlan;
+use super::type_catalog::TypeCatalog;
+
+const MAX_EXPRESSION_NODES: usize = 512;
+
+#[derive(Clone, Debug)]
+pub(super) struct TypedExprPlan {
+    kind: InputType,
+    origin: SourceSpan,
+    node: TypedExprNode,
+}
+
+impl TypedExprPlan {
+    pub(super) const fn kind(&self) -> &InputType {
+        &self.kind
+    }
+
+    pub(super) const fn origin(&self) -> SourceSpan {
+        self.origin
+    }
+
+    pub(super) const fn node(&self) -> &TypedExprNode {
+        &self.node
+    }
+}
+
+#[derive(Clone, Debug)]
+pub(super) enum TypedExprNode {
+    Literal(InputValue),
+    Name {
+        root: NameRoot,
+        members: Vec<NameMember>,
+    },
+    List(Vec<TypedExprPlan>),
+    Record(Vec<(String, TypedExprPlan)>),
+    InclusiveRange {
+        start: i64,
+        end: i64,
+    },
+    Conditional {
+        condition: Box<TypedExprPlan>,
+        then_plan: Box<TypedExprPlan>,
+        else_plan: Box<TypedExprPlan>,
+    },
+    Match {
+        scrutinee: Box<TypedExprPlan>,
+        match_plan: ResolvedMatchPlan,
+        arms: Vec<TypedExprPlan>,
+    },
+    Unary {
+        operator: UnaryOperator,
+        operator_origin: SourceSpan,
+        operand: Box<TypedExprPlan>,
+    },
+    Binary {
+        operator: BinaryOperator,
+        operator_origin: SourceSpan,
+        left: Box<TypedExprPlan>,
+        right: Box<TypedExprPlan>,
+    },
+    FunctionCall {
+        name: String,
+        arguments: Vec<Option<TypedExprPlan>>,
+    },
+    ListComprehension {
+        binding: String,
+        iterable: Box<TypedExprPlan>,
+        filter: Option<Box<TypedExprPlan>>,
+        element: Box<TypedExprPlan>,
+    },
+}
+
+#[derive(Clone, Debug)]
+pub(super) enum NameRoot {
+    Params(String),
+    Value(String),
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct NameMember {
+    pub(super) name: String,
+    pub(super) optional: bool,
+    pub(super) origin: SourceSpan,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum UnaryOperator {
+    Not,
+    Negate,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum BinaryOperator {
+    Add,
+    Multiply,
+    And,
+    Or,
+    Equal,
+    NotEqual,
+    Less,
+    LessEqual,
+    Greater,
+    GreaterEqual,
+    Coalesce,
+}
+
+#[derive(Clone)]
+struct PlanToken {
+    kind: SyntaxKind,
+    text: String,
+    origin: SourceSpan,
+}
+
+pub(super) fn lower_expression(
+    expression: &syntax::Expression,
+    parameters: &IndexMap<String, InputType>,
+    values: &IndexMap<String, InputType>,
+    types: &TypeCatalog,
+    catalog: Option<&CallableCatalog>,
+    diagnostics: &mut Vec<Diagnostic>,
+) -> Option<TypedExprPlan> {
+    if let Some(if_expression) = expression.if_expression() {
+        let branches = if_expression.expressions().collect::<Vec<_>>();
+        if branches.len() != 3 {
+            diagnostics.push(Diagnostic::internal_invariant(
+                "parsed conditional expression must contain three expressions",
+                if_expression.origin(),
+            ));
+            return None;
+        }
+        let condition = lower_expression(
+            &branches[0],
+            parameters,
+            values,
+            types,
+            catalog,
+            diagnostics,
+        )?;
+        if !type_compatible(&InputType::Bool, condition.kind()) {
+            diagnostics.push(Diagnostic::non_boolean_condition(
+                &condition.kind().name(),
+                branches[0].origin(),
+            ));
+            return None;
+        }
+        let then_plan = lower_expression(
+            &branches[1],
+            parameters,
+            values,
+            types,
+            catalog,
+            diagnostics,
+        )?;
+        let else_plan = lower_expression(
+            &branches[2],
+            parameters,
+            values,
+            types,
+            catalog,
+            diagnostics,
+        )?;
+        if !type_compatible(then_plan.kind(), else_plan.kind()) {
+            diagnostics.push(Diagnostic::invalid_expression_type(
+                "if",
+                "branches of the same type",
+                &format!(
+                    "{} and {}",
+                    then_plan.kind().name(),
+                    else_plan.kind().name()
+                ),
+                if_expression.origin(),
+            ));
+            return None;
+        }
+        let kind = merge_compatible_types(then_plan.kind(), else_plan.kind());
+        return Some(TypedExprPlan {
+            kind,
+            origin: if_expression.origin(),
+            node: TypedExprNode::Conditional {
+                condition: Box::new(condition),
+                then_plan: Box::new(then_plan),
+                else_plan: Box::new(else_plan),
+            },
+        });
+    }
+
+    if let Some(match_expression) = expression.match_expression() {
+        let Some(scrutinee_expression) = match_expression.scrutinee() else {
+            diagnostics.push(Diagnostic::internal_invariant(
+                "parsed match expression has no scrutinee",
+                match_expression.origin(),
+            ));
+            return None;
+        };
+        let scrutinee = lower_expression(
+            &scrutinee_expression,
+            parameters,
+            values,
+            types,
+            catalog,
+            diagnostics,
+        )?;
+        let arms = match_expression.arms().collect::<Vec<_>>();
+        let mut patterns = Vec::with_capacity(arms.len());
+        for arm in &arms {
+            let Some(pattern) = arm.pattern() else {
+                diagnostics.push(Diagnostic::internal_invariant(
+                    "parsed match arm has no pattern",
+                    arm.origin(),
+                ));
+                return None;
+            };
+            patterns.push(pattern);
+        }
+        let match_plan = ResolvedMatchPlan::build(
+            types,
+            scrutinee.kind(),
+            &patterns,
+            match_expression.origin(),
+            diagnostics,
+        )?;
+        let mut result_type: Option<InputType> = None;
+        let mut arm_plans = Vec::with_capacity(arms.len());
+        for (index, arm) in arms.iter().enumerate() {
+            let Some(value) = arm.value() else {
+                diagnostics.push(Diagnostic::internal_invariant(
+                    "parsed expression match arm has no value",
+                    arm.origin(),
+                ));
+                return None;
+            };
+            let mut scoped_values = values.clone();
+            if let (Some(binding), InputType::Option(item_type)) =
+                (match_plan.binding_name(index), scrutinee.kind())
+            {
+                scoped_values.insert(binding.to_owned(), item_type.as_ref().clone());
+            }
+            let arm_plan = lower_expression(
+                &value,
+                parameters,
+                &scoped_values,
+                types,
+                catalog,
+                diagnostics,
+            )?;
+            if let Some(expected) = &result_type {
+                if !type_compatible(expected, arm_plan.kind()) {
+                    diagnostics.push(Diagnostic::invalid_expression_type(
+                        "match",
+                        "arms of the same type",
+                        &format!("{} and {}", expected.name(), arm_plan.kind().name()),
+                        arm.origin(),
+                    ));
+                    return None;
+                }
+                result_type = Some(merge_compatible_types(expected, arm_plan.kind()));
+            } else {
+                result_type = Some(arm_plan.kind().clone());
+            }
+            arm_plans.push(arm_plan);
+        }
+        let kind = result_type.unwrap_or(InputType::Unknown);
+        return Some(TypedExprPlan {
+            kind,
+            origin: match_expression.origin(),
+            node: TypedExprNode::Match {
+                scrutinee: Box::new(scrutinee),
+                match_plan,
+                arms: arm_plans,
+            },
+        });
+    }
+
+    if let Some(list) = expression.list() {
+        if let Some(comprehension) = list.comprehension() {
+            let Some(binding) = comprehension.binding() else {
+                diagnostics.push(Diagnostic::internal_invariant(
+                    "parsed list comprehension has no binding",
+                    comprehension.origin(),
+                ));
+                return None;
+            };
+            let Some(iterable_expression) = comprehension.iterable() else {
+                diagnostics.push(Diagnostic::internal_invariant(
+                    "parsed list comprehension has no iterable",
+                    comprehension.origin(),
+                ));
+                return None;
+            };
+            let iterable = lower_expression(
+                &iterable_expression,
+                parameters,
+                values,
+                types,
+                catalog,
+                diagnostics,
+            )?;
+            let item_type = match iterable.kind() {
+                InputType::List(item_type) => item_type.as_ref().clone(),
+                found => {
+                    diagnostics.push(Diagnostic::non_iterable_expression(
+                        &found.name(),
+                        iterable_expression.origin(),
+                    ));
+                    return None;
+                }
+            };
+            let mut scoped_values = values.clone();
+            scoped_values.insert(binding.text().to_owned(), item_type);
+            let filter = if let Some(filter_expression) = comprehension.filter() {
+                let plan = lower_expression(
+                    &filter_expression,
+                    parameters,
+                    &scoped_values,
+                    types,
+                    catalog,
+                    diagnostics,
+                )?;
+                if !type_compatible(&InputType::Bool, plan.kind()) {
+                    diagnostics.push(Diagnostic::non_boolean_condition(
+                        &plan.kind().name(),
+                        filter_expression.origin(),
+                    ));
+                    return None;
+                }
+                Some(Box::new(plan))
+            } else {
+                None
+            };
+            let Some(element_expression) = comprehension.element() else {
+                diagnostics.push(Diagnostic::internal_invariant(
+                    "parsed list comprehension has no element expression",
+                    comprehension.origin(),
+                ));
+                return None;
+            };
+            let element = lower_expression(
+                &element_expression,
+                parameters,
+                &scoped_values,
+                types,
+                catalog,
+                diagnostics,
+            )?;
+            let kind = InputType::List(Box::new(element.kind().clone()));
+            return Some(TypedExprPlan {
+                kind,
+                origin: comprehension.origin(),
+                node: TypedExprNode::ListComprehension {
+                    binding: binding.text().to_owned(),
+                    iterable: Box::new(iterable),
+                    filter,
+                    element: Box::new(element),
+                },
+            });
+        }
+
+        let mut item_type: Option<InputType> = None;
+        let mut items = Vec::new();
+        for item in list.items() {
+            let plan = lower_expression(&item, parameters, values, types, catalog, diagnostics)?;
+            if let Some(expected) = &item_type {
+                if !type_compatible(expected, plan.kind()) {
+                    diagnostics.push(Diagnostic::invalid_expression_type(
+                        "list",
+                        "items of one type",
+                        &format!("{} and {}", expected.name(), plan.kind().name()),
+                        item.origin(),
+                    ));
+                    return None;
+                }
+                item_type = Some(merge_compatible_types(expected, plan.kind()));
+            } else {
+                item_type = Some(plan.kind().clone());
+            }
+            items.push(plan);
+        }
+        return Some(TypedExprPlan {
+            kind: InputType::List(Box::new(item_type.unwrap_or(InputType::Unknown))),
+            origin: list.origin(),
+            node: TypedExprNode::List(items),
+        });
+    }
+
+    if let Some(record) = expression.record() {
+        let mut field_types = IndexMap::new();
+        let mut fields = Vec::new();
+        for argument in record.arguments() {
+            let Some(name) = argument.name() else {
+                diagnostics.push(Diagnostic::internal_invariant(
+                    "parsed record field has no name",
+                    argument.origin(),
+                ));
+                return None;
+            };
+            let name_text = name.text().to_owned();
+            if field_types.contains_key(&name_text) {
+                diagnostics.push(Diagnostic::invalid_expression_type(
+                    "record",
+                    "unique field names",
+                    &format!("duplicate field `{name_text}`"),
+                    SourceSpan::from_range(name.text_range()),
+                ));
+                return None;
+            }
+            let Some(value) = argument.value() else {
+                diagnostics.push(Diagnostic::internal_invariant(
+                    "parsed record field has no value",
+                    argument.origin(),
+                ));
+                return None;
+            };
+            let plan = lower_expression(&value, parameters, values, types, catalog, diagnostics)?;
+            field_types.insert(name_text.clone(), plan.kind().clone());
+            fields.push((name_text, plan));
+        }
+        return Some(TypedExprPlan {
+            kind: InputType::Record(field_types),
+            origin: record.origin(),
+            node: TypedExprNode::Record(fields),
+        });
+    }
+
+    if let Some(range) = expression.integer_range() {
+        let Some((start, end)) = range.bounds() else {
+            diagnostics.push(Diagnostic::internal_invariant(
+                "parsed inclusive integer range has no bounds",
+                expression.origin(),
+            ));
+            return None;
+        };
+        let start_value = match start.text().parse::<i64>() {
+            Ok(value) => value,
+            Err(_) => {
+                diagnostics.push(Diagnostic::expression_overflow(SourceSpan::from_range(
+                    start.text_range(),
+                )));
+                return None;
+            }
+        };
+        let end_value = match end.text().parse::<i64>() {
+            Ok(value) => value,
+            Err(_) => {
+                diagnostics.push(Diagnostic::expression_overflow(SourceSpan::from_range(
+                    end.text_range(),
+                )));
+                return None;
+            }
+        };
+        return Some(TypedExprPlan {
+            kind: InputType::List(Box::new(InputType::Int)),
+            origin: expression.origin(),
+            node: TypedExprNode::InclusiveRange {
+                start: start_value,
+                end: end_value,
+            },
+        });
+    }
+
+    let tokens = expression
+        .tokens()
+        .map(|token| PlanToken {
+            kind: token.kind(),
+            text: token.text().to_owned(),
+            origin: SourceSpan::from_range(token.text_range()),
+        })
+        .collect::<Vec<_>>();
+    if tokens.len() > MAX_EXPRESSION_NODES {
+        diagnostics.push(Diagnostic::expression_budget_exceeded(
+            tokens[MAX_EXPRESSION_NODES].origin,
+        ));
+        return None;
+    }
+    let mut lowerer = ScalarPlanLowerer {
+        tokens,
+        position: 0,
+        nodes: 0,
+        parameters,
+        values,
+        types,
+        calls: expression.calls().collect(),
+        catalog,
+        diagnostics,
+        expression_origin: expression.origin(),
+    };
+    let plan = lowerer.parse_binary(0)?;
+    if let Some(token) = lowerer.current() {
+        lowerer
+            .diagnostics
+            .push(Diagnostic::invalid_expression_type(
+                &token.text,
+                "a complete expression",
+                "trailing syntax",
+                token.origin,
+            ));
+        return None;
+    }
+    Some(plan)
+}
+
+struct ScalarPlanLowerer<'a> {
+    tokens: Vec<PlanToken>,
+    position: usize,
+    nodes: usize,
+    parameters: &'a IndexMap<String, InputType>,
+    values: &'a IndexMap<String, InputType>,
+    types: &'a TypeCatalog,
+    calls: Vec<syntax::CallExpression>,
+    catalog: Option<&'a CallableCatalog>,
+    diagnostics: &'a mut Vec<Diagnostic>,
+    expression_origin: SourceSpan,
+}
+
+impl ScalarPlanLowerer<'_> {
+    fn parse_binary(&mut self, minimum_precedence: u8) -> Option<TypedExprPlan> {
+        let mut left = self.parse_prefix()?;
+        while let Some(operator) = self.current().cloned() {
+            let Some(precedence) = binary_precedence(operator.kind) else {
+                break;
+            };
+            if precedence < minimum_precedence {
+                break;
+            }
+            self.bump_budget(operator.origin)?;
+            self.position += 1;
+            let right = self.parse_binary(precedence + 1)?;
+            let kind = self.binary_result_type(left.kind(), &operator, right.kind())?;
+            left = TypedExprPlan {
+                kind,
+                origin: left.origin().cover(right.origin()),
+                node: TypedExprNode::Binary {
+                    operator: BinaryOperator::from_kind(operator.kind),
+                    operator_origin: operator.origin,
+                    left: Box::new(left),
+                    right: Box::new(right),
+                },
+            };
+        }
+        Some(left)
+    }
+
+    fn parse_prefix(&mut self) -> Option<TypedExprPlan> {
+        let token = self.current().cloned().or_else(|| {
+            self.diagnostics.push(Diagnostic::invalid_expression_type(
+                "<end>",
+                "an expression",
+                "end of expression",
+                self.expression_origin,
+            ));
+            None
+        })?;
+        self.bump_budget(token.origin)?;
+        match token.kind {
+            SyntaxKind::Bang | SyntaxKind::Minus => {
+                self.position += 1;
+                let operand = self.parse_prefix()?;
+                let operator = UnaryOperator::from_kind(token.kind);
+                let kind = match operator {
+                    UnaryOperator::Not if type_compatible(&InputType::Bool, operand.kind()) => {
+                        InputType::Bool
+                    }
+                    UnaryOperator::Negate
+                        if matches!(operand.kind(), InputType::Int | InputType::Decimal) =>
+                    {
+                        operand.kind().clone()
+                    }
+                    UnaryOperator::Not => {
+                        return self.invalid("!", "bool", &operand.kind().name(), token.origin);
+                    }
+                    UnaryOperator::Negate => {
+                        return self.invalid(
+                            "-",
+                            "int or decimal",
+                            &operand.kind().name(),
+                            token.origin,
+                        );
+                    }
+                };
+                Some(TypedExprPlan {
+                    kind,
+                    origin: token.origin.cover(operand.origin()),
+                    node: TypedExprNode::Unary {
+                        operator,
+                        operator_origin: token.origin,
+                        operand: Box::new(operand),
+                    },
+                })
+            }
+            SyntaxKind::LeftParen => {
+                self.position += 1;
+                let plan = self.parse_binary(0)?;
+                if self
+                    .current()
+                    .is_some_and(|token| token.kind == SyntaxKind::RightParen)
+                {
+                    self.position += 1;
+                    Some(plan)
+                } else {
+                    self.invalid("(", "a closing `)`", "unclosed expression", token.origin)
+                }
+            }
+            SyntaxKind::StringLiteral => {
+                self.position += 1;
+                let value = match decode_string_literal(&token.text, token.origin) {
+                    Ok(value) => value,
+                    Err(error) => {
+                        self.diagnostics.push(error);
+                        return None;
+                    }
+                };
+                Some(TypedExprPlan {
+                    kind: InputType::String,
+                    origin: token.origin,
+                    node: TypedExprNode::Literal(InputValue::String(value)),
+                })
+            }
+            SyntaxKind::IntegerLiteral => {
+                self.position += 1;
+                let value = match token.text.parse::<i64>() {
+                    Ok(value) => value,
+                    Err(_) => {
+                        self.diagnostics
+                            .push(Diagnostic::expression_overflow(token.origin));
+                        return None;
+                    }
+                };
+                Some(TypedExprPlan {
+                    kind: InputType::Int,
+                    origin: token.origin,
+                    node: TypedExprNode::Literal(InputValue::Int(value)),
+                })
+            }
+            SyntaxKind::DecimalLiteral => {
+                self.position += 1;
+                let value = match token.text.parse::<DecimalValue>() {
+                    Ok(value) => value,
+                    Err(_) => {
+                        self.diagnostics
+                            .push(Diagnostic::expression_overflow(token.origin));
+                        return None;
+                    }
+                };
+                Some(TypedExprPlan {
+                    kind: InputType::Decimal,
+                    origin: token.origin,
+                    node: TypedExprNode::Literal(InputValue::Decimal(value)),
+                })
+            }
+            SyntaxKind::NoneKeyword => {
+                self.position += 1;
+                Some(TypedExprPlan {
+                    kind: InputType::Option(Box::new(InputType::Unknown)),
+                    origin: token.origin,
+                    node: TypedExprNode::Literal(InputValue::Option(None)),
+                })
+            }
+            SyntaxKind::Identifier if self.next_kind() == Some(SyntaxKind::LeftParen) => {
+                self.parse_call()
+            }
+            SyntaxKind::Identifier => self.parse_name(),
+            _ => self.invalid(
+                &token.text,
+                "a typed expression",
+                token.kind.description(),
+                token.origin,
+            ),
+        }
+    }
+
+    fn parse_name(&mut self) -> Option<TypedExprPlan> {
+        let first = self.current().cloned()?;
+        self.position += 1;
+        let mut path = vec![first.clone()];
+        let mut optional_path = vec![false];
+        while self
+            .current()
+            .is_some_and(|token| matches!(token.kind, SyntaxKind::Dot | SyntaxKind::OptionalDot))
+        {
+            let optional = self.current()?.kind == SyntaxKind::OptionalDot;
+            self.position += 1;
+            let member = self.current().cloned()?;
+            if member.kind != SyntaxKind::Identifier {
+                self.diagnostics
+                    .push(Diagnostic::unknown_member(&member.text, member.origin));
+                return None;
+            }
+            self.position += 1;
+            path.push(member);
+            optional_path.push(optional);
+        }
+        if path.len() == 1 && matches!(first.text.as_str(), "true" | "false") {
+            return Some(TypedExprPlan {
+                kind: InputType::Bool,
+                origin: first.origin,
+                node: TypedExprNode::Literal(InputValue::Bool(first.text == "true")),
+            });
+        }
+        if path.len() == 2
+            && !optional_path[1]
+            && self
+                .types
+                .enum_type(&first.text)
+                .is_some_and(|kind| kind.contains(&path[1].text))
+        {
+            return Some(TypedExprPlan {
+                kind: InputType::Enum(first.text.clone()),
+                origin: first.origin.cover(path[1].origin),
+                node: TypedExprNode::Literal(InputValue::Enum(EnumValue::new(
+                    &first.text,
+                    &path[1].text,
+                ))),
+            });
+        }
+
+        let (root, mut kind, member_start) = if first.text == "params" {
+            let member = path.get(1).or_else(|| {
+                self.diagnostics
+                    .push(Diagnostic::unknown_member("<missing>", first.origin));
+                None
+            })?;
+            if optional_path[1] {
+                return self.invalid(
+                    "?.",
+                    "a parameter value before optional access",
+                    "`params` namespace",
+                    member.origin,
+                );
+            }
+            let kind = self.parameters.get(&member.text).cloned().or_else(|| {
+                self.diagnostics
+                    .push(Diagnostic::unknown_member(&member.text, member.origin));
+                None
+            })?;
+            (NameRoot::Params(member.text.clone()), kind, 2)
+        } else {
+            let kind = self.values.get(&first.text).cloned().or_else(|| {
+                self.diagnostics
+                    .push(Diagnostic::undefined_name(&first.text, first.origin));
+                None
+            })?;
+            (NameRoot::Value(first.text.clone()), kind, 1)
+        };
+
+        let mut planned_members = Vec::with_capacity(path.len().saturating_sub(member_start));
+        for index in member_start..path.len() {
+            let member = &path[index];
+            let optional = optional_path[index];
+            kind = if optional {
+                let InputType::Option(item_type) = kind else {
+                    return self.invalid("?.", "an option value", &kind.name(), member.origin);
+                };
+                let InputType::Record(fields) = item_type.as_ref() else {
+                    return self.invalid(
+                        "?.",
+                        "an option containing a record",
+                        &item_type.name(),
+                        member.origin,
+                    );
+                };
+                let field_type = fields.get(&member.text).cloned().or_else(|| {
+                    self.diagnostics
+                        .push(Diagnostic::unknown_member(&member.text, member.origin));
+                    None
+                })?;
+                match field_type {
+                    field_type @ InputType::Option(_) => field_type,
+                    field_type => InputType::Option(Box::new(field_type)),
+                }
+            } else {
+                let InputType::Record(fields) = kind else {
+                    return self.invalid(".", "a record value", &kind.name(), member.origin);
+                };
+                fields.get(&member.text).cloned().or_else(|| {
+                    self.diagnostics
+                        .push(Diagnostic::unknown_member(&member.text, member.origin));
+                    None
+                })?
+            };
+            planned_members.push(NameMember {
+                name: member.text.clone(),
+                optional,
+                origin: member.origin,
+            });
+        }
+        Some(TypedExprPlan {
+            kind,
+            origin: first
+                .origin
+                .cover(path.last().map_or(first.origin, |token| token.origin)),
+            node: TypedExprNode::Name {
+                root,
+                members: planned_members,
+            },
+        })
+    }
+
+    fn parse_call(&mut self) -> Option<TypedExprPlan> {
+        let start = self.current()?.origin.start();
+        let call = self
+            .calls
+            .iter()
+            .find(|call| call.origin().start() == start)
+            .cloned()
+            .or_else(|| {
+                self.diagnostics.push(Diagnostic::internal_invariant(
+                    "parsed call tokens have no call-expression node",
+                    self.expression_origin,
+                ));
+                None
+            })?;
+        let callee = call.callee()?;
+        let name = callee.text();
+        let Some(catalog) = self.catalog else {
+            self.diagnostics
+                .push(Diagnostic::unknown_callable(name, call.origin()));
+            return None;
+        };
+        let Some(function) = catalog.function(name) else {
+            let found = catalog
+                .component(name)
+                .map_or("an unknown callable", |component| match component.kind {
+                    syntax::ComponentKind::Blocks => "a blocks component",
+                    syntax::ComponentKind::Inline => "an inline component",
+                });
+            self.diagnostics.push(Diagnostic::callable_kind_mismatch(
+                name,
+                "a data function",
+                found,
+                call.origin(),
+            ));
+            return None;
+        };
+        let mut shape_diagnostics = Vec::new();
+        let expressions =
+            validate_argument_shape(name, &function.parameters, &call, &mut shape_diagnostics);
+        if !shape_diagnostics.is_empty() {
+            self.diagnostics.extend(shape_diagnostics);
+            return None;
+        }
+        let mut arguments = Vec::with_capacity(expressions.len());
+        for (parameter, expression) in function.parameters.iter().zip(expressions) {
+            let Some(expression) = expression else {
+                arguments.push(None);
+                continue;
+            };
+            let plan = lower_expression(
+                &expression,
+                self.parameters,
+                self.values,
+                self.types,
+                self.catalog,
+                self.diagnostics,
+            )?;
+            if !type_compatible(&parameter.kind, plan.kind()) {
+                self.diagnostics
+                    .push(Diagnostic::callable_argument_type_mismatch(
+                        name,
+                        &parameter.name,
+                        &parameter.kind.name(),
+                        &plan.kind().name(),
+                        expression.origin(),
+                    ));
+                return None;
+            }
+            arguments.push(Some(plan));
+        }
+        let end = call.origin().end();
+        while self
+            .current()
+            .is_some_and(|token| token.origin.start() < end)
+        {
+            self.position += 1;
+        }
+        Some(TypedExprPlan {
+            kind: function.return_type.clone(),
+            origin: call.origin(),
+            node: TypedExprNode::FunctionCall {
+                name: name.to_owned(),
+                arguments,
+            },
+        })
+    }
+
+    fn binary_result_type(
+        &mut self,
+        left: &InputType,
+        operator: &PlanToken,
+        right: &InputType,
+    ) -> Option<InputType> {
+        let found = format!("{} and {}", left.name(), right.name());
+        match operator.kind {
+            SyntaxKind::Plus
+                if left == right
+                    && matches!(
+                        left,
+                        InputType::String | InputType::Int | InputType::Decimal
+                    ) =>
+            {
+                Some(left.clone())
+            }
+            SyntaxKind::Asterisk => match (left, right) {
+                (InputType::Int, InputType::Int) => Some(InputType::Int),
+                (InputType::Decimal, InputType::Decimal)
+                | (InputType::Int, InputType::Decimal)
+                | (InputType::Decimal, InputType::Int) => Some(InputType::Decimal),
+                _ => self.invalid(
+                    "*",
+                    "two ints, two decimals, or one int and one decimal",
+                    &found,
+                    operator.origin,
+                ),
+            },
+            SyntaxKind::AmpAmp | SyntaxKind::PipePipe
+                if type_compatible(&InputType::Bool, left)
+                    && type_compatible(&InputType::Bool, right) =>
+            {
+                Some(InputType::Bool)
+            }
+            SyntaxKind::EqEq | SyntaxKind::NotEq if type_compatible(left, right) => {
+                Some(InputType::Bool)
+            }
+            SyntaxKind::Less | SyntaxKind::LessEq | SyntaxKind::Greater | SyntaxKind::GreaterEq
+                if left == right
+                    && matches!(
+                        left,
+                        InputType::String | InputType::Int | InputType::Decimal
+                    ) =>
+            {
+                Some(InputType::Bool)
+            }
+            SyntaxKind::Coalesce => {
+                let InputType::Option(item_type) = left else {
+                    return self.invalid("??", "an option on the left", &found, operator.origin);
+                };
+                if type_compatible(item_type, right) {
+                    Some(merge_compatible_types(item_type, right))
+                } else {
+                    self.invalid(
+                        "??",
+                        "a fallback matching the option item type",
+                        &found,
+                        operator.origin,
+                    )
+                }
+            }
+            SyntaxKind::Plus => self.invalid(
+                "+",
+                "two strings, two ints, or two decimals",
+                &found,
+                operator.origin,
+            ),
+            SyntaxKind::AmpAmp | SyntaxKind::PipePipe => {
+                self.invalid(&operator.text, "two bool values", &found, operator.origin)
+            }
+            SyntaxKind::EqEq | SyntaxKind::NotEq => self.invalid(
+                &operator.text,
+                "two values of the same type",
+                &found,
+                operator.origin,
+            ),
+            SyntaxKind::Less | SyntaxKind::LessEq | SyntaxKind::Greater | SyntaxKind::GreaterEq => {
+                self.invalid(
+                    &operator.text,
+                    "two strings, two ints, or two decimals",
+                    &found,
+                    operator.origin,
+                )
+            }
+            _ => None,
+        }
+    }
+
+    fn bump_budget(&mut self, origin: SourceSpan) -> Option<()> {
+        self.nodes += 1;
+        if self.nodes > MAX_EXPRESSION_NODES {
+            self.diagnostics
+                .push(Diagnostic::expression_budget_exceeded(origin));
+            None
+        } else {
+            Some(())
+        }
+    }
+
+    fn invalid<T>(
+        &mut self,
+        operator: &str,
+        expected: &str,
+        found: &str,
+        origin: SourceSpan,
+    ) -> Option<T> {
+        self.diagnostics.push(Diagnostic::invalid_expression_type(
+            operator, expected, found, origin,
+        ));
+        None
+    }
+
+    fn current(&self) -> Option<&PlanToken> {
+        self.tokens.get(self.position)
+    }
+
+    fn next_kind(&self) -> Option<SyntaxKind> {
+        self.tokens.get(self.position + 1).map(|token| token.kind)
+    }
+}
+
+impl UnaryOperator {
+    fn from_kind(kind: SyntaxKind) -> Self {
+        match kind {
+            SyntaxKind::Bang => Self::Not,
+            SyntaxKind::Minus => Self::Negate,
+            _ => unreachable!("parser exposes only supported unary operators"),
+        }
+    }
+}
+
+impl BinaryOperator {
+    fn from_kind(kind: SyntaxKind) -> Self {
+        match kind {
+            SyntaxKind::Plus => Self::Add,
+            SyntaxKind::Asterisk => Self::Multiply,
+            SyntaxKind::AmpAmp => Self::And,
+            SyntaxKind::PipePipe => Self::Or,
+            SyntaxKind::EqEq => Self::Equal,
+            SyntaxKind::NotEq => Self::NotEqual,
+            SyntaxKind::Less => Self::Less,
+            SyntaxKind::LessEq => Self::LessEqual,
+            SyntaxKind::Greater => Self::Greater,
+            SyntaxKind::GreaterEq => Self::GreaterEqual,
+            SyntaxKind::Coalesce => Self::Coalesce,
+            _ => unreachable!("parser exposes only supported binary operators"),
+        }
+    }
+}
+
+pub(super) fn type_compatible(expected: &InputType, found: &InputType) -> bool {
+    match (expected, found) {
+        (InputType::Unknown, _) | (_, InputType::Unknown) => true,
+        (InputType::List(expected), InputType::List(found)) => type_compatible(expected, found),
+        (InputType::Option(expected), InputType::Option(found)) => type_compatible(expected, found),
+        (InputType::Record(expected), InputType::Record(found)) => {
+            expected.len() == found.len()
+                && expected.iter().all(|(name, expected)| {
+                    found
+                        .get(name)
+                        .is_some_and(|found| type_compatible(expected, found))
+                })
+        }
+        _ => expected == found,
+    }
+}
+
+fn merge_compatible_types(left: &InputType, right: &InputType) -> InputType {
+    match (left, right) {
+        (InputType::Unknown, found) | (found, InputType::Unknown) => found.clone(),
+        (InputType::List(left), InputType::List(right)) => {
+            InputType::List(Box::new(merge_compatible_types(left, right)))
+        }
+        (InputType::Option(left), InputType::Option(right)) => {
+            InputType::Option(Box::new(merge_compatible_types(left, right)))
+        }
+        _ => left.clone(),
+    }
+}
+
+const fn binary_precedence(kind: SyntaxKind) -> Option<u8> {
+    match kind {
+        SyntaxKind::Coalesce => Some(0),
+        SyntaxKind::PipePipe => Some(1),
+        SyntaxKind::AmpAmp => Some(2),
+        SyntaxKind::EqEq | SyntaxKind::NotEq => Some(3),
+        SyntaxKind::Less | SyntaxKind::LessEq | SyntaxKind::Greater | SyntaxKind::GreaterEq => {
+            Some(4)
+        }
+        SyntaxKind::Plus => Some(5),
+        SyntaxKind::Asterisk => Some(6),
+        _ => None,
+    }
+}
+
+fn decode_string_literal(raw: &str, origin: SourceSpan) -> Result<String, Diagnostic> {
+    if raw.len() < 2 {
+        return Err(Diagnostic::invalid_string_escape(raw, origin));
+    }
+    let content = &raw[1..raw.len() - 1];
+    let mut text = String::new();
+    let mut cursor = 0;
+    while cursor < content.len() {
+        let character = content[cursor..]
+            .chars()
+            .next()
+            .expect("cursor is inside a non-empty string literal");
+        if character != '\\' {
+            text.push(character);
+            cursor += character.len_utf8();
+            continue;
+        }
+        let escape_start = cursor;
+        cursor += 1;
+        let Some(escaped) = content[cursor..].chars().next() else {
+            return Err(Diagnostic::invalid_string_escape(
+                "\\",
+                origin.byte_subspan(escape_start + 1, 1),
+            ));
+        };
+        let decoded = match escaped {
+            'n' => '\n',
+            'r' => '\r',
+            't' => '\t',
+            '\\' => '\\',
+            '"' => '"',
+            '\'' => '\'',
+            _ => {
+                let length = 1 + escaped.len_utf8();
+                return Err(Diagnostic::invalid_string_escape(
+                    &content[escape_start..escape_start + length],
+                    origin.byte_subspan(escape_start + 1, length),
+                ));
+            }
+        };
+        cursor += escaped.len_utf8();
+        text.push(decoded);
+    }
+    Ok(text)
+}

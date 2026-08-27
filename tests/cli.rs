@@ -1,47 +1,56 @@
 use std::error::Error;
 use std::fs;
-use std::io::Cursor;
+use std::io::{Cursor, Read};
 use std::process::Command;
 
 use ooxmlsdk::parts::wordprocessing_document::WordprocessingDocument;
 use tempfile::tempdir;
 use zip::ZipArchive;
 
-const TEST_PNG: &[u8] = include_bytes!("assets/pixel.png");
-
 #[test]
-fn compiles_a_file_with_default_output_and_asset_root() -> Result<(), Box<dyn Error>> {
+fn cli_reads_parameter_json_and_emits_schema_valid_specialized_docx() -> Result<(), Box<dyn Error>>
+{
     let directory = tempdir()?;
-    let input = directory.path().join("report.wdoc");
-    let output = directory.path().join("report.docx");
-    fs::write(directory.path().join("pixel.png"), TEST_PNG)?;
+    let source_path = directory.path().join("letter.wdsl");
+    let params_path = directory.path().join("customer.json");
+    let output_path = directory.path().join("letter.docx");
     fs::write(
-        &input,
+        &source_path,
         concat!(
-            "metadata { title: \"CLI report\", language: \"en-US\" }\n",
-            "image(source: \"pixel.png\", size: (width: 1in, height: 1in), alt: \"Pixel\")\n",
+            "params { customer: string, approved: bool }\n",
+            "document {\n",
+            "  if params.approved { paragraph [Hello {{ params.customer }}] }\n",
+            "  else { paragraph [Rejected] }\n",
+            "}\n",
         ),
     )?;
+    fs::write(&params_path, r#"{"customer":"CLI & JSON","approved":true}"#)?;
 
-    let result = Command::new(env!("CARGO_BIN_EXE_word-dsl"))
-        .arg(&input)
+    let output = Command::new(env!("CARGO_BIN_EXE_word-dsl"))
+        .arg(&source_path)
+        .arg("--params")
+        .arg(&params_path)
+        .arg("--output")
+        .arg(&output_path)
         .arg("--color")
         .arg("never")
         .output()?;
     assert!(
-        result.status.success(),
-        "CLI failed: {}",
-        String::from_utf8_lossy(&result.stderr)
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
     );
-    assert_eq!(
-        String::from_utf8(result.stdout)?,
-        format!("wrote {}\n", output.display())
-    );
+    assert!(String::from_utf8_lossy(&output.stdout).contains("wrote"));
 
-    let bytes = fs::read(output)?;
-    let mut archive = ZipArchive::new(Cursor::new(bytes.clone()))?;
-    assert!(archive.by_name("word/media/image1.png").is_ok());
+    let bytes = fs::read(&output_path)?;
+    let mut archive = ZipArchive::new(Cursor::new(bytes.as_slice()))?;
+    let mut xml = String::new();
+    archive
+        .by_name("word/document.xml")?
+        .read_to_string(&mut xml)?;
     drop(archive);
+    assert!(xml.contains("<w:t>Hello CLI &amp; JSON</w:t>"));
+    assert!(!xml.contains("Rejected"));
 
     let mut document = WordprocessingDocument::new(Cursor::new(bytes))?;
     let validation_errors = document.validate()?;
@@ -53,33 +62,96 @@ fn compiles_a_file_with_default_output_and_asset_root() -> Result<(), Box<dyn Er
 }
 
 #[test]
-fn diagnostics_leave_an_existing_output_untouched() -> Result<(), Box<dyn Error>> {
+fn cli_parameter_file_failure_does_not_create_output() -> Result<(), Box<dyn Error>> {
     let directory = tempdir()?;
-    let input = directory.path().join("invalid.wdoc");
-    let output = directory.path().join("protected.docx");
-    let sentinel = b"existing output must survive";
+    let source_path = directory.path().join("letter.wdsl");
+    let params_path = directory.path().join("invalid.json");
+    let output_path = directory.path().join("letter.docx");
     fs::write(
-        &input,
-        "metadata {\n  language: \"not_a_tag\"\n}\nparagraph [Must not emit]\n",
+        &source_path,
+        "params { customer: string }\nparagraph [{{ params.customer }}]\n",
     )?;
-    fs::write(&output, sentinel)?;
+    fs::write(&params_path, r#"{"customer":["unsupported"]}"#)?;
 
-    let result = Command::new(env!("CARGO_BIN_EXE_word-dsl"))
-        .arg(&input)
+    let output = Command::new(env!("CARGO_BIN_EXE_word-dsl"))
+        .arg(&source_path)
+        .arg("--params")
+        .arg(&params_path)
         .arg("--output")
-        .arg(&output)
+        .arg(&output_path)
         .arg("--color")
         .arg("never")
         .output()?;
-    assert_eq!(result.status.code(), Some(1));
-    assert!(result.stdout.is_empty());
-    let stderr = String::from_utf8(result.stderr)?;
-    assert!(stderr.contains("error[WD1142]"), "{stderr}");
+    assert!(!output.status.success());
     assert!(
-        stderr.contains(input.to_string_lossy().as_ref()),
-        "{stderr}"
+        String::from_utf8_lossy(&output.stderr)
+            .contains("parameter `customer` requires string, found list")
     );
-    assert!(stderr.contains("language: \"not_a_tag\""), "{stderr}");
-    assert_eq!(fs::read(output)?, sentinel);
+    assert!(!output_path.exists());
+    Ok(())
+}
+
+#[test]
+fn cli_emits_deterministic_schema_valid_page_and_column_layout() -> Result<(), Box<dyn Error>> {
+    let directory = tempdir()?;
+    let source_path = directory.path().join("layout.wdsl");
+    let first_path = directory.path().join("first.docx");
+    let second_path = directory.path().join("second.docx");
+    fs::write(
+        &source_path,
+        concat!(
+            "section(\n",
+            "  page: (\n",
+            "    size: a4,\n",
+            "    orientation: landscape,\n",
+            "    margin: (top: 20mm, right: 21mm, bottom: 22mm, left: 23mm),\n",
+            "    header_distance: 12mm,\n",
+            "    footer_distance: 13mm,\n",
+            "    gutter: 5mm,\n",
+            "    mirror_margins: true,\n",
+            "  ),\n",
+            "  columns: (count: 3, spacing: 12mm, separator: false),\n",
+            ") { paragraph [CLI layout] }\n",
+        ),
+    )?;
+
+    for output_path in [&first_path, &second_path] {
+        let output = Command::new(env!("CARGO_BIN_EXE_word-dsl"))
+            .arg(&source_path)
+            .arg("--output")
+            .arg(output_path)
+            .arg("--color")
+            .arg("never")
+            .output()?;
+        assert!(
+            output.status.success(),
+            "stderr: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    let first_bytes = fs::read(&first_path)?;
+    let second_bytes = fs::read(&second_path)?;
+    assert_eq!(first_bytes, second_bytes);
+    let mut archive = ZipArchive::new(Cursor::new(first_bytes.as_slice()))?;
+    let mut xml = String::new();
+    archive
+        .by_name("word/document.xml")?
+        .read_to_string(&mut xml)?;
+    drop(archive);
+    assert!(xml.contains(concat!(
+        "<w:pgSz w:w=\"16838\" w:h=\"11906\" w:orient=\"landscape\"/>",
+        "<w:pgMar w:top=\"1134\" w:right=\"1191\" w:bottom=\"1247\" ",
+        "w:left=\"1304\" w:header=\"680\" w:footer=\"737\" w:gutter=\"283\"/>",
+        "<w:mirrorMargins/>",
+        "<w:cols w:num=\"3\" w:space=\"680\" w:sep=\"0\"/>",
+    )));
+
+    let mut document = WordprocessingDocument::new(Cursor::new(first_bytes))?;
+    let validation_errors = document.validate()?;
+    assert!(
+        validation_errors.is_empty(),
+        "OOXML validation errors: {validation_errors:#?}"
+    );
     Ok(())
 }

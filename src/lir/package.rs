@@ -1,6 +1,8 @@
 use super::*;
 
+mod part;
 mod relationship;
+pub(crate) use part::{ContentType, Part, PartBody, PartKind, PartName, WordCustomXmlProperties};
 pub(crate) use relationship::{Relationship, RelationshipSource, RelationshipTarget};
 const MAIN_DOCUMENT_NAME: PartName = PartName::new("/word/document.xml", "word/document.xml");
 const MAIN_DOCUMENT_CONTENT_TYPE: ContentType = ContentType::new(
@@ -22,6 +24,23 @@ const SETTINGS_CONTENT_TYPE: ContentType =
 const CORE_PROPERTIES_NAME: PartName = PartName::new("/docProps/core.xml", "docProps/core.xml");
 const CORE_PROPERTIES_CONTENT_TYPE: ContentType =
     ContentType::new("application/vnd.openxmlformats-package.core-properties+xml");
+const HEADER_CONTENT_TYPE: ContentType =
+    ContentType::new("application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml");
+const FOOTER_CONTENT_TYPE: ContentType =
+    ContentType::new("application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml");
+const FOOTNOTES_NAME: PartName = PartName::new("/word/footnotes.xml", "word/footnotes.xml");
+const FOOTNOTES_CONTENT_TYPE: ContentType = ContentType::new(
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.footnotes+xml",
+);
+const ENDNOTES_NAME: PartName = PartName::new("/word/endnotes.xml", "word/endnotes.xml");
+const ENDNOTES_CONTENT_TYPE: ContentType =
+    ContentType::new("application/vnd.openxmlformats-officedocument.wordprocessingml.endnotes+xml");
+const COMMENTS_NAME: PartName = PartName::new("/word/comments.xml", "word/comments.xml");
+const COMMENTS_CONTENT_TYPE: ContentType =
+    ContentType::new("application/vnd.openxmlformats-officedocument.wordprocessingml.comments+xml");
+const CUSTOM_XML_ITEM_CONTENT_TYPE: ContentType = ContentType::new("application/xml");
+const CUSTOM_XML_PROPERTIES_CONTENT_TYPE: ContentType =
+    ContentType::new("application/vnd.openxmlformats-officedocument.customXmlProperties+xml");
 
 pub(crate) struct SourcePackageParts {
     pub(crate) document: WordDocument,
@@ -30,7 +49,19 @@ pub(crate) struct SourcePackageParts {
     pub(crate) numbering: Option<WordNumbering>,
     pub(crate) settings: Option<WordSettings>,
     pub(crate) core_properties: Option<CoreProperties>,
+    pub(crate) footnotes: Option<WordNotes>,
+    pub(crate) endnotes: Option<WordNotes>,
+    pub(crate) comments: Option<WordComments>,
+    pub(crate) header_footers: Vec<HeaderFooterPart>,
     pub(crate) images: Vec<WordImage>,
+    pub(crate) custom_xml: Vec<WordCustomXmlStore>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct ImageRelationshipId {
+    source: PartId,
+    image: ImageHandle,
+    relationship_id: u32,
 }
 
 /// A complete, validated plan for one minimal Word Transitional package.
@@ -38,7 +69,9 @@ pub(crate) struct SourcePackageParts {
 pub struct PackagePlan {
     parts: Vec<Part>,
     relationships: Vec<Relationship>,
-    image_relationship_ids: Vec<u32>,
+    header_footer_relationship_ids: Vec<u32>,
+    image_relationship_ids: Vec<ImageRelationshipId>,
+    custom_xml_item_part_ids: Vec<PartId>,
     origin: Option<PackageSourceOrigin>,
 }
 
@@ -50,7 +83,9 @@ impl PackagePlan {
             parts: vec![Part::main_document(document)],
             relationships: vec![Relationship::office_document(document_id)],
             origin: None,
+            header_footer_relationship_ids: Vec::new(),
             image_relationship_ids: Vec::new(),
+            custom_xml_item_part_ids: Vec::new(),
         }
     }
 
@@ -66,12 +101,21 @@ impl PackagePlan {
             numbering,
             settings,
             core_properties,
+            header_footers,
+            footnotes,
+            endnotes,
+            comments,
             images,
+            custom_xml,
         } = source;
+        let document_images: Vec<_> = document.image_handles().collect();
+        let header_footer_images: Vec<Vec<_>> = header_footers
+            .iter()
+            .map(|part| part.image_handles().collect())
+            .collect();
         let document_id = PartId::from_index(0);
         let mut parts = vec![Part::main_document(document)];
         let mut relationships = vec![Relationship::office_document(document_id)];
-        let mut image_relationship_ids = Vec::with_capacity(images.len());
         if let Some(theme) = theme {
             let theme_id = PartId::from_index(parts.len() as u32);
             parts.push(Part::theme(theme));
@@ -97,9 +141,37 @@ impl PackagePlan {
             parts.push(Part::core_properties(core_properties));
             relationships.push(Relationship::core_properties(core_properties_id));
         }
-        for (index, image) in images.into_iter().enumerate() {
-            let image_id = PartId::from_index(parts.len() as u32);
-            parts.push(Part::image(index, image));
+        let mut auxiliary_story_image_uses = Vec::new();
+        if let Some(footnotes) = footnotes {
+            debug_assert_eq!(footnotes.kind(), WordNoteKind::Footnote);
+            let images = footnotes.image_handles().collect();
+            let footnotes_id = PartId::from_index(parts.len() as u32);
+            parts.push(Part::footnotes(footnotes));
+            relationships.push(Relationship::footnotes(document_id, footnotes_id));
+            auxiliary_story_image_uses.push((footnotes_id, images));
+        }
+        if let Some(endnotes) = endnotes {
+            debug_assert_eq!(endnotes.kind(), WordNoteKind::Endnote);
+            let images = endnotes.image_handles().collect();
+            let endnotes_id = PartId::from_index(parts.len() as u32);
+            parts.push(Part::endnotes(endnotes));
+            relationships.push(Relationship::endnotes(document_id, endnotes_id));
+            auxiliary_story_image_uses.push((endnotes_id, images));
+        }
+        if let Some(comments) = comments {
+            let images = comments.image_handles().collect();
+            let comments_id = PartId::from_index(parts.len() as u32);
+            parts.push(Part::comments(comments));
+            relationships.push(Relationship::comments(document_id, comments_id));
+            auxiliary_story_image_uses.push((comments_id, images));
+        }
+
+        let mut header_count = 0;
+        let mut footer_count = 0;
+        let mut header_footer_part_ids = Vec::with_capacity(header_footers.len());
+        let mut header_footer_relationship_ids = Vec::with_capacity(header_footers.len());
+        for part in header_footers {
+            let part_id = PartId::from_index(parts.len() as u32);
             let relationship_id = relationships
                 .iter()
                 .filter(|relationship| {
@@ -107,13 +179,78 @@ impl PackagePlan {
                 })
                 .count() as u32
                 + 1;
-            relationships.push(Relationship::image(document_id, image_id));
-            image_relationship_ids.push(relationship_id);
+            match part.kind() {
+                HeaderFooterKind::Header => {
+                    relationships.push(Relationship::header(document_id, part_id));
+                    parts.push(Part::header(header_count, part));
+                    header_count += 1;
+                }
+                HeaderFooterKind::Footer => {
+                    relationships.push(Relationship::footer(document_id, part_id));
+                    parts.push(Part::footer(footer_count, part));
+                    footer_count += 1;
+                }
+            }
+            header_footer_part_ids.push(part_id);
+            header_footer_relationship_ids.push(relationship_id);
+        }
+
+        let mut image_part_ids = Vec::with_capacity(images.len());
+        for (index, image) in images.into_iter().enumerate() {
+            let image_id = PartId::from_index(parts.len() as u32);
+            parts.push(Part::image(index, image));
+            image_part_ids.push(image_id);
+        }
+        let mut custom_xml_item_part_ids = Vec::with_capacity(custom_xml.len());
+        for (index, store) in custom_xml.into_iter().enumerate() {
+            let item_id = store.item_id().to_owned();
+            let schema_refs = store.schema_refs().to_vec();
+            let item_part_id = PartId::from_index(parts.len() as u32);
+            parts.push(Part::custom_xml_item(index, store));
+            relationships.push(Relationship::custom_xml(document_id, item_part_id));
+            custom_xml_item_part_ids.push(item_part_id);
+            let properties_part_id = PartId::from_index(parts.len() as u32);
+            parts.push(Part::custom_xml_properties(index, item_id, schema_refs));
+            relationships.push(Relationship::custom_xml_properties(
+                item_part_id,
+                properties_part_id,
+            ));
+        }
+        let mut image_relationship_ids = Vec::new();
+        let uses = std::iter::once((document_id, document_images))
+            .chain(header_footer_part_ids.into_iter().zip(header_footer_images))
+            .chain(auxiliary_story_image_uses);
+        for (source, image_handles) in uses {
+            for image in image_handles {
+                if image_relationship_ids
+                    .iter()
+                    .any(|entry: &ImageRelationshipId| {
+                        entry.source == source && entry.image == image
+                    })
+                {
+                    continue;
+                }
+                let relationship_id = relationships
+                    .iter()
+                    .filter(|relationship| {
+                        relationship.source() == RelationshipSource::Part(source)
+                    })
+                    .count() as u32
+                    + 1;
+                relationships.push(Relationship::image(source, image_part_ids[image.index()]));
+                image_relationship_ids.push(ImageRelationshipId {
+                    source,
+                    image,
+                    relationship_id,
+                });
+            }
         }
         Self {
             parts,
             relationships,
+            header_footer_relationship_ids,
             image_relationship_ids,
+            custom_xml_item_part_ids,
             origin: Some(PackageSourceOrigin {
                 span: origin,
                 syntax,
@@ -157,8 +294,29 @@ impl PackagePlan {
         &self.parts[id.index()]
     }
 
-    pub(crate) fn image_relationship_id(&self, image: ImageHandle) -> u32 {
-        self.image_relationship_ids[image.index()]
+    pub(crate) const fn main_document_id(&self) -> PartId {
+        PartId::from_index(0)
+    }
+
+    pub(crate) fn header_footer_relationship_id(&self, handle: HeaderFooterHandle) -> u32 {
+        self.header_footer_relationship_ids[handle.index()]
+    }
+
+    pub(crate) fn image_relationship_id(&self, source: PartId, image: ImageHandle) -> u32 {
+        self.image_relationship_ids
+            .iter()
+            .find(|entry| entry.source == source && entry.image == image)
+            .expect("every emitted image must have a relationship from its owning story")
+            .relationship_id
+    }
+
+    /// Returns the item GUID of the custom XML store at the given handle.
+    pub(crate) fn custom_xml_item_id(&self, handle: WordCustomXmlStoreHandle) -> &str {
+        let part = &self.parts[self.custom_xml_item_part_ids[handle.index()].index()];
+        match part.body() {
+            PartBody::CustomXmlItem(store) => store.item_id(),
+            _ => unreachable!("custom XML handles reference item parts"),
+        }
     }
 }
 
@@ -179,214 +337,4 @@ impl PartId {
     const fn index(self) -> usize {
         self.0 as usize
     }
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum PartKind {
-    MainDocument,
-    Styles,
-    Theme,
-    Numbering,
-    Image,
-    Settings,
-    CoreProperties,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct PartName {
-    opc_name: Cow<'static, str>,
-    zip_name: Cow<'static, str>,
-}
-
-impl PartName {
-    const fn new(opc_name: &'static str, zip_name: &'static str) -> Self {
-        Self {
-            opc_name: Cow::Borrowed(opc_name),
-            zip_name: Cow::Borrowed(zip_name),
-        }
-    }
-
-    fn image(index: usize, extension: &str) -> Self {
-        let number = index + 1;
-        Self {
-            opc_name: Cow::Owned(format!("/word/media/image{number}.{extension}")),
-            zip_name: Cow::Owned(format!("word/media/image{number}.{extension}")),
-        }
-    }
-
-    pub(crate) fn as_str(&self) -> &str {
-        self.opc_name.as_ref()
-    }
-
-    pub(crate) fn zip_name(&self) -> &str {
-        self.zip_name.as_ref()
-    }
-
-    pub(crate) fn relationships_zip_name(&self) -> String {
-        let (directory, file_name) = self
-            .zip_name()
-            .rsplit_once('/')
-            .unwrap_or(("", self.zip_name()));
-        if directory.is_empty() {
-            format!("_rels/{file_name}.rels")
-        } else {
-            format!("{directory}/_rels/{file_name}.rels")
-        }
-    }
-
-    pub(crate) fn relative_target_from(&self, source: &Self) -> String {
-        let source_directory = source
-            .zip_name()
-            .rsplit_once('/')
-            .map_or("", |(directory, _)| directory);
-        let mut common_depth = 0;
-        for (source_component, target_component) in source_directory
-            .split('/')
-            .filter(|component| !component.is_empty())
-            .zip(
-                self.zip_name()
-                    .split('/')
-                    .filter(|component| !component.is_empty()),
-            )
-        {
-            if source_component != target_component {
-                break;
-            }
-            common_depth += 1;
-        }
-
-        let source_depth = source_directory
-            .split('/')
-            .filter(|component| !component.is_empty())
-            .count();
-        let mut relative = String::new();
-        for _ in common_depth..source_depth {
-            relative.push_str("../");
-        }
-        for (index, component) in self
-            .zip_name()
-            .split('/')
-            .filter(|component| !component.is_empty())
-            .skip(common_depth)
-            .enumerate()
-        {
-            if index > 0 {
-                relative.push('/');
-            }
-            relative.push_str(component);
-        }
-        relative
-    }
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) struct ContentType(&'static str);
-
-impl ContentType {
-    const fn new(value: &'static str) -> Self {
-        Self(value)
-    }
-
-    pub(crate) const fn as_str(self) -> &'static str {
-        self.0
-    }
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct Part {
-    kind: PartKind,
-    name: PartName,
-    content_type: ContentType,
-    body: PartBody,
-}
-
-impl Part {
-    fn main_document(document: WordDocument) -> Self {
-        Self {
-            kind: PartKind::MainDocument,
-            name: MAIN_DOCUMENT_NAME,
-            content_type: MAIN_DOCUMENT_CONTENT_TYPE,
-            body: PartBody::MainDocument(document),
-        }
-    }
-
-    fn styles(styles: WordStyles) -> Self {
-        Self {
-            kind: PartKind::Styles,
-            name: STYLES_NAME,
-            content_type: STYLES_CONTENT_TYPE,
-            body: PartBody::Styles(styles),
-        }
-    }
-    fn theme(theme: WordTheme) -> Self {
-        Self {
-            kind: PartKind::Theme,
-            name: THEME_NAME,
-            content_type: THEME_CONTENT_TYPE,
-            body: PartBody::Theme(theme),
-        }
-    }
-
-    fn numbering(numbering: WordNumbering) -> Self {
-        Self {
-            kind: PartKind::Numbering,
-            name: NUMBERING_NAME,
-            content_type: NUMBERING_CONTENT_TYPE,
-            body: PartBody::Numbering(numbering),
-        }
-    }
-
-    fn settings(settings: WordSettings) -> Self {
-        Self {
-            kind: PartKind::Settings,
-            name: SETTINGS_NAME,
-            content_type: SETTINGS_CONTENT_TYPE,
-            body: PartBody::Settings(settings),
-        }
-    }
-    fn core_properties(core_properties: CoreProperties) -> Self {
-        Self {
-            kind: PartKind::CoreProperties,
-            name: CORE_PROPERTIES_NAME,
-            content_type: CORE_PROPERTIES_CONTENT_TYPE,
-            body: PartBody::CoreProperties(core_properties),
-        }
-    }
-
-    fn image(index: usize, image: WordImage) -> Self {
-        let extension = image.format().extension();
-        Self {
-            kind: PartKind::Image,
-            name: PartName::image(index, extension),
-            content_type: ContentType::new(image.format().content_type()),
-            body: PartBody::Image(image),
-        }
-    }
-
-    pub(crate) const fn kind(&self) -> PartKind {
-        self.kind
-    }
-
-    pub(crate) const fn name(&self) -> &PartName {
-        &self.name
-    }
-
-    pub(crate) const fn content_type(&self) -> ContentType {
-        self.content_type
-    }
-
-    pub(crate) const fn body(&self) -> &PartBody {
-        &self.body
-    }
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) enum PartBody {
-    MainDocument(WordDocument),
-    Styles(WordStyles),
-    Theme(WordTheme),
-    Numbering(WordNumbering),
-    Image(WordImage),
-    Settings(WordSettings),
-    CoreProperties(CoreProperties),
 }

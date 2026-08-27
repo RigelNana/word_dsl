@@ -7,8 +7,19 @@ mod expression;
 mod inline;
 
 pub(crate) use blocks::{
-    Block, Document, Heading, Image, ListBlock, Paragraph, Section, Table, Toc,
+    Block, BlockCall, BlockContentControl, Document, ForBlock, HeaderFooter, Heading, IfBlock,
+    Image, ListBlock, MatchBlock, Paragraph, Section, Table, TableCell, TableItem, TableRowItem,
+    Textbox, Toc,
 };
-pub(crate) use declarations::{Metadata, Style, Theme};
-pub(crate) use expression::{Expression, NamedArgument};
-pub(crate) use inline::{FieldInterpolation, Inline, InlineSequence, ProseParagraph};
+pub(crate) use declarations::{
+    CallableParameter, ComponentDeclaration, ComponentKind, DataStore, EnumDeclaration,
+    FunctionDeclaration, LetDeclaration, Metadata, ParamType, Params, Style, Theme,
+};
+pub(crate) use expression::{
+    CallExpression, Expression, ListComprehension, MatchArm, MatchPattern, NamedArgument,
+    RecordExpression,
+};
+pub(crate) use inline::{
+    Bookmark, Comment, FieldInterpolation, Inline, InlineContentControl, InlineSequence, Note,
+    ProseParagraph, Revision, Span, ValueInterpolation,
+};

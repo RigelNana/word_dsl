@@ -3,7 +3,8 @@ use crate::source::{
 };
 
 use super::{
-    InlineSequence, Metadata, ParagraphFormat, ParagraphStyleId, StyleCatalog, Table,
+    BlockContentControl, BookmarkCatalog, CommentCatalog, HeaderFooterRegion, InlineSequence,
+    Metadata, NoteCatalog, ParagraphFormat, ParagraphStyleId, RevisionCatalog, StyleCatalog, Table,
     TableOfContentsIntent, TextFragment, Theme,
 };
 
@@ -12,54 +13,67 @@ pub(crate) struct Document {
     theme: Option<Theme>,
     styles: StyleCatalog,
     sections: Vec<Section>,
+    notes: NoteCatalog,
+    bookmarks: BookmarkCatalog,
+    comments: CommentCatalog,
+    revisions: RevisionCatalog,
+    custom_xml: super::CustomXmlCatalog,
     origin: SourceSpan,
     syntax: DocumentSyntaxOrigin,
 }
 
+pub(crate) struct DocumentParts {
+    pub(crate) metadata: Option<Metadata>,
+    pub(crate) theme: Option<Theme>,
+    pub(crate) styles: StyleCatalog,
+    pub(crate) sections: Vec<Section>,
+    pub(crate) notes: NoteCatalog,
+    pub(crate) bookmarks: BookmarkCatalog,
+    pub(crate) comments: CommentCatalog,
+    pub(crate) revisions: RevisionCatalog,
+    pub(crate) custom_xml: super::CustomXmlCatalog,
+    pub(crate) origin: SourceSpan,
+    pub(crate) syntax: DocumentSyntaxOrigin,
+}
+
 impl Document {
-    pub(crate) const fn new(
-        metadata: Option<Metadata>,
-        theme: Option<Theme>,
-        styles: StyleCatalog,
-        sections: Vec<Section>,
-        origin: SourceSpan,
-        syntax: DocumentSyntaxOrigin,
-    ) -> Self {
+    pub(crate) fn new(parts: DocumentParts) -> Self {
         Self {
-            metadata,
-            theme,
-            styles,
-            sections,
-            origin,
-            syntax,
+            metadata: parts.metadata,
+            theme: parts.theme,
+            styles: parts.styles,
+            sections: parts.sections,
+            notes: parts.notes,
+            bookmarks: parts.bookmarks,
+            comments: parts.comments,
+            revisions: parts.revisions,
+            custom_xml: parts.custom_xml,
+            origin: parts.origin,
+            syntax: parts.syntax,
         }
     }
 
-    pub(crate) fn into_parts(
-        self,
-    ) -> (
-        Vec<Section>,
-        Option<Metadata>,
-        Option<Theme>,
-        StyleCatalog,
-        SourceSpan,
-        DocumentSyntaxOrigin,
-    ) {
-        (
-            self.sections,
-            self.metadata,
-            self.theme,
-            self.styles,
-            self.origin,
-            self.syntax,
-        )
+    pub(crate) fn into_parts(self) -> DocumentParts {
+        DocumentParts {
+            metadata: self.metadata,
+            theme: self.theme,
+            styles: self.styles,
+            sections: self.sections,
+            notes: self.notes,
+            bookmarks: self.bookmarks,
+            comments: self.comments,
+            revisions: self.revisions,
+            custom_xml: self.custom_xml,
+            origin: self.origin,
+            syntax: self.syntax,
+        }
     }
 }
 
 pub(crate) struct Section {
     blocks: Vec<Block>,
-    page: Option<PageSetup>,
-    columns: Option<ColumnCount>,
+    regions: Vec<HeaderFooterRegion>,
+    format: SectionFormat,
     explicit: bool,
     origin: SourceSpan,
 }
@@ -68,8 +82,8 @@ impl Section {
     pub(crate) const fn implicit(blocks: Vec<Block>, origin: SourceSpan) -> Self {
         Self {
             blocks,
-            page: None,
-            columns: None,
+            regions: Vec::new(),
+            format: SectionFormat::empty(),
             explicit: false,
             origin,
         }
@@ -77,14 +91,14 @@ impl Section {
 
     pub(crate) const fn explicit(
         blocks: Vec<Block>,
-        page: Option<PageSetup>,
-        columns: Option<ColumnCount>,
+        regions: Vec<HeaderFooterRegion>,
+        format: SectionFormat,
         origin: SourceSpan,
     ) -> Self {
         Self {
             blocks,
-            page,
-            columns,
+            regions,
+            format,
             explicit: true,
             origin,
         }
@@ -94,39 +108,242 @@ impl Section {
         self,
     ) -> (
         Vec<Block>,
-        Option<PageSetup>,
-        Option<ColumnCount>,
+        Vec<HeaderFooterRegion>,
+        SectionFormat,
         bool,
         SourceSpan,
     ) {
         (
             self.blocks,
-            self.page,
-            self.columns,
+            self.regions,
+            self.format,
             self.explicit,
             self.origin,
         )
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) struct SectionFormat {
+    page: Option<PageSetup>,
+    columns: Option<ColumnLayout>,
+    line_numbering: Option<LineNumbering>,
+}
+
+impl SectionFormat {
+    pub(crate) const fn empty() -> Self {
+        Self {
+            page: None,
+            columns: None,
+            line_numbering: None,
+        }
+    }
+
+    pub(crate) const fn new(
+        page: Option<PageSetup>,
+        columns: Option<ColumnLayout>,
+        line_numbering: Option<LineNumbering>,
+    ) -> Self {
+        Self {
+            page,
+            columns,
+            line_numbering,
+        }
+    }
+
+    pub(crate) const fn into_parts(
+        self,
+    ) -> (
+        Option<PageSetup>,
+        Option<ColumnLayout>,
+        Option<LineNumbering>,
+    ) {
+        (self.page, self.columns, self.line_numbering)
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum PageSizePreset {
+    A3,
     A4,
+    A5,
+    Letter,
+    Legal,
+    Tabloid,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum PageSize {
+    Preset(PageSizePreset),
+    Custom { width: Length, height: Length },
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum PageOrientation {
+    Portrait,
+    Landscape,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct PageMargins {
+    top: Length,
+    right: Length,
+    bottom: Length,
+    left: Length,
+}
+
+impl PageMargins {
+    pub(crate) const fn uniform(value: Length) -> Self {
+        Self {
+            top: value,
+            right: value,
+            bottom: value,
+            left: value,
+        }
+    }
+
+    pub(crate) const fn new(top: Length, right: Length, bottom: Length, left: Length) -> Self {
+        Self {
+            top,
+            right,
+            bottom,
+            left,
+        }
+    }
+
+    pub(crate) const fn into_parts(self) -> (Length, Length, Length, Length) {
+        (self.top, self.right, self.bottom, self.left)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum LineNumberRestart {
+    Continuous,
+    Page,
+    Section,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct LineNumberCountBy(u16);
+
+impl LineNumberCountBy {
+    pub(crate) const fn new(value: u16) -> Option<Self> {
+        if value >= 1 && value <= 100 {
+            Some(Self(value))
+        } else {
+            None
+        }
+    }
+
+    pub(crate) const fn value(self) -> u16 {
+        self.0
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct LineNumberStart(u16);
+
+impl LineNumberStart {
+    pub(crate) const fn new(value: u16) -> Option<Self> {
+        if value <= 32767 {
+            Some(Self(value))
+        } else {
+            None
+        }
+    }
+
+    pub(crate) const fn value(self) -> u16 {
+        self.0
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct LineNumbering {
+    count_by: LineNumberCountBy,
+    start: LineNumberStart,
+    restart: LineNumberRestart,
+    distance: Option<Length>,
+}
+
+impl LineNumbering {
+    pub(crate) const fn new(
+        count_by: LineNumberCountBy,
+        start: LineNumberStart,
+        restart: LineNumberRestart,
+        distance: Option<Length>,
+    ) -> Self {
+        Self {
+            count_by,
+            start,
+            restart,
+            distance,
+        }
+    }
+
+    pub(crate) const fn into_parts(
+        self,
+    ) -> (
+        LineNumberCountBy,
+        LineNumberStart,
+        LineNumberRestart,
+        Option<Length>,
+    ) {
+        (self.count_by, self.start, self.restart, self.distance)
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct PageSetup {
-    size: PageSizePreset,
-    margin: Length,
+    size: PageSize,
+    orientation: Option<PageOrientation>,
+    margins: PageMargins,
+    header_distance: Length,
+    footer_distance: Length,
+    gutter: Length,
+    mirror_margins: Option<bool>,
+}
+
+pub(crate) struct PageSetupParts {
+    pub(crate) size: PageSize,
+    pub(crate) orientation: Option<PageOrientation>,
+    pub(crate) margins: PageMargins,
+    pub(crate) header_distance: Length,
+    pub(crate) footer_distance: Length,
+    pub(crate) gutter: Length,
+    pub(crate) mirror_margins: Option<bool>,
 }
 
 impl PageSetup {
-    pub(crate) const fn new(size: PageSizePreset, margin: Length) -> Self {
-        Self { size, margin }
+    pub(crate) const fn new(
+        size: PageSize,
+        orientation: Option<PageOrientation>,
+        margins: PageMargins,
+        header_distance: Length,
+        footer_distance: Length,
+        gutter: Length,
+        mirror_margins: Option<bool>,
+    ) -> Self {
+        Self {
+            size,
+            orientation,
+            margins,
+            header_distance,
+            footer_distance,
+            gutter,
+            mirror_margins,
+        }
     }
 
-    pub(crate) const fn into_parts(self) -> (PageSizePreset, Length) {
-        (self.size, self.margin)
+    pub(crate) const fn into_parts(self) -> PageSetupParts {
+        PageSetupParts {
+            size: self.size,
+            orientation: self.orientation,
+            margins: self.margins,
+            header_distance: self.header_distance,
+            footer_distance: self.footer_distance,
+            gutter: self.gutter,
+            mirror_margins: self.mirror_margins,
+        }
     }
 }
 
@@ -135,7 +352,11 @@ pub(crate) struct ColumnCount(u16);
 
 impl ColumnCount {
     pub(crate) const fn new(value: u16) -> Option<Self> {
-        if value > 0 { Some(Self(value)) } else { None }
+        if value >= 1 && value <= 45 {
+            Some(Self(value))
+        } else {
+            None
+        }
     }
 
     pub(crate) const fn value(self) -> u16 {
@@ -143,13 +364,49 @@ impl ColumnCount {
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct ColumnLayout {
+    count: ColumnCount,
+    spacing: Option<Length>,
+    separator: Option<bool>,
+}
+
+impl ColumnLayout {
+    pub(crate) const fn count_only(count: ColumnCount) -> Self {
+        Self {
+            count,
+            spacing: None,
+            separator: None,
+        }
+    }
+
+    pub(crate) const fn new(
+        count: ColumnCount,
+        spacing: Option<Length>,
+        separator: Option<bool>,
+    ) -> Self {
+        Self {
+            count,
+            spacing,
+            separator,
+        }
+    }
+
+    pub(crate) const fn into_parts(self) -> (ColumnCount, Option<Length>, Option<bool>) {
+        (self.count, self.spacing, self.separator)
+    }
+}
+
+#[allow(clippy::large_enum_variant)]
 pub(crate) enum Block {
     Paragraph(Paragraph),
     Heading(Heading),
     List(ListBlock),
     Table(Table),
     Image(Image),
+    Textbox(Textbox),
     TableOfContents(TableOfContentsIntent),
+    ContentControl(BlockContentControl),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -313,6 +570,184 @@ impl Image {
             self.width,
             self.height,
             self.alt_text,
+            self.origin,
+        )
+    }
+}
+
+/// A signed absolute length: a negative flag plus a positive magnitude.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct SignedLength {
+    negative: bool,
+    length: Length,
+}
+
+impl SignedLength {
+    pub(crate) const fn new(negative: bool, length: Length) -> Self {
+        Self { negative, length }
+    }
+
+    pub(crate) const fn into_parts(self) -> (bool, Length) {
+        (self.negative, self.length)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum TextboxHorizontalRelativeTo {
+    Page,
+    Margin,
+    Column,
+    Character,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum TextboxVerticalRelativeTo {
+    Page,
+    Margin,
+    Paragraph,
+    Line,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum TextboxWrap {
+    None,
+    Square,
+    Tight,
+    Through,
+    TopAndBottom,
+    BehindText,
+    InFrontOfText,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct TextboxMargins {
+    top: Length,
+    right: Length,
+    bottom: Length,
+    left: Length,
+}
+
+impl TextboxMargins {
+    pub(crate) const fn new(top: Length, right: Length, bottom: Length, left: Length) -> Self {
+        Self {
+            top,
+            right,
+            bottom,
+            left,
+        }
+    }
+
+    pub(crate) const fn into_parts(self) -> (Length, Length, Length, Length) {
+        (self.top, self.right, self.bottom, self.left)
+    }
+}
+
+pub(crate) struct Textbox {
+    width: Length,
+    height: Length,
+    x: SignedLength,
+    y: SignedLength,
+    horizontal_relative_to: TextboxHorizontalRelativeTo,
+    vertical_relative_to: TextboxVerticalRelativeTo,
+    wrap: TextboxWrap,
+    margins: Option<TextboxMargins>,
+    wrap_margins: TextboxMargins,
+    z_index: u32,
+    allow_overlap: bool,
+    lock_anchor: bool,
+    lock_position: bool,
+    lock_size: bool,
+    visible: bool,
+    name: Option<String>,
+    blocks: Vec<Block>,
+    origin: SourceSpan,
+}
+
+impl Textbox {
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) const fn new(
+        width: Length,
+        height: Length,
+        x: SignedLength,
+        y: SignedLength,
+        horizontal_relative_to: TextboxHorizontalRelativeTo,
+        vertical_relative_to: TextboxVerticalRelativeTo,
+        wrap: TextboxWrap,
+        margins: Option<TextboxMargins>,
+        wrap_margins: TextboxMargins,
+        z_index: u32,
+        allow_overlap: bool,
+        lock_anchor: bool,
+        lock_position: bool,
+        lock_size: bool,
+        visible: bool,
+        name: Option<String>,
+        blocks: Vec<Block>,
+        origin: SourceSpan,
+    ) -> Self {
+        Self {
+            width,
+            height,
+            x,
+            y,
+            horizontal_relative_to,
+            vertical_relative_to,
+            wrap,
+            margins,
+            wrap_margins,
+            z_index,
+            allow_overlap,
+            lock_anchor,
+            lock_position,
+            lock_size,
+            visible,
+            name,
+            blocks,
+            origin,
+        }
+    }
+
+    #[allow(clippy::too_many_arguments, clippy::type_complexity)]
+    pub(crate) fn into_parts(
+        self,
+    ) -> (
+        Length,
+        Length,
+        SignedLength,
+        SignedLength,
+        TextboxHorizontalRelativeTo,
+        TextboxVerticalRelativeTo,
+        TextboxWrap,
+        Option<TextboxMargins>,
+        TextboxMargins,
+        u32,
+        bool,
+        bool,
+        bool,
+        bool,
+        bool,
+        Option<String>,
+        Vec<Block>,
+        SourceSpan,
+    ) {
+        (
+            self.width,
+            self.height,
+            self.x,
+            self.y,
+            self.horizontal_relative_to,
+            self.vertical_relative_to,
+            self.wrap,
+            self.margins,
+            self.wrap_margins,
+            self.z_index,
+            self.allow_overlap,
+            self.lock_anchor,
+            self.lock_position,
+            self.lock_size,
+            self.visible,
+            self.name,
+            self.blocks,
             self.origin,
         )
     }

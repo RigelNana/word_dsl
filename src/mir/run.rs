@@ -1,6 +1,6 @@
 use crate::source::{SourceSpan, TextProvenance};
 
-use super::{WordBaselinePosition, WordFieldPlan};
+use super::{NoteReference, WordBaselinePosition, WordCharacterStyleId, WordFieldPlan};
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) struct RunProperties {
     bold: bool,
@@ -8,6 +8,7 @@ pub(crate) struct RunProperties {
     underline: bool,
     baseline: Option<WordBaselinePosition>,
     strikethrough: bool,
+    character_style: Option<WordCharacterStyleId>,
 }
 
 impl RunProperties {
@@ -41,6 +42,11 @@ impl RunProperties {
         self
     }
 
+    pub(crate) const fn with_character_style(mut self, style: WordCharacterStyleId) -> Self {
+        self.character_style = Some(style);
+        self
+    }
+
     pub(crate) const fn is_bold(self) -> bool {
         self.bold
     }
@@ -60,6 +66,10 @@ impl RunProperties {
     pub(crate) const fn is_strikethrough(self) -> bool {
         self.strikethrough
     }
+
+    pub(crate) const fn character_style(self) -> Option<WordCharacterStyleId> {
+        self.character_style
+    }
 }
 
 pub(crate) enum RunContent {
@@ -68,6 +78,7 @@ pub(crate) enum RunContent {
         provenance: TextProvenance,
     },
     Field(WordFieldPlan),
+    NoteReference(NoteReference),
 }
 
 pub(crate) struct Run {
@@ -97,6 +108,18 @@ impl Run {
     ) -> Self {
         Self {
             content: RunContent::Field(field),
+            properties,
+            origin,
+        }
+    }
+
+    pub(crate) const fn note_reference(
+        reference: NoteReference,
+        properties: RunProperties,
+        origin: Option<SourceSpan>,
+    ) -> Self {
+        Self {
+            content: RunContent::NoteReference(reference),
             properties,
             origin,
         }

@@ -1,8 +1,8 @@
 use crate::source::{ParagraphSyntaxOrigin, SourceSpan};
 
 use super::{
-    NumberingReference, ParagraphStyleReference, SectionProperties, Text, WordBaselinePosition,
-    WordField, WordParagraphFormat,
+    NoteReference, NumberingReference, ParagraphStyleReference, RangeMarker, SectionProperties,
+    Text, WordBaselinePosition, WordCharacterStyleId, WordField, WordParagraphFormat,
 };
 
 /// A validated WordprocessingML text run.
@@ -11,6 +11,7 @@ pub struct Run {
     text: Text,
     properties: RunProperties,
     field: Option<WordField>,
+    note_reference: Option<NoteReference>,
     origin: Option<SourceSpan>,
 }
 
@@ -21,6 +22,7 @@ impl Run {
             text,
             properties: RunProperties::new(),
             field: None,
+            note_reference: None,
             origin: None,
         }
     }
@@ -31,6 +33,7 @@ impl Run {
             properties: RunProperties::new(),
             origin,
             field: None,
+            note_reference: None,
         }
     }
 
@@ -39,6 +42,20 @@ impl Run {
             text: Text::empty(),
             properties: RunProperties::new(),
             field: Some(field),
+            note_reference: None,
+            origin,
+        }
+    }
+
+    pub(crate) const fn from_note_reference(
+        reference: NoteReference,
+        origin: Option<SourceSpan>,
+    ) -> Self {
+        Self {
+            text: Text::empty(),
+            properties: RunProperties::new(),
+            field: None,
+            note_reference: Some(reference),
             origin,
         }
     }
@@ -85,6 +102,13 @@ impl Run {
         self
     }
 
+    /// Applies a character style to this run.
+    #[must_use]
+    pub(crate) const fn with_character_style(mut self, style: WordCharacterStyleId) -> Self {
+        self.properties.character_style = Some(style);
+        self
+    }
+
     /// Returns the validated run text.
     pub const fn text(&self) -> &Text {
         &self.text
@@ -126,12 +150,20 @@ impl Run {
         self.properties.strikethrough
     }
 
+    /// Returns the character style applied to this run.
+    pub(crate) const fn character_style(&self) -> Option<WordCharacterStyleId> {
+        self.properties.character_style
+    }
+
     /// Returns the originating DSL range for compiler-generated runs.
     pub const fn origin(&self) -> Option<SourceSpan> {
         self.origin
     }
     pub(crate) const fn field(&self) -> Option<&WordField> {
         self.field.as_ref()
+    }
+    pub(crate) const fn note_reference(&self) -> Option<NoteReference> {
+        self.note_reference
     }
 }
 
@@ -142,6 +174,7 @@ struct RunProperties {
     underline: bool,
     baseline: Option<WordBaselinePosition>,
     strikethrough: bool,
+    character_style: Option<WordCharacterStyleId>,
 }
 
 impl RunProperties {
@@ -152,6 +185,7 @@ impl RunProperties {
             underline: false,
             baseline: None,
             strikethrough: false,
+            character_style: None,
         }
     }
 }
@@ -234,6 +268,7 @@ impl ParagraphProperties {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Paragraph {
     runs: Vec<Run>,
+    range_markers: Vec<RangeMarker>,
     properties: ParagraphProperties,
     origin: Option<ParagraphSourceOrigin>,
 }
@@ -243,6 +278,7 @@ impl Paragraph {
     pub fn new(text: Text) -> Self {
         Self {
             runs: vec![Run::new(text)],
+            range_markers: Vec::new(),
             properties: ParagraphProperties::new(),
             origin: None,
         }
@@ -252,6 +288,7 @@ impl Paragraph {
     pub const fn from_runs(runs: Vec<Run>) -> Self {
         Self {
             runs,
+            range_markers: Vec::new(),
             properties: ParagraphProperties::new(),
             origin: None,
         }
@@ -259,12 +296,14 @@ impl Paragraph {
 
     pub(crate) const fn from_source(
         runs: Vec<Run>,
+        range_markers: Vec<RangeMarker>,
         properties: ParagraphProperties,
         origin: SourceSpan,
         syntax: ParagraphSyntaxOrigin,
     ) -> Self {
         Self {
             runs,
+            range_markers,
             properties,
             origin: Some(ParagraphSourceOrigin {
                 span: origin,
@@ -280,6 +319,7 @@ impl Paragraph {
     pub(crate) fn generated_section_boundary(section: SectionProperties) -> Self {
         Self {
             runs: vec![Run::new(Text::empty())],
+            range_markers: Vec::new(),
             properties: ParagraphProperties::new().with_section(section),
             origin: None,
         }
@@ -295,6 +335,9 @@ impl Paragraph {
     /// Returns runs in document order.
     pub fn runs(&self) -> &[Run] {
         &self.runs
+    }
+    pub(crate) fn range_markers(&self) -> &[RangeMarker] {
+        &self.range_markers
     }
 
     pub(crate) const fn properties(&self) -> &ParagraphProperties {

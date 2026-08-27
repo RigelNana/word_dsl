@@ -79,18 +79,32 @@ impl<W: Write + Seek> Emitter<W> {
     pub(super) fn write_part(
         archive: &mut ZipWriter<W>,
         package: &PackagePlan,
+        part_id: PartId,
         part: &Part,
     ) -> Result<(), EmitError> {
         match (part.kind(), part.body()) {
             (PartKind::MainDocument, PartBody::MainDocument(document)) => {
-                Self::write_word_document(archive, package, document)
+                Self::write_word_document(archive, package, part_id, document)
             }
             (PartKind::Styles, PartBody::Styles(styles)) => {
                 Self::write_word_styles(archive, styles)
             }
+            (PartKind::Header, PartBody::Header(header)) => {
+                Self::write_header_footer(archive, package, part_id, header)
+            }
+            (PartKind::Footer, PartBody::Footer(footer)) => {
+                Self::write_header_footer(archive, package, part_id, footer)
+            }
             (PartKind::Theme, PartBody::Theme(theme)) => Self::write_word_theme(archive, theme),
             (PartKind::Numbering, PartBody::Numbering(numbering)) => {
                 Self::write_word_numbering(archive, numbering)
+            }
+            (PartKind::Footnotes, PartBody::Footnotes(footnotes))
+            | (PartKind::Endnotes, PartBody::Endnotes(footnotes)) => {
+                Self::write_notes(archive, package, part_id, footnotes)
+            }
+            (PartKind::Comments, PartBody::Comments(comments)) => {
+                Self::write_comments(archive, package, part_id, comments)
             }
             (PartKind::Settings, PartBody::Settings(settings)) => {
                 Self::write_word_settings(archive, *settings)
@@ -102,8 +116,52 @@ impl<W: Write + Seek> Emitter<W> {
                 archive.write_all(image.bytes())?;
                 Ok(())
             }
+            (PartKind::CustomXmlItem, PartBody::CustomXmlItem(store)) => {
+                Self::write_custom_xml_item(archive, store)
+            }
+            (PartKind::CustomXmlProperties, PartBody::CustomXmlProperties(properties)) => {
+                Self::write_custom_xml_properties(archive, properties)
+            }
             _ => unreachable!("validated part kind and body must agree"),
         }
+    }
+
+    /// Writes the validated custom XML payload verbatim (not escaped).
+    pub(super) fn write_custom_xml_item(
+        archive: &mut ZipWriter<W>,
+        store: &WordCustomXmlStore,
+    ) -> Result<(), EmitError> {
+        if !store.xml().starts_with("<?xml") {
+            archive.write_all(b"<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>")?;
+        }
+        archive.write_all(store.xml().as_bytes())?;
+        Ok(())
+    }
+
+    pub(super) fn write_custom_xml_properties(
+        archive: &mut ZipWriter<W>,
+        properties: &WordCustomXmlProperties,
+    ) -> Result<(), EmitError> {
+        let mut xml = Writer::new(archive);
+        Self::write_declaration(&mut xml)?;
+
+        let mut root = BytesStart::new("ds:datastoreItem");
+        root.push_attribute(("ds:itemID", properties.item_id.as_str()));
+        root.push_attribute(("xmlns:ds", CUSTOM_XML_NAMESPACE));
+        xml.write_event(Event::Start(root))?;
+
+        if !properties.schema_refs.is_empty() {
+            xml.write_event(Event::Start(BytesStart::new("ds:schemaRefs")))?;
+            for uri in &properties.schema_refs {
+                let mut schema_ref = BytesStart::new("ds:schemaRef");
+                schema_ref.push_attribute(("ds:uri", uri.as_str()));
+                xml.write_event(Event::Empty(schema_ref))?;
+            }
+            xml.write_event(Event::End(BytesEnd::new("ds:schemaRefs")))?;
+        }
+
+        xml.write_event(Event::End(BytesEnd::new("ds:datastoreItem")))?;
+        Ok(())
     }
     pub(super) fn write_core_properties(
         archive: &mut ZipWriter<W>,

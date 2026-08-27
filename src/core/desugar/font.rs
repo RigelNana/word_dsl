@@ -10,7 +10,7 @@ impl SurfaceDesugar {
         let Some(record) = expression.record() else {
             diagnostics.push(Diagnostic::invalid_style_property(
             "font",
-            "`(family: ..., size: ..., bold: ..., italic: ..., underline: ..., baseline: ..., strikethrough: ..., emphasis_mark: ...)`",
+            "`(family: ..., size: ..., bold: ..., italic: ..., underline: ..., baseline: ..., strikethrough: ..., emphasis_mark: ..., scale: ..., spacing: ..., position: ...)`",
             origin,
         ));
             return FontProperties::default();
@@ -23,6 +23,24 @@ impl SurfaceDesugar {
         let mut baseline = None;
         let mut strikethrough = None;
         let mut emphasis_mark = None;
+        let mut scale = None;
+        let mut spacing = None;
+        let mut position = None;
+        let mut double_strikethrough = None;
+        let mut all_caps = None;
+        let mut small_caps = None;
+        let mut outline = None;
+        let mut shadow = None;
+        let mut emboss = None;
+        let mut imprint = None;
+        let mut hidden = None;
+        let mut kerning = None;
+        let mut underline_color = None;
+        let mut underline_color_origin = None;
+        let mut highlight = None;
+        let mut double_strikethrough_origin = None;
+        let mut imprint_origin = None;
+        let mut position_origin = None;
         let mut seen = IndexMap::<String, ()>::new();
 
         for field in record.arguments() {
@@ -65,12 +83,85 @@ impl SurfaceDesugar {
             "emphasis_mark" => {
                 emphasis_mark = Self::lower_emphasis_mark(value, diagnostics);
             }
+            "scale" => scale = Self::lower_font_scale(value, diagnostics),
+            "spacing" => spacing = Self::lower_char_spacing(value, diagnostics),
+            "position" => {
+                position = Self::lower_baseline_offset(value, diagnostics);
+                if position.is_some() {
+                    position_origin = Some(field_origin);
+                }
+            }
+            "double_strikethrough" => {
+                double_strikethrough =
+                    Self::lower_style_boolean(value, &qualified, diagnostics);
+                if double_strikethrough.is_some() {
+                    double_strikethrough_origin = Some(field_origin);
+                }
+            }
+            "all_caps" => all_caps = Self::lower_style_boolean(value, &qualified, diagnostics),
+            "small_caps" => {
+                small_caps = Self::lower_style_boolean(value, &qualified, diagnostics);
+            }
+            "outline" => outline = Self::lower_style_boolean(value, &qualified, diagnostics),
+            "shadow" => shadow = Self::lower_style_boolean(value, &qualified, diagnostics),
+            "emboss" => emboss = Self::lower_style_boolean(value, &qualified, diagnostics),
+            "imprint" => {
+                imprint = Self::lower_style_boolean(value, &qualified, diagnostics);
+                if imprint.is_some() {
+                    imprint_origin = Some(field_origin);
+                }
+            }
+            "hidden" => hidden = Self::lower_style_boolean(value, &qualified, diagnostics),
+            "kerning" => kerning = Self::lower_kerning(value, diagnostics),
+            "underline_color" => {
+                underline_color = Self::lower_underline_color(value, diagnostics);
+                underline_color_origin = underline_color.map(|_| field_origin);
+            }
+            "highlight" => highlight = Self::lower_highlight_color(value, diagnostics),
             unsupported => diagnostics.push(Diagnostic::invalid_style_property(
                 &format!("font.{unsupported}"),
-                "`family`, `size`, `bold`, `italic`, `underline`, `baseline`, `strikethrough`, or `emphasis_mark`",
+                "`family`, `size`, `bold`, `italic`, `underline`, `baseline`, `strikethrough`, `emphasis_mark`, `scale`, `spacing`, `position`, `double_strikethrough`, `all_caps`, `small_caps`, `outline`, `shadow`, `emboss`, `imprint`, `hidden`, `kerning`, `underline_color`, or `highlight`",
                 field_origin,
             )),
         }
+        }
+        if underline.is_none()
+            && let Some(origin) = underline_color_origin
+        {
+            diagnostics.push(Diagnostic::invalid_style_property(
+                "font.underline_color",
+                "only together with an `underline` value",
+                origin,
+            ));
+            underline_color = None;
+        }
+        if strikethrough == Some(true) && double_strikethrough == Some(true) {
+            diagnostics.push(Diagnostic::invalid_style_property(
+                "font.double_strikethrough",
+                "not together with `strikethrough: true`",
+                double_strikethrough_origin.unwrap_or(origin),
+            ));
+            double_strikethrough = None;
+        }
+        if emboss == Some(true) && imprint == Some(true) {
+            diagnostics.push(Diagnostic::invalid_style_property(
+                "font.imprint",
+                "not together with `emboss: true`",
+                imprint_origin.unwrap_or(origin),
+            ));
+            imprint = None;
+        }
+        if matches!(
+            baseline,
+            Some(BaselinePosition::Superscript) | Some(BaselinePosition::Subscript)
+        ) && position.is_some_and(|position| position.half_points() != 0)
+        {
+            diagnostics.push(Diagnostic::invalid_style_property(
+                "font.position",
+                "not together with `baseline: superscript` or `baseline: subscript`",
+                position_origin.unwrap_or(origin),
+            ));
+            position = None;
         }
         FontProperties::new((
             family,
@@ -81,6 +172,20 @@ impl SurfaceDesugar {
             baseline,
             strikethrough,
             emphasis_mark,
+            scale,
+            spacing,
+            position,
+            double_strikethrough,
+            all_caps,
+            small_caps,
+            outline,
+            shadow,
+            emboss,
+            imprint,
+            hidden,
+            kerning,
+            underline_color,
+            highlight,
         ))
     }
     pub(super) fn lower_underline_style(
@@ -161,7 +266,12 @@ impl SurfaceDesugar {
         let value = (!expression.is_negative())
             .then(|| expression.scalar_token())
             .flatten()
-            .filter(|token| token.kind() == syntax::SyntaxKind::Identifier)
+            .filter(|token| {
+                matches!(
+                    token.kind(),
+                    syntax::SyntaxKind::Identifier | syntax::SyntaxKind::NoneKeyword
+                )
+            })
             .and_then(|token| parse(token.text()));
         if value.is_none() {
             diagnostics.push(Diagnostic::invalid_style_property(
@@ -176,7 +286,100 @@ impl SurfaceDesugar {
         expression: syntax::Expression,
         has_theme: bool,
         diagnostics: &mut Vec<Diagnostic>,
+    ) -> Option<FontFamilyPlan> {
+        let origin = expression.origin();
+        let Some(record) = expression.record() else {
+            let intent =
+                Self::lower_font_family_slot(expression, "font.family", has_theme, diagnostics)?;
+            return FontFamilyPlan::new((
+                Some(intent.clone()),
+                Some(intent.clone()),
+                Some(intent.clone()),
+                Some(intent),
+            ));
+        };
+        let mut ascii = None;
+        let mut high_ansi = None;
+        let mut east_asia = None;
+        let mut complex_script = None;
+        let mut had_error = false;
+        let mut seen = IndexMap::<String, ()>::new();
+        for field in record.arguments() {
+            let field_origin = field.origin();
+            let Some(name_token) = field.name() else {
+                diagnostics.push(Diagnostic::internal_invariant(
+                    "parsed font family field has no name",
+                    field_origin,
+                ));
+                continue;
+            };
+            let name = name_token.text();
+            let qualified = format!("font.family.{name}");
+            if seen.insert(name.to_owned(), ()).is_some() {
+                diagnostics.push(Diagnostic::duplicate_style_property(
+                    &qualified,
+                    field_origin,
+                ));
+                continue;
+            }
+            let Some(value) = field.value() else {
+                diagnostics.push(Diagnostic::internal_invariant(
+                    "parsed font family field has no value",
+                    field_origin,
+                ));
+                continue;
+            };
+            match name {
+                "ascii" => {
+                    ascii = Self::lower_font_family_slot(value, &qualified, has_theme, diagnostics);
+                    had_error |= ascii.is_none();
+                }
+                "high_ansi" => {
+                    high_ansi =
+                        Self::lower_font_family_slot(value, &qualified, has_theme, diagnostics);
+                    had_error |= high_ansi.is_none();
+                }
+                "east_asia" => {
+                    east_asia =
+                        Self::lower_font_family_slot(value, &qualified, has_theme, diagnostics);
+                    had_error |= east_asia.is_none();
+                }
+                "complex_script" => {
+                    complex_script =
+                        Self::lower_font_family_slot(value, &qualified, has_theme, diagnostics);
+                    had_error |= complex_script.is_none();
+                }
+                unsupported => {
+                    had_error = true;
+                    diagnostics.push(Diagnostic::invalid_style_property(
+                        &format!("font.family.{unsupported}"),
+                        "`ascii`, `high_ansi`, `east_asia`, or `complex_script`",
+                        field_origin,
+                    ));
+                }
+            }
+        }
+        match FontFamilyPlan::new((ascii, high_ansi, east_asia, complex_script)) {
+            Some(plan) => Some(plan),
+            None if had_error => None,
+            None => {
+                diagnostics.push(Diagnostic::invalid_style_property(
+                    "font.family",
+                    "a per-script record with at least one of `ascii`, `high_ansi`, `east_asia`, or `complex_script`",
+                    origin,
+                ));
+                None
+            }
+        }
+    }
+    pub(super) fn lower_font_family_slot(
+        expression: syntax::Expression,
+        name: &str,
+        has_theme: bool,
+        diagnostics: &mut Vec<Diagnostic>,
     ) -> Option<FontFamilyIntent> {
+        const MAX_FAMILY_NAME_CHARACTERS: usize = 31;
+        const EXPECTED: &str = "a non-empty string of at most 31 characters, `theme.fonts.major`, or `theme.fonts.minor`";
         if let Some(reference) = Self::qualified_name(&expression) {
             let intent = match reference.as_str() {
                 "theme.fonts.major" => Some(FontFamilyIntent::ThemeMajor),
@@ -189,10 +392,10 @@ impl SurfaceDesugar {
             let expected = if intent.is_some() {
                 "a theme font reference with a top-level `theme` declaration"
             } else {
-                "a string, `theme.fonts.major`, or `theme.fonts.minor`"
+                EXPECTED
             };
             diagnostics.push(Diagnostic::invalid_style_property(
-                "font.family",
+                name,
                 expected,
                 expression.origin(),
             ));
@@ -200,29 +403,35 @@ impl SurfaceDesugar {
         }
         let Some(token) = expression.scalar_token() else {
             diagnostics.push(Diagnostic::invalid_style_property(
-                "font.family",
-                "a non-empty string, `theme.fonts.major`, or `theme.fonts.minor`",
+                name,
+                EXPECTED,
                 expression.origin(),
             ));
             return None;
         };
         if token.kind() != syntax::SyntaxKind::StringLiteral || expression.is_negative() {
             diagnostics.push(Diagnostic::invalid_style_property(
-                "font.family",
-                "a non-empty string, `theme.fonts.major`, or `theme.fonts.minor`",
+                name,
+                EXPECTED,
                 expression.origin(),
             ));
             return None;
         }
         let token_origin = SourceSpan::from_range(token.text_range());
         match Self::decode_string_literal(token.text(), token_origin) {
-            Ok((text, provenance)) if !text.is_empty() => Some(FontFamilyIntent::Literal(
-                TextFragment::from_source(text, provenance, token_origin),
-            )),
+            Ok((text, provenance))
+                if !text.is_empty() && text.chars().count() <= MAX_FAMILY_NAME_CHARACTERS =>
+            {
+                Some(FontFamilyIntent::Literal(TextFragment::from_source(
+                    text,
+                    provenance,
+                    token_origin,
+                )))
+            }
             Ok(_) => {
                 diagnostics.push(Diagnostic::invalid_style_property(
-                    "font.family",
-                    "a non-empty string",
+                    name,
+                    EXPECTED,
                     token_origin,
                 ));
                 None
@@ -237,28 +446,233 @@ impl SurfaceDesugar {
         expression: syntax::Expression,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Option<FontSize> {
+        const CHINESE_SIZES: [(&str, u16); 16] = [
+            ("初号", 84),
+            ("小初", 72),
+            ("一号", 52),
+            ("小一", 48),
+            ("二号", 44),
+            ("小二", 36),
+            ("三号", 32),
+            ("小三", 30),
+            ("四号", 28),
+            ("小四", 24),
+            ("五号", 21),
+            ("小五", 18),
+            ("六号", 15),
+            ("小六", 13),
+            ("七号", 11),
+            ("八号", 10),
+        ];
         let origin = expression.origin();
-        let size = (!expression.is_negative())
+        let size = if let Some(token) = (!expression.is_negative())
             .then(|| expression.scalar_token())
             .flatten()
-            .filter(|token| token.kind() == syntax::SyntaxKind::LengthLiteral)
-            .and_then(|token| token.text().strip_suffix("pt").map(str::to_owned))
-            .and_then(|number| Self::parse_positive_decimal(&number))
-            .and_then(|(numerator, denominator)| {
-                numerator
-                    .checked_mul(2)
-                    .filter(|half_points| half_points % denominator == 0)
-                    .and_then(|half_points| u16::try_from(half_points / denominator).ok())
-            })
-            .and_then(FontSize::from_half_points);
+            .filter(|token| token.kind() == syntax::SyntaxKind::Identifier)
+        {
+            CHINESE_SIZES
+                .iter()
+                .find(|(name, _)| *name == token.text())
+                .map(|(_, half_points)| *half_points)
+                .and_then(FontSize::from_half_points)
+        } else {
+            (!expression.is_negative())
+                .then(|| expression.scalar_token())
+                .flatten()
+                .filter(|token| token.kind() == syntax::SyntaxKind::LengthLiteral)
+                .and_then(|token| token.text().strip_suffix("pt").map(str::to_owned))
+                .and_then(|number| Self::parse_positive_decimal(&number))
+                .and_then(|(numerator, denominator)| {
+                    numerator
+                        .checked_mul(2)
+                        .filter(|half_points| half_points % denominator == 0)
+                        .and_then(|half_points| u16::try_from(half_points / denominator).ok())
+                })
+                .and_then(FontSize::from_half_points)
+        };
         if size.is_none() {
             diagnostics.push(Diagnostic::invalid_style_property(
                 "font.size",
-                "a positive `pt` length exactly representable in half-points",
+                "a positive `pt` length from 1pt through 1638.5pt exactly representable in half-points, or a Chinese type size (`初号` through `八号`)",
                 origin,
             ));
         }
         size
+    }
+    pub(super) fn lower_font_scale(
+        expression: syntax::Expression,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) -> Option<FontScalePercent> {
+        let origin = expression.origin();
+        let scale = (!expression.is_negative())
+            .then(|| expression.scalar_token())
+            .flatten()
+            .filter(|token| token.kind() == syntax::SyntaxKind::LengthLiteral)
+            .and_then(|token| token.text().strip_suffix('%').map(str::to_owned))
+            .and_then(|number| number.parse::<u16>().ok())
+            .and_then(FontScalePercent::from_percent);
+        if scale.is_none() {
+            diagnostics.push(Diagnostic::invalid_style_property(
+                "font.scale",
+                "an exact integer percent from 1% through 600%",
+                origin,
+            ));
+        }
+        scale
+    }
+    pub(super) fn lower_char_spacing(
+        expression: syntax::Expression,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) -> Option<CharSpacing> {
+        let origin = expression.origin();
+        let spacing = Self::parse_signed_pt_measure(&expression, 20)
+            .and_then(|twips| i16::try_from(twips).ok())
+            .and_then(CharSpacing::from_twips);
+        if spacing.is_none() {
+            diagnostics.push(Diagnostic::invalid_style_property(
+                "font.spacing",
+                "a signed `pt` length from -1584pt through 1584pt exactly representable in twips",
+                origin,
+            ));
+        }
+        spacing
+    }
+    pub(super) fn lower_baseline_offset(
+        expression: syntax::Expression,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) -> Option<BaselineOffset> {
+        let origin = expression.origin();
+        let position = Self::parse_signed_pt_measure(&expression, 2)
+            .and_then(|half_points| i16::try_from(half_points).ok())
+            .map(BaselineOffset::from_half_points);
+        if position.is_none() {
+            diagnostics.push(Diagnostic::invalid_style_property(
+                "font.position",
+                "a signed `pt` length exactly representable in half-points",
+                origin,
+            ));
+        }
+        position
+    }
+    pub(super) fn parse_signed_pt_measure(
+        expression: &syntax::Expression,
+        factor: u128,
+    ) -> Option<i32> {
+        let token = expression.scalar_token()?;
+        if token.kind() != syntax::SyntaxKind::LengthLiteral {
+            return None;
+        }
+        let number = token.text().strip_suffix("pt")?;
+        let (numerator, denominator) = Self::parse_unsigned_decimal(number)?;
+        let scaled_numerator = numerator.checked_mul(factor)?;
+        if scaled_numerator % denominator != 0 {
+            return None;
+        }
+        let measure = scaled_numerator / denominator;
+        let measure = i64::try_from(measure).ok()?;
+        let measure = if expression.is_negative() {
+            -measure
+        } else {
+            measure
+        };
+        i32::try_from(measure).ok()
+    }
+    pub(super) fn parse_nonnegative_pt_half_points(expression: &syntax::Expression) -> Option<u16> {
+        if expression.is_negative() {
+            return None;
+        }
+        let token = expression.scalar_token()?;
+        if token.kind() != syntax::SyntaxKind::LengthLiteral {
+            return None;
+        }
+        let number = token.text().strip_suffix("pt")?;
+        let (numerator, denominator) = Self::parse_unsigned_decimal(number)?;
+        let scaled_numerator = numerator.checked_mul(2)?;
+        if scaled_numerator % denominator != 0 {
+            return None;
+        }
+        u16::try_from(scaled_numerator / denominator).ok()
+    }
+    pub(super) fn lower_kerning(
+        expression: syntax::Expression,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) -> Option<Kerning> {
+        let origin = expression.origin();
+        let kerning =
+            Self::parse_nonnegative_pt_half_points(&expression).and_then(Kerning::from_half_points);
+        if kerning.is_none() {
+            diagnostics.push(Diagnostic::invalid_style_property(
+                "font.kerning",
+                "a nonnegative `pt` length from 0pt through 1638.5pt exactly representable in half-points",
+                origin,
+            ));
+        }
+        kerning
+    }
+    pub(super) fn lower_underline_color(
+        expression: syntax::Expression,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) -> Option<UnderlineColor> {
+        let origin = expression.origin();
+        let color = if let Some(token) = (!expression.is_negative())
+            .then(|| expression.scalar_token())
+            .flatten()
+            .filter(|token| token.kind() == syntax::SyntaxKind::Identifier)
+        {
+            (token.text() == "auto").then_some(UnderlineColor::Auto)
+        } else {
+            (!expression.is_negative())
+                .then(|| expression.scalar_token())
+                .flatten()
+                .filter(|token| token.kind() == syntax::SyntaxKind::ColorLiteral)
+                .and_then(|token| {
+                    let raw = token.text();
+                    (raw.len() == 7)
+                        .then(|| u32::from_str_radix(&raw[1..], 16).ok())
+                        .flatten()
+                })
+                .and_then(RgbColor::new)
+                .map(UnderlineColor::Rgb)
+        };
+        if color.is_none() {
+            diagnostics.push(Diagnostic::invalid_style_property(
+                "font.underline_color",
+                "`auto` or a `#RRGGBB` color",
+                origin,
+            ));
+        }
+        color
+    }
+    pub(super) fn lower_highlight_color(
+        expression: syntax::Expression,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) -> Option<HighlightColor> {
+        Self::lower_style_identifier(
+            expression,
+            "font.highlight",
+            "`none`, `black`, `blue`, `cyan`, `green`, `magenta`, `red`, `yellow`, `white`, `dark_blue`, `dark_cyan`, `dark_green`, `dark_magenta`, `dark_red`, `dark_yellow`, `dark_gray`, or `light_gray`",
+            |value| match value {
+                "none" => Some(HighlightColor::None),
+                "black" => Some(HighlightColor::Black),
+                "blue" => Some(HighlightColor::Blue),
+                "cyan" => Some(HighlightColor::Cyan),
+                "green" => Some(HighlightColor::Green),
+                "magenta" => Some(HighlightColor::Magenta),
+                "red" => Some(HighlightColor::Red),
+                "yellow" => Some(HighlightColor::Yellow),
+                "white" => Some(HighlightColor::White),
+                "dark_blue" => Some(HighlightColor::DarkBlue),
+                "dark_cyan" => Some(HighlightColor::DarkCyan),
+                "dark_green" => Some(HighlightColor::DarkGreen),
+                "dark_magenta" => Some(HighlightColor::DarkMagenta),
+                "dark_red" => Some(HighlightColor::DarkRed),
+                "dark_yellow" => Some(HighlightColor::DarkYellow),
+                "dark_gray" => Some(HighlightColor::DarkGray),
+                "light_gray" => Some(HighlightColor::LightGray),
+                _ => None,
+            },
+            diagnostics,
+        )
     }
     pub(super) fn lower_style_color(
         expression: syntax::Expression,

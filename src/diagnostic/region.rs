@@ -53,12 +53,4 @@ impl Diagnostic {
             primary_span,
         }
     }
-
-    pub(crate) fn empty_header_footer(constructor: &str, primary_span: SourceSpan) -> Self {
-        Self {
-            code: DiagnosticCode::EmptyHeaderFooter,
-            message: format!("{constructor} must contain at least one block"),
-            primary_span,
-        }
-    }
 }

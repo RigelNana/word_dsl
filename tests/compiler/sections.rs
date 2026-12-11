@@ -262,10 +262,6 @@ fn invalid_header_footer_shapes_report_stable_diagnostics_without_writing()
             DiagnosticCode::DuplicateHeaderFooter,
         ),
         (
-            "@section { @footer(kind: .even) {} }\n",
-            DiagnosticCode::EmptyHeaderFooter,
-        ),
-        (
             "@section { @footer(kind: .default, link: .previous) { @p [x] } }\n",
             DiagnosticCode::UnsupportedHeaderFooterArgument,
         ),

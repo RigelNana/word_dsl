@@ -69,6 +69,7 @@ pub(super) struct DocumentIndex {
     pub(super) functions: Vec<SymbolEntry>,
     pub(super) components: Vec<SymbolEntry>,
     pub(super) styles: Vec<SymbolEntry>,
+    pub(super) builtin_styles: Vec<SymbolEntry>,
     pub(super) numberings: Vec<SymbolEntry>,
     pub(super) data_stores: Vec<SymbolEntry>,
     pub(super) bookmarks: Vec<SymbolEntry>,
@@ -108,6 +109,13 @@ impl DocumentIndex {
 
     pub(super) fn find_style(&self, name: &str) -> Option<&SymbolEntry> {
         self.styles.iter().find(|entry| entry.name == name)
+    }
+
+    pub(super) fn find_builtin_style(&self, member: &str) -> Option<&SymbolEntry> {
+        let qualified = format!("word.styles.{member}");
+        self.builtin_styles
+            .iter()
+            .find(|entry| entry.name == qualified || entry.name == member)
     }
 
     pub(super) fn find_numbering(&self, name: &str) -> Option<&SymbolEntry> {
@@ -272,11 +280,11 @@ impl DocumentIndex {
         }
 
         for decl in parse.styles() {
+            let kind = decl
+                .kind_token()
+                .map_or_else(|| "paragraph".to_owned(), |tok| tok.text().to_owned());
             if let Some(name_token) = decl.name() {
                 let name = name_token.text().to_owned();
-                let kind = decl
-                    .kind_token()
-                    .map_or_else(|| "paragraph".to_owned(), |tok| tok.text().to_owned());
                 let detail = format!("{kind} style");
                 let documentation = format!("```word-dsl\nstyle {name}: {kind}\n```");
                 self.styles.push(SymbolEntry {
@@ -285,6 +293,19 @@ impl DocumentIndex {
                     documentation,
                     full_span: decl.origin(),
                     name_span: SourceSpan::from_range(name_token.text_range()),
+                    symbol_kind: SymbolKind::STRUCT,
+                });
+            } else if let Some((name, name_span)) = decl.qualified_name() {
+                let detail = format!("built-in {kind} style override");
+                let documentation = format!(
+                    "```word-dsl\nstyle {name}: {kind}\n```\nCustomizes Word's built-in style."
+                );
+                self.builtin_styles.push(SymbolEntry {
+                    name,
+                    detail,
+                    documentation,
+                    full_span: decl.origin(),
+                    name_span,
                     symbol_kind: SymbolKind::STRUCT,
                 });
             }

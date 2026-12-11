@@ -73,12 +73,21 @@ impl EmuSize {
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum WordImageAlignment {
+    Left,
+    Center,
+    Right,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct InlineImage {
     image: ImageHandle,
     extent: EmuSize,
     alt_text: Text,
     document_property_id: u32,
+    alignment: Option<WordImageAlignment>,
+    keep_with_next: Option<bool>,
     origin: SourceSpan,
 }
 
@@ -88,6 +97,8 @@ impl InlineImage {
         extent: EmuSize,
         alt_text: Text,
         document_property_id: u32,
+        alignment: Option<WordImageAlignment>,
+        keep_with_next: Option<bool>,
         origin: SourceSpan,
     ) -> Self {
         Self {
@@ -95,6 +106,8 @@ impl InlineImage {
             extent,
             alt_text,
             document_property_id,
+            alignment,
+            keep_with_next,
             origin,
         }
     }
@@ -115,6 +128,14 @@ impl InlineImage {
 
     pub(crate) const fn document_property_id(&self) -> u32 {
         self.document_property_id
+    }
+
+    pub(crate) const fn alignment(&self) -> Option<WordImageAlignment> {
+        self.alignment
+    }
+
+    pub(crate) const fn keep_with_next(&self) -> Option<bool> {
+        self.keep_with_next
     }
 
     /// Returns the originating DSL range.

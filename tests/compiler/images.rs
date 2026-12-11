@@ -117,8 +117,8 @@ fn invalid_images_report_specific_diagnostics_without_writing() -> Result<(), Bo
             DiagnosticCode::MissingImageArgument,
         ),
         (
-            "@image(source: \"logo.png\", size: { width: 1in }, alt: \"x\")\n",
-            DiagnosticCode::MissingImageArgument,
+            "@image(source: \"logo.png\", size: {}, alt: \"x\")\n",
+            DiagnosticCode::InvalidImageArgument,
         ),
         (
             "@image(source: \"logo.png\", source: \"photo.jpg\", size: { width: 1in, height: 1in }, alt: \"x\")\n",

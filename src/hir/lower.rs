@@ -6,33 +6,38 @@ use crate::source::ParagraphSyntaxOrigin;
 
 use super::{
     AssetCatalog, BaselineOffset, BaselinePosition, Block, BlockBreakKind, BlockContentControl,
-    Bookmark, BookmarkSymbol, BorderSize, BorderSpace, BorderStyle, BreakClear, CharSpacing,
-    CharacterIndent, CharacterStyle, CharacterStyleId, CharacterStyleProperties, ChoiceItem,
-    ColorIntent, ColumnCount, ColumnLayout, Comment, CommentAuthor, CommentCatalog, CommentRange,
-    ContentControlAppearance, ContentControlKind, ContentControlLock, ContentControlProperties,
-    CustomXmlCatalog, CustomXmlPayload, CustomXmlStore, DataBinding, Document, DocumentParts,
-    EmphasisMark, Figure, Flow, FlowArena, FontFamilyIntent, FontFamilyPlan, FontProperties,
-    FontScalePercent, FontSize, HeaderFooterBinding, HeaderFooterKind, HeaderFooterSlot,
-    HighlightColor, HirBookmarkId, HirCommentId, HirCustomXmlStoreId, HirListId, HirNoteId,
-    HirNumberingId, HirRevisionId, Hyperlink, HyphenationMode, Inline, InlineBreakKind,
-    InlineContentControl, InlineFieldIntent, InlineFieldKind, InlineSequence, Kerning, LanguageTag,
-    Length, LengthUnit, LineNumberCountBy, LineNumberRestart, LineNumberStart, LineNumbering,
-    LineSpacing, LinkTarget, ListBlock, ListConfig, ListEntry, ListItem, ListKind, ListStart,
-    Metadata, Note, NoteCatalog, NoteKind, NoteReference, NumberingAlignment, NumberingCatalog,
-    NumberingDefinition, NumberingFormat, NumberingLevelParts, NumberingLevelSpec,
-    NumberingRestart, NumberingSuffix, OutlineLevel, PageIntent, PageMargins, PageOrientation,
+    Bookmark, BookmarkSymbol, BorderSize, BorderSpace, BorderStyle, BreakClear,
+    BuiltinParagraphStyleOverride, CharSpacing, CharacterIndent, CharacterStyle, CharacterStyleId,
+    CharacterStyleProperties, ChoiceItem, ColorIntent, ColumnCount, ColumnLayout, Comment,
+    CommentAuthor, CommentCatalog, CommentRange, ContentControlAppearance, ContentControlKind,
+    ContentControlLock, ContentControlProperties, CustomXmlCatalog, CustomXmlPayload,
+    CustomXmlStore, DataBinding, Document, DocumentGrid, DocumentGridType, DocumentParts,
+    DocumentSettings, EmphasisMark, Figure, FitWidth, Flow, FlowArena, FontFamilyIntent,
+    FontFamilyPlan, FontProperties, FontScalePercent, FontSize, HeaderFooterBinding,
+    HeaderFooterKind, HeaderFooterSlot, HighlightColor, HirBookmarkId, HirCommentId,
+    HirCustomXmlStoreId, HirListId, HirNoteId, HirNumberingId, HirRevisionId, Hyperlink,
+    HyphenationMode, ImageAlignment, ImageSizeSpec, Inline, InlineBreakKind, InlineContentControl,
+    InlineFieldIntent, InlineFieldKind, InlineFigure, InlineSequence, InlineSymbol, Kerning,
+    LanguageTag, Length, LengthUnit, LineNumberCountBy, LineNumberRestart, LineNumberStart,
+    LineNumbering, LineSpacing, LineUnitSpacing, LinkTarget, ListBlock, ListConfig, ListEntry,
+    ListItem, ListKind, ListStart, Metadata, Note, NoteCatalog, NoteKind, NoteReference,
+    NumberingAlignment, NumberingCatalog, NumberingDefinition, NumberingFormat,
+    NumberingLevelParts, NumberingLevelSpec, NumberingRestart, NumberingSuffix, OutlineLevel,
+    PageIntent, PageMargins, PageNumberFormat, PageNumberStart, PageNumbering, PageOrientation,
     PageSetup, PageSize, PageSizePreset, Paragraph, ParagraphAlignment, ParagraphBorder,
     ParagraphBorders, ParagraphColor, ParagraphDirection, ParagraphFormat, ParagraphIndentation,
     ParagraphLineNumbering, ParagraphOutlineLevel, ParagraphPagination, ParagraphRole,
     ParagraphShading, ParagraphSpacing, ParagraphStyle, ParagraphStyleBase, ParagraphStyleId,
-    ParagraphStyleProperties, ParagraphTextDirection, ParagraphTypography, Region, RegionCatalog,
-    Revision, RevisionCatalog, RevisionKind, RevisionRange, RgbColor, Section, SectionFormat,
-    ShadingPattern, SignedLength, StyleCatalog, SymbolCatalog, TabAlignment, TabLeader, TabStop,
-    Table, TableAlignment, TableBorders, TableCell, TableCellBorders, TableCellFormat,
-    TableCellMargins, TableCellVerticalAlignment, TableDirection, TableFormat, TableLayout,
-    TableOfContentsIntent, TableRow, TableRowFormat, TableRowHeight, TableWidth, TextAlignment,
-    TextFragment, Textbox, TextboxHorizontalRelativeTo, TextboxMargins, TextboxVerticalRelativeTo,
-    TextboxWrap, Theme, TocLevelRange, UnderlineColor, UnderlineStyle,
+    ParagraphStyleProperties, ParagraphTextDirection, ParagraphTypography, PunctuationCompression,
+    Region, RegionCatalog, Revision, RevisionCatalog, RevisionKind, RevisionRange, RgbColor,
+    Section, SectionBreakType, SectionFormat, ShadingPattern, SignedLength, StyleCatalog,
+    StyleRefTarget, SymbolCatalog, TabAlignment, TabLeader, TabStop, Table, TableAlignment,
+    TableBorders, TableCell, TableCellBorders, TableCellFormat, TableCellMargins,
+    TableCellVerticalAlignment, TableDirection, TableFormat, TableLayout, TableOfContentsIntent,
+    TableRow, TableRowFormat, TableRowHeight, TableWidth, TextAlignment, TextFragment, Textbox,
+    TextboxBorder, TextboxFill, TextboxHorizontalRelativeTo, TextboxMargins, TextboxTextDirection,
+    TextboxVerticalAlignment, TextboxVerticalRelativeTo, TextboxWrap, Theme, TocLevelRange,
+    UnderlineColor, UnderlineStyle,
 };
 
 #[derive(Clone, Copy)]
@@ -99,6 +104,7 @@ impl CoreLower {
         let core::DocumentParts {
             sections: source_sections,
             metadata,
+            settings,
             theme,
             styles,
             numberings,
@@ -111,6 +117,7 @@ impl CoreLower {
             syntax,
         } = self.document.into_parts();
         let metadata = metadata.map(Self::lower_metadata);
+        let settings = settings.map(Self::lower_settings);
         let theme = theme.map(Self::lower_theme);
         let styles = Self::lower_styles(styles);
         let numberings = Self::lower_numberings(numberings);
@@ -206,7 +213,8 @@ impl CoreLower {
         let mut sections = Vec::with_capacity(source_sections.len());
         for section in source_sections {
             let (blocks, source_regions, format, explicit, section_origin) = section.into_parts();
-            let (page, columns, line_numbering) = format.into_parts();
+            let (page, columns, line_numbering, break_type, page_numbering, doc_grid) =
+                format.into_parts();
             let page = match page {
                 None => PageIntent::ConsumerDefault,
                 Some(page) => {
@@ -274,7 +282,46 @@ impl CoreLower {
                     distance.map(Self::lower_length),
                 )
             });
-            let format = SectionFormat::new(page, columns, line_numbering);
+            let break_type = break_type.map(|break_type| match break_type {
+                core::SectionBreakType::NextPage => SectionBreakType::NextPage,
+                core::SectionBreakType::Continuous => SectionBreakType::Continuous,
+                core::SectionBreakType::EvenPage => SectionBreakType::EvenPage,
+                core::SectionBreakType::OddPage => SectionBreakType::OddPage,
+            });
+            let page_numbering = page_numbering.map(|page_numbering| {
+                let (format, start) = page_numbering.into_parts();
+                PageNumbering::from_validated(
+                    format.map(|format| match format {
+                        core::PageNumberFormat::Decimal => PageNumberFormat::Decimal,
+                        core::PageNumberFormat::UpperRoman => PageNumberFormat::UpperRoman,
+                        core::PageNumberFormat::LowerRoman => PageNumberFormat::LowerRoman,
+                        core::PageNumberFormat::UpperLetter => PageNumberFormat::UpperLetter,
+                        core::PageNumberFormat::LowerLetter => PageNumberFormat::LowerLetter,
+                    }),
+                    start.map(|start| PageNumberStart::from_validated(start.value())),
+                )
+            });
+            let doc_grid = doc_grid.map(|doc_grid| {
+                let (grid_type, line_pitch, char_space) = doc_grid.into_parts();
+                DocumentGrid::from_validated(
+                    grid_type.map(|grid_type| match grid_type {
+                        core::DocumentGridType::Default => DocumentGridType::Default,
+                        core::DocumentGridType::Lines => DocumentGridType::Lines,
+                        core::DocumentGridType::LinesAndChars => DocumentGridType::LinesAndChars,
+                        core::DocumentGridType::SnapToChars => DocumentGridType::SnapToChars,
+                    }),
+                    line_pitch.map(Self::lower_length),
+                    char_space,
+                )
+            });
+            let format = SectionFormat::new(
+                page,
+                columns,
+                line_numbering,
+                break_type,
+                page_numbering,
+                doc_grid,
+            );
             let blocks = Self::lower_blocks(
                 blocks,
                 &mut assets,
@@ -323,6 +370,7 @@ impl CoreLower {
         }
         let document = Document::new(DocumentParts {
             metadata,
+            settings,
             theme,
             styles,
             numberings,
@@ -362,7 +410,7 @@ impl CoreLower {
                 core::Block::Paragraph(paragraph) => {
                     let (content, style, direct, origin, syntax) = paragraph.into_parts();
                     Block::Paragraph(Paragraph::new(
-                        Self::lower_inline_sequence(content, symbols, diagnostics),
+                        Self::lower_inline_sequence(content, assets, symbols, diagnostics),
                         ParagraphRole::Body,
                         style.map(Self::lower_style_id),
                         Self::lower_paragraph_format(direct),
@@ -373,7 +421,7 @@ impl CoreLower {
                 core::Block::Heading(heading) => {
                     let (level, content, origin, syntax) = heading.into_parts();
                     Block::Paragraph(Paragraph::new(
-                        Self::lower_inline_sequence(content, symbols, diagnostics),
+                        Self::lower_inline_sequence(content, assets, symbols, diagnostics),
                         ParagraphRole::Heading(OutlineLevel::from_validated(level.value())),
                         None,
                         ParagraphFormat::default(),
@@ -432,15 +480,28 @@ impl CoreLower {
                     ))
                 }
                 core::Block::Image(image) => {
-                    let (source, source_origin, width, height, alt_text, image_origin) =
-                        image.into_parts();
+                    let (
+                        source,
+                        source_origin,
+                        size,
+                        alt_text,
+                        alignment,
+                        keep_with_next,
+                        image_origin,
+                    ) = image.into_parts();
                     let asset = assets.register(source, source_origin);
                     let (text, provenance, text_origin) = alt_text.into_parts();
+                    let alignment = alignment.map(|alignment| match alignment {
+                        core::ImageAlignment::Left => ImageAlignment::Left,
+                        core::ImageAlignment::Center => ImageAlignment::Center,
+                        core::ImageAlignment::Right => ImageAlignment::Right,
+                    });
                     Block::Figure(Figure::new(
                         asset,
-                        Self::lower_length(width),
-                        Self::lower_length(height),
+                        Self::lower_image_size(size),
                         TextFragment::new(text, provenance, text_origin),
+                        alignment,
+                        keep_with_next,
                         image_origin,
                     ))
                 }
@@ -625,7 +686,7 @@ impl CoreLower {
                     let (body, item_origin) = item.into_parts();
                     let lowered_item = match body {
                         core::ListItemBody::Inline(content) => ListItem::inline(
-                            Self::lower_inline_sequence(content, symbols, diagnostics),
+                            Self::lower_inline_sequence(content, assets, symbols, diagnostics),
                             item_origin,
                         ),
                         core::ListItemBody::Blocks(blocks) => ListItem::blocks(
@@ -783,6 +844,10 @@ impl CoreLower {
             wrap,
             margins,
             wrap_margins,
+            text_direction,
+            vertical_alignment,
+            fill,
+            border,
             z_index,
             allow_overlap,
             lock_anchor,
@@ -837,6 +902,32 @@ impl CoreLower {
             },
             margins.map(Self::lower_textbox_margins),
             Self::lower_textbox_margins(wrap_margins),
+            text_direction.map(|value| match value {
+                core::TextboxTextDirection::Horizontal => TextboxTextDirection::Horizontal,
+                core::TextboxTextDirection::VerticalRotated => {
+                    TextboxTextDirection::VerticalRotated
+                }
+                core::TextboxTextDirection::Vertical => TextboxTextDirection::Vertical,
+                core::TextboxTextDirection::BottomToTop => TextboxTextDirection::BottomToTop,
+            }),
+            vertical_alignment.map(|value| match value {
+                core::TextboxVerticalAlignment::Top => TextboxVerticalAlignment::Top,
+                core::TextboxVerticalAlignment::Center => TextboxVerticalAlignment::Center,
+                core::TextboxVerticalAlignment::Bottom => TextboxVerticalAlignment::Bottom,
+            }),
+            match fill {
+                core::TextboxFill::None => TextboxFill::None,
+                core::TextboxFill::Solid(color) => {
+                    TextboxFill::Solid(RgbColor::from_validated(color.value()))
+                }
+            },
+            match border {
+                core::TextboxBorder::None => TextboxBorder::None,
+                core::TextboxBorder::Solid { color, width } => TextboxBorder::Solid {
+                    color: RgbColor::from_validated(color.value()),
+                    width: Self::lower_length(width),
+                },
+            },
             z_index,
             allow_overlap,
             lock_anchor,
@@ -871,7 +962,18 @@ impl CoreLower {
     }
 
     fn lower_styles(styles: core::StyleCatalog) -> StyleCatalog {
-        let (source_paragraphs, source_characters) = styles.into_parts();
+        let (source_normal, source_headings, source_paragraphs, source_characters) =
+            styles.into_parts();
+        let normal = source_normal.map(|style| {
+            let (properties, origin) = style.into_parts();
+            BuiltinParagraphStyleOverride::new(Self::lower_style_properties(properties), origin)
+        });
+        let headings = source_headings.map(|entry| {
+            entry.map(|style| {
+                let (properties, origin) = style.into_parts();
+                BuiltinParagraphStyleOverride::new(Self::lower_style_properties(properties), origin)
+            })
+        });
         let (paragraph_styles, character_styles) = (
             source_paragraphs
                 .into_iter()
@@ -900,7 +1002,7 @@ impl CoreLower {
                 })
                 .collect(),
         );
-        StyleCatalog::new(paragraph_styles, character_styles)
+        StyleCatalog::new(normal, headings, paragraph_styles, character_styles)
     }
 
     fn lower_character_style_properties(
@@ -942,6 +1044,7 @@ impl CoreLower {
             kerning,
             underline_color,
             highlight,
+            fit_width,
         ) = font.into_parts();
         let family = family.map(|family| {
             let (ascii, high_ansi, east_asia, complex_script) = family.into_parts();
@@ -1056,6 +1159,7 @@ impl CoreLower {
             kerning.map(|value| Kerning::from_validated(value.half_points())),
             underline_color,
             highlight,
+            fit_width.map(|value| FitWidth::from_validated(value.twips())),
         ))
     }
 
@@ -1101,17 +1205,21 @@ impl CoreLower {
             hanging,
             hanging_chars,
         ) = indentation.into_parts();
+        let lower_signed_length = |value: core::SignedLength| {
+            let (negative, length) = value.into_parts();
+            SignedLength::from_validated(negative, Self::lower_length(length))
+        };
         let indentation = ParagraphIndentation::from_validated(
-            start.map(Self::lower_length),
+            start.map(lower_signed_length),
             start_chars.map(|value| CharacterIndent::from_validated(value.value())),
-            end.map(Self::lower_length),
+            end.map(lower_signed_length),
             end_chars.map(|value| CharacterIndent::from_validated(value.value())),
             first_line.map(Self::lower_length),
             first_line_chars.map(|value| CharacterIndent::from_validated(value.value())),
             hanging.map(Self::lower_length),
             hanging_chars.map(|value| CharacterIndent::from_validated(value.value())),
         );
-        let (before, after, line) = spacing.into_parts();
+        let (before, before_lines, after, after_lines, line) = spacing.into_parts();
         let line = line.map(|line| match line {
             core::LineSpacing::Multiple {
                 numerator,
@@ -1125,7 +1233,9 @@ impl CoreLower {
         });
         let spacing = ParagraphSpacing::from_validated(
             before.map(Self::lower_length),
+            before_lines.map(|value| LineUnitSpacing::from_validated(value.value())),
             after.map(Self::lower_length),
+            after_lines.map(|value| LineUnitSpacing::from_validated(value.value())),
             line,
         );
         let (
@@ -1335,6 +1445,39 @@ impl CoreLower {
             LanguageTag::from_validated(text, provenance, origin)
         });
         Metadata::new(title, authors, language, origin)
+    }
+
+    fn lower_settings(settings: core::DocumentSettings) -> DocumentSettings {
+        let (
+            punctuation_compression,
+            punctuation_kerning,
+            east_asia_layout,
+            default_tab_stop,
+            latin_language,
+            east_asia_language,
+            origin,
+        ) = settings.into_parts();
+        let punctuation_compression = punctuation_compression.map(|value| match value {
+            core::PunctuationCompression::None => PunctuationCompression::None,
+            core::PunctuationCompression::Compress => PunctuationCompression::Compress,
+            core::PunctuationCompression::CompressAndKana => {
+                PunctuationCompression::CompressAndKana
+            }
+        });
+        let default_tab_stop = default_tab_stop.map(Self::lower_length);
+        let lower_language = |language: core::LanguageTag| {
+            let (text, provenance, tag_origin) = language.into_value().into_parts();
+            LanguageTag::from_validated(text, provenance, tag_origin)
+        };
+        DocumentSettings::new(
+            punctuation_compression,
+            punctuation_kerning,
+            east_asia_layout,
+            default_tab_stop,
+            latin_language.map(lower_language),
+            east_asia_language.map(lower_language),
+            origin,
+        )
     }
 
     fn lower_text_fragment(fragment: core::TextFragment) -> TextFragment {
@@ -1651,8 +1794,24 @@ impl CoreLower {
             .collect()
     }
 
+    fn lower_image_size(size: core::ImageSizeSpec) -> ImageSizeSpec {
+        match size {
+            core::ImageSizeSpec::Exact { width, height } => ImageSizeSpec::Exact {
+                width: Self::lower_length(width),
+                height: Self::lower_length(height),
+            },
+            core::ImageSizeSpec::FitWidth(width) => {
+                ImageSizeSpec::FitWidth(Self::lower_length(width))
+            }
+            core::ImageSizeSpec::FitHeight(height) => {
+                ImageSizeSpec::FitHeight(Self::lower_length(height))
+            }
+        }
+    }
+
     fn lower_inline_sequence(
         sequence: core::InlineSequence,
+        assets: &mut AssetCatalog,
         symbols: &SymbolCatalog,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> InlineSequence {
@@ -1665,27 +1824,27 @@ impl CoreLower {
                     Inline::Text(TextFragment::new(text, provenance, origin))
                 }
                 core::Inline::Strong { content, origin } => Inline::Strong {
-                    content: Self::lower_inline_sequence(content, symbols, diagnostics),
+                    content: Self::lower_inline_sequence(content, assets, symbols, diagnostics),
                     origin,
                 },
                 core::Inline::Emphasis { content, origin } => Inline::Emphasis {
-                    content: Self::lower_inline_sequence(content, symbols, diagnostics),
+                    content: Self::lower_inline_sequence(content, assets, symbols, diagnostics),
                     origin,
                 },
                 core::Inline::Underline { content, origin } => Inline::Underline {
-                    content: Self::lower_inline_sequence(content, symbols, diagnostics),
+                    content: Self::lower_inline_sequence(content, assets, symbols, diagnostics),
                     origin,
                 },
                 core::Inline::Superscript { content, origin } => Inline::Superscript {
-                    content: Self::lower_inline_sequence(content, symbols, diagnostics),
+                    content: Self::lower_inline_sequence(content, assets, symbols, diagnostics),
                     origin,
                 },
                 core::Inline::Subscript { content, origin } => Inline::Subscript {
-                    content: Self::lower_inline_sequence(content, symbols, diagnostics),
+                    content: Self::lower_inline_sequence(content, assets, symbols, diagnostics),
                     origin,
                 },
                 core::Inline::Strikethrough { content, origin } => Inline::Strikethrough {
-                    content: Self::lower_inline_sequence(content, symbols, diagnostics),
+                    content: Self::lower_inline_sequence(content, assets, symbols, diagnostics),
                     origin,
                 },
                 core::Inline::Span {
@@ -1697,14 +1856,14 @@ impl CoreLower {
                     style: style
                         .map(|style| CharacterStyleId::from_validated(style.index() as u32)),
                     properties: Self::lower_character_style_properties(properties),
-                    content: Self::lower_inline_sequence(content, symbols, diagnostics),
+                    content: Self::lower_inline_sequence(content, assets, symbols, diagnostics),
                     origin,
                 },
                 core::Inline::Bookmark(bookmark) => {
                     let (id, content, origin) = bookmark.into_parts();
                     Inline::Bookmark(Bookmark::new(
                         HirBookmarkId::from_index(id.index()),
-                        Self::lower_inline_sequence(content, symbols, diagnostics),
+                        Self::lower_inline_sequence(content, assets, symbols, diagnostics),
                         origin,
                     ))
                 }
@@ -1712,7 +1871,7 @@ impl CoreLower {
                     let (id, content, origin) = comment.into_parts();
                     Inline::Comment(CommentRange::new(
                         HirCommentId::from_index(id.index()),
-                        Self::lower_inline_sequence(content, symbols, diagnostics),
+                        Self::lower_inline_sequence(content, assets, symbols, diagnostics),
                         origin,
                     ))
                 }
@@ -1720,7 +1879,7 @@ impl CoreLower {
                     let (id, content, origin) = revision.into_parts();
                     Inline::Revision(RevisionRange::new(
                         HirRevisionId::from_index(id.index()),
-                        Self::lower_inline_sequence(content, symbols, diagnostics),
+                        Self::lower_inline_sequence(content, assets, symbols, diagnostics),
                         origin,
                     ))
                 }
@@ -1747,6 +1906,21 @@ impl CoreLower {
                             };
                             InlineFieldKind::PageReference(id)
                         }
+                        core::InlineFieldKind::StyleReference {
+                            target,
+                            include_number,
+                        } => InlineFieldKind::StyleReference {
+                            target: match target {
+                                core::StyleRefTarget::Normal => StyleRefTarget::Normal,
+                                core::StyleRefTarget::Heading(level) => {
+                                    StyleRefTarget::Heading(level)
+                                }
+                                core::StyleRefTarget::Custom(id) => {
+                                    StyleRefTarget::Custom(Self::lower_style_id(id))
+                                }
+                            },
+                            include_number,
+                        },
                     };
                     Inline::Field(InlineFieldIntent::new(kind, origin))
                 }
@@ -1760,7 +1934,7 @@ impl CoreLower {
                     let (properties, content, origin) = control.into_parts();
                     Inline::ContentControl(InlineContentControl::new(
                         Self::lower_content_control_properties(properties),
-                        Self::lower_inline_sequence(content, symbols, diagnostics),
+                        Self::lower_inline_sequence(content, assets, symbols, diagnostics),
                         origin,
                     ))
                 }
@@ -1780,9 +1954,19 @@ impl CoreLower {
                     origin,
                 },
                 core::Inline::Tab { origin } => Inline::Tab { origin },
+                core::Inline::Symbol(symbol) => {
+                    let (font, char_code, origin) = symbol.into_parts();
+                    let (text, provenance, font_origin) = font.into_parts();
+                    Inline::Symbol(InlineSymbol::new(
+                        TextFragment::new(text, provenance, font_origin),
+                        char_code,
+                        origin,
+                    ))
+                }
                 core::Inline::Link(link) => {
                     let (target, tooltip, content, origin) = link.into_parts();
-                    let content = Self::lower_inline_sequence(content, symbols, diagnostics);
+                    let content =
+                        Self::lower_inline_sequence(content, assets, symbols, diagnostics);
                     let tooltip = tooltip.map(|fragment| {
                         let (text, provenance, origin) = fragment.into_parts();
                         TextFragment::new(text, provenance, origin)
@@ -1803,6 +1987,17 @@ impl CoreLower {
                         }
                     };
                     Inline::Link(Hyperlink::new(target, tooltip, content, origin))
+                }
+                core::Inline::Image(image) => {
+                    let (source, source_origin, size, alt_text, image_origin) = image.into_parts();
+                    let asset = assets.register(source, source_origin);
+                    let (text, provenance, text_origin) = alt_text.into_parts();
+                    Inline::Image(InlineFigure::new(
+                        asset,
+                        Self::lower_image_size(size),
+                        TextFragment::new(text, provenance, text_origin),
+                        image_origin,
+                    ))
                 }
             };
             items.push(inline);

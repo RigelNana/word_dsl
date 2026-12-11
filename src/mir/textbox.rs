@@ -1,6 +1,6 @@
 use crate::source::SourceSpan;
 
-use super::{Emu, EmuSize, StoryId};
+use super::{Emu, EmuSize, StoryId, WordColor};
 
 /// Word-compatible default textbox body insets: 0.1 inch left/right, 0.05 inch top/bottom.
 const DEFAULT_LEFT_INSET: Emu = Emu::from_rounded(91_440);
@@ -67,6 +67,33 @@ impl WordTextboxMargins {
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum WordTextboxTextDirection {
+    Horizontal,
+    VerticalRotated,
+    Vertical,
+    BottomToTop,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum WordTextboxVerticalAlignment {
+    Top,
+    Center,
+    Bottom,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum WordTextboxFill {
+    None,
+    Solid(WordColor),
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum WordTextboxBorder {
+    None,
+    Solid { color: WordColor, width: Emu },
+}
+
 pub(crate) struct Textbox {
     extent: EmuSize,
     x: Emu,
@@ -76,6 +103,10 @@ pub(crate) struct Textbox {
     wrap: WordTextboxWrap,
     margins: WordTextboxMargins,
     wrap_margins: WordTextboxMargins,
+    text_direction: Option<WordTextboxTextDirection>,
+    vertical_alignment: Option<WordTextboxVerticalAlignment>,
+    fill: WordTextboxFill,
+    border: WordTextboxBorder,
     z_index: u32,
     allow_overlap: bool,
     lock_anchor: bool,
@@ -98,6 +129,10 @@ impl Textbox {
         wrap: WordTextboxWrap,
         margins: WordTextboxMargins,
         wrap_margins: WordTextboxMargins,
+        text_direction: Option<WordTextboxTextDirection>,
+        vertical_alignment: Option<WordTextboxVerticalAlignment>,
+        fill: WordTextboxFill,
+        border: WordTextboxBorder,
         z_index: u32,
         allow_overlap: bool,
         lock_anchor: bool,
@@ -117,6 +152,10 @@ impl Textbox {
             wrap,
             margins,
             wrap_margins,
+            text_direction,
+            vertical_alignment,
+            fill,
+            border,
             z_index,
             allow_overlap,
             lock_anchor,
@@ -141,6 +180,10 @@ impl Textbox {
         WordTextboxWrap,
         WordTextboxMargins,
         WordTextboxMargins,
+        Option<WordTextboxTextDirection>,
+        Option<WordTextboxVerticalAlignment>,
+        WordTextboxFill,
+        WordTextboxBorder,
         u32,
         bool,
         bool,
@@ -160,6 +203,10 @@ impl Textbox {
             self.wrap,
             self.margins,
             self.wrap_margins,
+            self.text_direction,
+            self.vertical_alignment,
+            self.fill,
+            self.border,
             self.z_index,
             self.allow_overlap,
             self.lock_anchor,

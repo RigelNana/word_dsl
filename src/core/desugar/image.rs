@@ -3,9 +3,52 @@ use super::*;
 impl SurfaceDesugar {
     pub(super) fn lower_image(image: syntax::Image) -> Result<Image, Vec<Diagnostic>> {
         let origin = image.origin();
+        let (source, source_origin, size, alt_text, alignment, keep_with_next) =
+            Self::lower_image_common(image, true)?;
+        Ok(Image::new(
+            source,
+            source_origin,
+            size,
+            alt_text,
+            alignment,
+            keep_with_next,
+            origin,
+        ))
+    }
+
+    pub(super) fn lower_inline_image(image: syntax::Image) -> Result<InlineImage, Vec<Diagnostic>> {
+        let origin = image.origin();
+        let (source, source_origin, size, alt_text, _, _) = Self::lower_image_common(image, false)?;
+        Ok(InlineImage::new(
+            source,
+            source_origin,
+            size,
+            alt_text,
+            origin,
+        ))
+    }
+
+    #[allow(clippy::type_complexity)]
+    fn lower_image_common(
+        image: syntax::Image,
+        allow_block_options: bool,
+    ) -> Result<
+        (
+            String,
+            SourceSpan,
+            ImageSizeSpec,
+            TextFragment,
+            Option<ImageAlignment>,
+            Option<bool>,
+        ),
+        Vec<Diagnostic>,
+    > {
+        let origin = image.origin();
         let mut source = None;
         let mut size = None;
         let mut alt = None;
+        let mut alignment = None;
+        let mut keep_with_next = None;
         let mut diagnostics = Vec::new();
 
         for argument in image.arguments() {
@@ -29,6 +72,8 @@ impl SurfaceDesugar {
                 "source" => &mut source,
                 "size" => &mut size,
                 "alt" => &mut alt,
+                "alignment" if allow_block_options => &mut alignment,
+                "keep_with_next" if allow_block_options => &mut keep_with_next,
                 unsupported => {
                     diagnostics.push(Diagnostic::unsupported_image_argument(
                         unsupported,
@@ -96,6 +141,41 @@ impl SurfaceDesugar {
                 None
             }
         };
+        let parsed_alignment = alignment.and_then(|value| {
+            let parsed = value.dot_variant().and_then(|token| match token.text() {
+                "left" => Some(ImageAlignment::Left),
+                "center" => Some(ImageAlignment::Center),
+                "right" => Some(ImageAlignment::Right),
+                _ => None,
+            });
+            if parsed.is_none() {
+                diagnostics.push(Diagnostic::invalid_image_argument(
+                    "alignment",
+                    "`.left`, `.center`, or `.right`",
+                    value.origin(),
+                ));
+            }
+            parsed
+        });
+        let parsed_keep_with_next = keep_with_next.and_then(|value| {
+            let parsed = (!value.is_negative())
+                .then(|| value.scalar_token())
+                .flatten()
+                .filter(|token| token.kind() == syntax::SyntaxKind::Identifier)
+                .and_then(|token| match token.text() {
+                    "true" => Some(true),
+                    "false" => Some(false),
+                    _ => None,
+                });
+            if parsed.is_none() {
+                diagnostics.push(Diagnostic::invalid_image_argument(
+                    "keep_with_next",
+                    "`true` or `false`",
+                    value.origin(),
+                ));
+            }
+            parsed
+        });
 
         match (
             parsed_source,
@@ -103,9 +183,14 @@ impl SurfaceDesugar {
             parsed_alt,
             diagnostics.is_empty(),
         ) {
-            (Some((source, _, source_origin)), Some((width, height)), Some(alt_text), true) => Ok(
-                Image::new(source, source_origin, width, height, alt_text, origin),
-            ),
+            (Some((source, _, source_origin)), Some(size), Some(alt_text), true) => Ok((
+                source,
+                source_origin,
+                size,
+                alt_text,
+                parsed_alignment,
+                parsed_keep_with_next,
+            )),
             _ => Err(diagnostics),
         }
     }
@@ -130,12 +215,12 @@ impl SurfaceDesugar {
     }
     pub(super) fn lower_image_size(
         expression: syntax::Expression,
-    ) -> Result<(Length, Length), Vec<Diagnostic>> {
+    ) -> Result<ImageSizeSpec, Vec<Diagnostic>> {
         let origin = expression.origin();
         let Some(record) = expression.record() else {
             return Err(vec![Diagnostic::invalid_image_argument(
                 "size",
-                "a `{ width: length, height: length }` record",
+                "a record with `width`, `height`, or both",
                 origin,
             )]);
         };
@@ -179,41 +264,35 @@ impl SurfaceDesugar {
                 *slot = Some(value);
             }
         }
-        let width = match width {
-            Some(value) => match Self::lower_image_dimension(value, "width") {
-                Ok(value) => Some(value),
-                Err(diagnostic) => {
-                    diagnostics.push(diagnostic);
-                    None
-                }
-            },
-            None => {
-                diagnostics.push(Diagnostic::missing_image_argument(
-                    "size.width",
-                    record.origin(),
-                ));
+        let width = width.and_then(|value| match Self::lower_image_dimension(value, "width") {
+            Ok(value) => Some(value),
+            Err(diagnostic) => {
+                diagnostics.push(diagnostic);
                 None
             }
-        };
-        let height = match height {
-            Some(value) => match Self::lower_image_dimension(value, "height") {
-                Ok(value) => Some(value),
-                Err(diagnostic) => {
-                    diagnostics.push(diagnostic);
-                    None
-                }
-            },
-            None => {
-                diagnostics.push(Diagnostic::missing_image_argument(
-                    "size.height",
-                    record.origin(),
-                ));
+        });
+        let height = height.and_then(|value| match Self::lower_image_dimension(value, "height") {
+            Ok(value) => Some(value),
+            Err(diagnostic) => {
+                diagnostics.push(diagnostic);
                 None
             }
-        };
-        match (width, height, diagnostics.is_empty()) {
-            (Some(width), Some(height), true) => Ok((width, height)),
-            _ => Err(diagnostics),
+        });
+        if width.is_none() && height.is_none() && diagnostics.is_empty() {
+            diagnostics.push(Diagnostic::invalid_image_argument(
+                "size",
+                "a record with `width`, `height`, or both",
+                record.origin(),
+            ));
+        }
+        if !diagnostics.is_empty() {
+            return Err(diagnostics);
+        }
+        match (width, height) {
+            (Some(width), Some(height)) => Ok(ImageSizeSpec::Exact { width, height }),
+            (Some(width), None) => Ok(ImageSizeSpec::FitWidth(width)),
+            (None, Some(height)) => Ok(ImageSizeSpec::FitHeight(height)),
+            (None, None) => Err(diagnostics),
         }
     }
     pub(super) fn lower_image_dimension(

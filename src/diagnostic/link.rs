@@ -86,4 +86,40 @@ impl Diagnostic {
             primary_span,
         }
     }
+
+    pub(crate) fn missing_symbol_argument(name: &str, primary_span: SourceSpan) -> Self {
+        Self {
+            code: DiagnosticCode::MissingSymbolArgument,
+            message: format!("symbol requires `{name}`"),
+            primary_span,
+        }
+    }
+
+    pub(crate) fn duplicate_symbol_argument(name: &str, primary_span: SourceSpan) -> Self {
+        Self {
+            code: DiagnosticCode::DuplicateSymbolArgument,
+            message: format!("symbol argument `{name}` may appear only once"),
+            primary_span,
+        }
+    }
+
+    pub(crate) fn invalid_symbol_argument(
+        name: &str,
+        expected: &str,
+        primary_span: SourceSpan,
+    ) -> Self {
+        Self {
+            code: DiagnosticCode::InvalidSymbolArgument,
+            message: format!("symbol argument `{name}` must be {expected}"),
+            primary_span,
+        }
+    }
+
+    pub(crate) fn unsupported_symbol_argument(name: &str, primary_span: SourceSpan) -> Self {
+        Self {
+            code: DiagnosticCode::UnsupportedSymbolArgument,
+            message: format!("symbol argument `{name}` is not supported"),
+            primary_span,
+        }
+    }
 }

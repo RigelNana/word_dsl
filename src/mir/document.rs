@@ -3,12 +3,13 @@ use crate::source::{DocumentSyntaxOrigin, ParagraphSyntaxOrigin, SourceSpan};
 use super::{
     BookmarkCatalog, CommentCatalog, CorePropertiesPlan, HeaderFooterReferences, NoteCatalog,
     NumberingCatalog, NumberingReference, ParagraphStyleReference, RangeEvent, RevisionCatalog,
-    Run, StoryArena, StoryId, Table, WordCustomXmlStoreCatalog, WordParagraphFormat,
-    WordStyleCatalog,
+    Run, StoryArena, StoryId, Table, WordCustomXmlStoreCatalog, WordDocumentSettings,
+    WordParagraphFormat, WordStyleCatalog,
 };
 
 pub(crate) struct Document {
     core_properties: Option<CorePropertiesPlan>,
+    settings: Option<WordDocumentSettings>,
     sections: Vec<Section>,
     stories: StoryArena,
     styles: WordStyleCatalog,
@@ -27,6 +28,7 @@ pub(crate) struct DocumentParts {
     pub(crate) sections: Vec<Section>,
     pub(crate) stories: StoryArena,
     pub(crate) core_properties: Option<CorePropertiesPlan>,
+    pub(crate) settings: Option<WordDocumentSettings>,
     pub(crate) styles: WordStyleCatalog,
     pub(crate) numbering: NumberingCatalog,
     pub(crate) images: super::ImageResourceCatalog,
@@ -43,6 +45,7 @@ impl Document {
     pub(crate) fn new(parts: DocumentParts) -> Self {
         Self {
             core_properties: parts.core_properties,
+            settings: parts.settings,
             sections: parts.sections,
             stories: parts.stories,
             styles: parts.styles,
@@ -63,6 +66,7 @@ impl Document {
             sections: self.sections,
             stories: self.stories,
             core_properties: self.core_properties,
+            settings: self.settings,
             styles: self.styles,
             numbering: self.numbering,
             images: self.images,
@@ -126,7 +130,9 @@ pub(crate) struct SectionPropertiesPlan {
     page: Option<WordPagePlan>,
     columns: Option<WordColumnPlan>,
     line_numbering: Option<WordLineNumberingPlan>,
-    break_to_next: SectionBreakKind,
+    page_numbering: Option<WordPageNumberingPlan>,
+    break_type: Option<SectionBreakKind>,
+    doc_grid: Option<WordDocumentGrid>,
 }
 
 impl SectionPropertiesPlan {
@@ -134,30 +140,117 @@ impl SectionPropertiesPlan {
         page: Option<WordPagePlan>,
         columns: Option<WordColumnPlan>,
         line_numbering: Option<WordLineNumberingPlan>,
-        break_to_next: SectionBreakKind,
+        page_numbering: Option<WordPageNumberingPlan>,
+        break_type: Option<SectionBreakKind>,
+        doc_grid: Option<WordDocumentGrid>,
     ) -> Self {
         Self {
             page,
             columns,
             line_numbering,
-            break_to_next,
+            page_numbering,
+            break_type,
+            doc_grid,
         }
     }
 
+    #[allow(clippy::type_complexity)]
     pub(crate) const fn into_parts(
         self,
     ) -> (
         Option<WordPagePlan>,
         Option<WordColumnPlan>,
         Option<WordLineNumberingPlan>,
-        SectionBreakKind,
+        Option<WordPageNumberingPlan>,
+        Option<SectionBreakKind>,
+        Option<WordDocumentGrid>,
     ) {
         (
             self.page,
             self.columns,
             self.line_numbering,
-            self.break_to_next,
+            self.page_numbering,
+            self.break_type,
+            self.doc_grid,
         )
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum WordDocumentGridType {
+    Default,
+    Lines,
+    LinesAndChars,
+    SnapToChars,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct WordDocumentGrid {
+    grid_type: Option<WordDocumentGridType>,
+    line_pitch: Option<Twips>,
+    char_space: Option<i32>,
+}
+
+impl WordDocumentGrid {
+    pub(crate) const fn new(
+        grid_type: Option<WordDocumentGridType>,
+        line_pitch: Option<Twips>,
+        char_space: Option<i32>,
+    ) -> Self {
+        Self {
+            grid_type,
+            line_pitch,
+            char_space,
+        }
+    }
+
+    pub(crate) const fn into_parts(
+        self,
+    ) -> (Option<WordDocumentGridType>, Option<Twips>, Option<i32>) {
+        (self.grid_type, self.line_pitch, self.char_space)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum WordPageNumberFormat {
+    Decimal,
+    UpperRoman,
+    LowerRoman,
+    UpperLetter,
+    LowerLetter,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct WordPageNumberStart(u16);
+
+impl WordPageNumberStart {
+    pub(crate) const fn from_validated(value: u16) -> Self {
+        Self(value)
+    }
+
+    pub(crate) const fn value(self) -> u16 {
+        self.0
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct WordPageNumberingPlan {
+    format: Option<WordPageNumberFormat>,
+    start: Option<WordPageNumberStart>,
+}
+
+impl WordPageNumberingPlan {
+    pub(crate) const fn new(
+        format: Option<WordPageNumberFormat>,
+        start: Option<WordPageNumberStart>,
+    ) -> Self {
+        Self { format, start }
+    }
+
+    pub(crate) const fn into_parts(
+        self,
+    ) -> (Option<WordPageNumberFormat>, Option<WordPageNumberStart>) {
+        (self.format, self.start)
     }
 }
 
@@ -232,6 +325,9 @@ impl WordLineNumberingPlan {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum SectionBreakKind {
     NextPage,
+    Continuous,
+    EvenPage,
+    OddPage,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

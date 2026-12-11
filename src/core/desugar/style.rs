@@ -1,6 +1,7 @@
 use super::font::{FontDiagnosticTarget, FontPropertyAccumulator};
 use super::paragraph::DiagnosticReporter;
 use super::*;
+use crate::core::BuiltinParagraphStyleOverride;
 
 impl SurfaceDesugar {
     pub(super) fn lower_styles(
@@ -8,12 +9,74 @@ impl SurfaceDesugar {
         has_theme: bool,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> (StyleCatalog, StyleNameCatalog) {
+        let mut normal: Option<BuiltinParagraphStyleOverride> = None;
+        let mut headings: [Option<BuiltinParagraphStyleOverride>; 9] =
+            std::array::from_fn(|_| None);
         let mut styles = Vec::new();
         let mut character_styles = Vec::new();
         let mut paragraph_names = IndexMap::new();
         let mut character_names = IndexMap::new();
         for declaration in declarations {
             let origin = declaration.origin();
+            let Some(kind_token) = declaration.kind_token() else {
+                diagnostics.push(Diagnostic::internal_invariant(
+                    "parsed style declaration has no kind",
+                    origin,
+                ));
+                continue;
+            };
+            let kind_span = SourceSpan::from_range(kind_token.text_range());
+            if let Some((qualified, target_span)) = declaration.qualified_name() {
+                match kind_token.text() {
+                    "paragraph" => {}
+                    "character" => {
+                        diagnostics.push(Diagnostic::invalid_style_property(
+                            &qualified,
+                            "kind `paragraph` for built-in Word styles",
+                            kind_span,
+                        ));
+                        continue;
+                    }
+                    unsupported => {
+                        diagnostics
+                            .push(Diagnostic::unsupported_style_kind(unsupported, kind_span));
+                        continue;
+                    }
+                }
+                match Self::parse_builtin_paragraph_style_target(&qualified) {
+                    Some(None) => {
+                        if normal.is_some() {
+                            diagnostics.push(Diagnostic::duplicate_style(&qualified, origin));
+                            continue;
+                        }
+                        match Self::lower_paragraph_style_properties(declaration, has_theme, false)
+                        {
+                            Ok((_, properties)) => {
+                                normal =
+                                    Some(BuiltinParagraphStyleOverride::new(properties, origin));
+                            }
+                            Err(mut errors) => diagnostics.append(&mut errors),
+                        }
+                    }
+                    Some(Some(heading_index)) => {
+                        if headings[heading_index].is_some() {
+                            diagnostics.push(Diagnostic::duplicate_style(&qualified, origin));
+                            continue;
+                        }
+                        match Self::lower_paragraph_style_properties(declaration, has_theme, true) {
+                            Ok((_, properties)) => {
+                                headings[heading_index] =
+                                    Some(BuiltinParagraphStyleOverride::new(properties, origin));
+                            }
+                            Err(mut errors) => diagnostics.append(&mut errors),
+                        }
+                    }
+                    None => {
+                        diagnostics.push(Diagnostic::unknown_style(&qualified, target_span));
+                    }
+                }
+                continue;
+            }
             let Some(name_token) = declaration.name() else {
                 diagnostics.push(Diagnostic::internal_invariant(
                     "parsed style declaration has no name",
@@ -22,13 +85,6 @@ impl SurfaceDesugar {
                 continue;
             };
             let name = name_token.text().to_owned();
-            let Some(kind_token) = declaration.kind_token() else {
-                diagnostics.push(Diagnostic::internal_invariant(
-                    "parsed style declaration has no kind",
-                    origin,
-                ));
-                continue;
-            };
             match kind_token.text() {
                 "paragraph" => {
                     if paragraph_names.contains_key(&name) {
@@ -58,19 +114,36 @@ impl SurfaceDesugar {
                         Err(mut errors) => diagnostics.append(&mut errors),
                     }
                 }
-                unsupported => diagnostics.push(Diagnostic::unsupported_style_kind(
-                    unsupported,
-                    SourceSpan::from_range(kind_token.text_range()),
-                )),
+                unsupported => {
+                    diagnostics.push(Diagnostic::unsupported_style_kind(unsupported, kind_span));
+                }
             }
         }
         (
-            StyleCatalog::new(styles, character_styles),
+            StyleCatalog::new(normal, headings, styles, character_styles),
             StyleNameCatalog {
                 paragraphs: paragraph_names,
                 characters: character_names,
             },
         )
+    }
+
+    /// Parses `word.styles.normal` (`Some(None)`) or `word.styles.heading1..=9` (`Some(Some(0..=8))`).
+    fn parse_builtin_paragraph_style_target(qualified: &str) -> Option<Option<usize>> {
+        let member = qualified.strip_prefix("word.styles.")?;
+        if member == "normal" {
+            return Some(None);
+        }
+        let level_text = member.strip_prefix("heading")?;
+        if level_text.len() != 1 {
+            return None;
+        }
+        let digit = level_text.as_bytes()[0];
+        if (b'1'..=b'9').contains(&digit) {
+            Some(Some((digit - b'1') as usize))
+        } else {
+            None
+        }
     }
     pub(super) fn lower_character_style(
         declaration: syntax::Style,
@@ -156,6 +229,16 @@ impl SurfaceDesugar {
         has_theme: bool,
     ) -> Result<ParagraphStyle, Vec<Diagnostic>> {
         let origin = declaration.origin();
+        let (based_on, properties) =
+            Self::lower_paragraph_style_properties(declaration, has_theme, true)?;
+        Ok(ParagraphStyle::new(name, based_on, properties, origin))
+    }
+
+    fn lower_paragraph_style_properties(
+        declaration: syntax::Style,
+        has_theme: bool,
+        allow_based_on: bool,
+    ) -> Result<(ParagraphStyleBase, ParagraphStyleProperties), Vec<Diagnostic>> {
         let reporter = DiagnosticReporter::Style;
         let mut based_on = ParagraphStyleBase::Normal;
         let mut font = FontProperties::default();
@@ -214,7 +297,13 @@ impl SurfaceDesugar {
             };
             match property_name {
             "based_on" => {
-                if Self::qualified_name(&value).as_deref() == Some("word.styles.normal") {
+                if !allow_based_on {
+                    diagnostics.push(Diagnostic::invalid_style_property(
+                        "based_on",
+                        "omitted on built-in root style `word.styles.normal`",
+                        value.origin(),
+                    ));
+                } else if Self::qualified_name(&value).as_deref() == Some("word.styles.normal") {
                     based_on = ParagraphStyleBase::Normal;
                 } else {
                     diagnostics.push(Diagnostic::invalid_style_property(
@@ -330,8 +419,7 @@ impl SurfaceDesugar {
         }
 
         if diagnostics.is_empty() {
-            Ok(ParagraphStyle::new(
-                name,
+            Ok((
                 based_on,
                 ParagraphStyleProperties::new(
                     font,
@@ -368,7 +456,6 @@ impl SurfaceDesugar {
                         tabs,
                     ),
                 ),
-                origin,
             ))
         } else {
             Err(diagnostics)

@@ -80,6 +80,7 @@ impl<'a> Frontend<'a> {
         SurfaceDesugar::with_evaluation(
             document,
             self.parse.metadata().collect(),
+            self.parse.settings().collect(),
             self.parse.themes().collect(),
             self.parse.styles().collect(),
             self.parse.data_stores().collect(),

@@ -179,7 +179,13 @@ fn collect_image_handles(blocks: &[DocumentBlock], out: &mut Vec<ImageHandle>) {
             DocumentBlock::ContentControl(control) => {
                 collect_image_handles(control.blocks(), out);
             }
-            DocumentBlock::Paragraph(_) => {}
+            DocumentBlock::Paragraph(paragraph) => {
+                for run in paragraph.runs() {
+                    if let Some(drawing) = run.drawing() {
+                        out.push(drawing.image());
+                    }
+                }
+            }
         }
     }
 }

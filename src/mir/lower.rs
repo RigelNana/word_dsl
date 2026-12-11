@@ -15,35 +15,39 @@ use super::{
     AlternativeText, Block, BookmarkCatalog, BookmarkSymbol, Comment, CommentAuthor,
     CommentCatalog, CorePropertiesPlan, Document, DrawingParagraph, Emu, EmuSize,
     HeaderFooterReferences, HeadingNumberingBinding, HyperlinkTarget, ImageFormat,
-    ImageResourceCatalog, ImageResourceId, LanguageTag, MirBookmarkId, MirCommentId, MirNoteId,
-    MirRevisionId, Note, NoteCatalog, NoteKind, NoteReference, NumberingCatalog,
+    ImageResourceCatalog, ImageResourceId, InlineDrawing, LanguageTag, MirBookmarkId, MirCommentId,
+    MirNoteId, MirRevisionId, Note, NoteCatalog, NoteKind, NoteReference, NumberingCatalog,
     NumberingDefinitionId, NumberingInstanceId, NumberingLevel, NumberingLevelOverride,
-    NumberingReference, Paragraph, ParagraphProperties, PropertyText, RangeEvent, Revision,
-    RevisionCatalog, RevisionKind, Run, RunProperties, Section, SectionBreakKind,
+    NumberingReference, Paragraph, ParagraphProperties, PixelDimensions, PropertyText, RangeEvent,
+    Revision, RevisionCatalog, RevisionKind, Run, RunProperties, Section, SectionBreakKind,
     SectionPropertiesPlan, Story, StoryArena, StoryKind, Table, TableCell, TableGrid, TableRow,
     Textbox, TocOptions, Twips, WordBaselineOffset, WordBaselinePosition, WordBorderSize,
-    WordBorderSpace, WordBorderStyle, WordBreakClear, WordBreakKind, WordCharSpacing,
-    WordCharacterStyle, WordCharacterStyleId, WordCharacterStyleProperties, WordChoiceItem,
-    WordColor, WordColorIntent, WordColumnPlan, WordContentControl, WordContentControlAppearance,
-    WordContentControlId, WordContentControlKind, WordContentControlLock,
-    WordContentControlProperties, WordCustomXmlStore, WordCustomXmlStoreCatalog,
-    WordCustomXmlStoreId, WordDataBinding, WordEmphasisMark, WordFieldPlan, WordFontFamilyIntent,
-    WordFontFamilyPlan, WordFontScalePercent, WordFontSize, WordHighlightColor,
-    WordHorizontalRelativeTo, WordHyperlink, WordHyphenation, WordKerning, WordLineNumberCountBy,
-    WordLineNumberRestart, WordLineNumberStart, WordLineNumbering, WordLineNumberingPlan,
-    WordLineSpacing, WordNumberingAlignment, WordNumberingFormat, WordNumberingIndentation,
-    WordNumberingLevel, WordNumberingLevelParts, WordNumberingRestart, WordNumberingSuffix,
-    WordOutlineLevel, WordPageMargins, WordPageOrientation, WordPagePlan, WordPageSize,
-    WordParagraphAlignment, WordParagraphBorder, WordParagraphBorders, WordParagraphColor,
-    WordParagraphDirection, WordParagraphFormat, WordParagraphIndentation, WordParagraphPagination,
-    WordParagraphShading, WordParagraphSpacing, WordParagraphStyle, WordParagraphStyleBase,
-    WordParagraphStyleId, WordParagraphStyleProperties, WordParagraphTypography,
-    WordShadingPattern, WordStyleCatalog, WordStyleFont, WordTabAlignment, WordTabLeader,
-    WordTabStop, WordTableAlignment, WordTableBorders, WordTableCellBorders, WordTableCellFormat,
+    WordBorderSpace, WordBorderStyle, WordBreakClear, WordBreakKind,
+    WordBuiltinParagraphStyleOverride, WordCharSpacing, WordCharacterStyle, WordCharacterStyleId,
+    WordCharacterStyleProperties, WordChoiceItem, WordColor, WordColorIntent, WordColumnPlan,
+    WordContentControl, WordContentControlAppearance, WordContentControlId, WordContentControlKind,
+    WordContentControlLock, WordContentControlProperties, WordCustomXmlStore,
+    WordCustomXmlStoreCatalog, WordCustomXmlStoreId, WordDataBinding, WordDocumentGrid,
+    WordDocumentGridType, WordDocumentSettings, WordEmphasisMark, WordFieldPlan, WordFitText,
+    WordFontFamilyIntent, WordFontFamilyPlan, WordFontScalePercent, WordFontSize,
+    WordHighlightColor, WordHorizontalRelativeTo, WordHyperlink, WordHyphenation,
+    WordImageAlignment, WordKerning, WordLineNumberCountBy, WordLineNumberRestart,
+    WordLineNumberStart, WordLineNumbering, WordLineNumberingPlan, WordLineSpacing,
+    WordNumberingAlignment, WordNumberingFormat, WordNumberingIndentation, WordNumberingLevel,
+    WordNumberingLevelParts, WordNumberingRestart, WordNumberingSuffix, WordOutlineLevel,
+    WordPageMargins, WordPageNumberFormat, WordPageNumberStart, WordPageNumberingPlan,
+    WordPageOrientation, WordPagePlan, WordPageSize, WordParagraphAlignment, WordParagraphBorder,
+    WordParagraphBorders, WordParagraphColor, WordParagraphDirection, WordParagraphFormat,
+    WordParagraphIndentation, WordParagraphPagination, WordParagraphShading, WordParagraphSpacing,
+    WordParagraphStyle, WordParagraphStyleBase, WordParagraphStyleId, WordParagraphStyleProperties,
+    WordParagraphTypography, WordPunctuationCompression, WordShadingPattern, WordStyleCatalog,
+    WordStyleFont, WordStyleRefTarget, WordSymbol, WordTabAlignment, WordTabLeader, WordTabStop,
+    WordTableAlignment, WordTableBorders, WordTableCellBorders, WordTableCellFormat,
     WordTableCellMargins, WordTableCellVerticalAlignment, WordTableDirection, WordTableFormat,
     WordTableRowFormat, WordTableRowHeight, WordTextAlignment, WordTextDirection,
-    WordTextboxMargins, WordTextboxWrap, WordTheme, WordUnderlineColor, WordUnderlineStyle,
-    WordVerticalRelativeTo,
+    WordTextboxBorder, WordTextboxFill, WordTextboxMargins, WordTextboxTextDirection,
+    WordTextboxVerticalAlignment, WordTextboxWrap, WordTheme, WordUnderlineColor,
+    WordUnderlineStyle, WordVerticalRelativeTo,
 };
 
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -63,13 +67,14 @@ pub(super) struct ActiveMirList {
 }
 
 pub(super) struct FlowLowerContext<'a> {
-    pub(super) resource_by_asset: &'a [Option<ImageResourceId>],
+    pub(super) resource_by_asset: &'a [Option<(ImageResourceId, PixelDimensions)>],
     pub(super) includes_headings: &'a mut bool,
     pub(super) hir_numberings: &'a hir::NumberingCatalog,
     pub(super) numbering: &'a mut NumberingCatalog,
     pub(super) story_lists: &'a mut IndexMap<hir::HirListId, ActiveMirList>,
     pub(super) flows: &'a mut [Option<hir::Flow>],
     pub(super) stories: &'a mut StoryArena,
+    pub(super) next_fit_text_id: &'a mut u32,
     pub(super) diagnostics: &'a mut Vec<Diagnostic>,
 }
 
@@ -89,6 +94,7 @@ impl HirLower {
         let hir::DocumentParts {
             sections: hir_sections,
             metadata,
+            settings,
             theme,
             styles,
             numberings: hir_numberings,
@@ -105,8 +111,10 @@ impl HirLower {
         } = self.document.into_parts();
         let custom_xml = Self::lower_custom_xml_stores(hir_custom_xml);
         let core_properties = metadata.map(Self::lower_core_properties);
+        let settings = settings.map(Self::lower_document_settings);
         let theme = theme.map(Self::lower_theme);
-        let (paragraph_styles, character_styles) = Self::lower_styles(styles);
+        let (normal_style, heading_styles, paragraph_styles, character_styles) =
+            Self::lower_styles(styles);
         let bookmarks = BookmarkCatalog::new(
             symbols
                 .into_bookmarks()
@@ -145,8 +153,10 @@ impl HirLower {
         for asset in hir_assets.into_assets() {
             let (source, asset_origin) = asset.into_parts();
             let resource = match assets.load(&source) {
-                Ok(bytes) => match ImageFormat::detect(&bytes) {
-                    Some(format) => Some(images.register(bytes, format, asset_origin)),
+                Ok(bytes) => match ImageFormat::detect_with_dimensions(&bytes) {
+                    Some((format, dimensions)) => {
+                        Some((images.register(bytes, format, asset_origin), dimensions))
+                    }
                     None => {
                         diagnostics
                             .push(Diagnostic::unsupported_image_format(&source, asset_origin));
@@ -170,6 +180,7 @@ impl HirLower {
         let mut includes_headings = false;
         let mut numbering = NumberingCatalog::new();
         let mut stories = StoryArena::new(origin);
+        let mut next_fit_text_id = 1_u32;
         let mut notes = NoteCatalog::new();
         for (index, note) in hir_notes.into_notes().into_iter().enumerate() {
             let (kind, content, note_origin) = note.into_parts();
@@ -186,6 +197,7 @@ impl HirLower {
                 story_lists: &mut note_lists,
                 flows: &mut flows,
                 stories: &mut stories,
+                next_fit_text_id: &mut next_fit_text_id,
                 diagnostics: &mut diagnostics,
             };
             let blocks = Self::lower_flow(blocks, &mut context, None);
@@ -214,6 +226,7 @@ impl HirLower {
                 story_lists: &mut comment_lists,
                 flows: &mut flows,
                 stories: &mut stories,
+                next_fit_text_id: &mut next_fit_text_id,
                 diagnostics: &mut diagnostics,
             };
             let blocks = Self::lower_flow(blocks, &mut context, None);
@@ -246,6 +259,7 @@ impl HirLower {
                     story_lists: &mut main_story_lists,
                     flows: &mut flows,
                     stories: &mut stories,
+                    next_fit_text_id: &mut next_fit_text_id,
                     diagnostics: &mut diagnostics,
                 };
                 Self::lower_flow(flow, &mut context, None)
@@ -266,6 +280,7 @@ impl HirLower {
                     &hir_numberings,
                     &mut numbering,
                     &mut stories,
+                    &mut next_fit_text_id,
                     &mut diagnostics,
                 ) {
                     let story = stories.register(story);
@@ -285,6 +300,7 @@ impl HirLower {
                     &hir_numberings,
                     &mut numbering,
                     &mut stories,
+                    &mut next_fit_text_id,
                     &mut diagnostics,
                 ) {
                     let story = stories.register(story);
@@ -301,6 +317,9 @@ impl HirLower {
             ));
         }
 
+        if heading_styles.iter().any(Option::is_some) {
+            includes_headings = true;
+        }
         let heading_numbering = if includes_headings
             && let Some(def_id) = hir_numberings.heading_numbering()
             && let Some(definition) = hir_numberings.get(def_id)
@@ -317,12 +336,15 @@ impl HirLower {
         if diagnostics.is_empty() {
             Ok(Document::new(super::DocumentParts {
                 core_properties,
+                settings,
                 sections,
                 stories,
                 styles: WordStyleCatalog::new(
                     includes_headings,
                     heading_numbering,
                     theme,
+                    normal_style,
+                    heading_styles,
                     paragraph_styles,
                     character_styles,
                 ),
@@ -368,6 +390,7 @@ impl HirLower {
                         properties,
                         paragraph_origin,
                         paragraph_syntax,
+                        context,
                     )));
                 }
                 hir::Block::List(list) => {
@@ -393,8 +416,9 @@ impl HirLower {
                     )));
                 }
                 hir::Block::Figure(figure) => {
-                    let (asset, width, height, alt_text, figure_origin) = figure.into_parts();
-                    let Some(resource) = context
+                    let (asset, size, alt_text, alignment, keep_with_next, figure_origin) =
+                        figure.into_parts();
+                    let Some((resource, pixels)) = context
                         .resource_by_asset
                         .get(asset.index())
                         .copied()
@@ -402,11 +426,26 @@ impl HirLower {
                     else {
                         continue;
                     };
+                    let Some(extent) = Self::resolve_image_extent(
+                        size,
+                        pixels,
+                        figure_origin,
+                        context.diagnostics,
+                    ) else {
+                        continue;
+                    };
                     let (text, provenance, text_origin) = alt_text.into_parts();
+                    let alignment = alignment.map(|alignment| match alignment {
+                        hir::ImageAlignment::Left => WordImageAlignment::Left,
+                        hir::ImageAlignment::Center => WordImageAlignment::Center,
+                        hir::ImageAlignment::Right => WordImageAlignment::Right,
+                    });
                     blocks.push(Block::Drawing(DrawingParagraph::new(
                         resource,
-                        EmuSize::new(Self::lower_emu(width), Self::lower_emu(height)),
+                        extent,
                         AlternativeText::new(text, provenance, text_origin),
+                        alignment,
+                        keep_with_next,
                         figure_origin,
                     )));
                 }
@@ -421,6 +460,10 @@ impl HirLower {
                         wrap,
                         margins,
                         wrap_margins,
+                        text_direction,
+                        vertical_alignment,
+                        fill,
+                        border,
                         z_index,
                         allow_overlap,
                         lock_anchor,
@@ -445,6 +488,7 @@ impl HirLower {
                             story_lists: &mut textbox_lists,
                             flows: context.flows,
                             stories: context.stories,
+                            next_fit_text_id: context.next_fit_text_id,
                             diagnostics: context.diagnostics,
                         };
                         Self::lower_flow(content_blocks, &mut textbox_context, None)
@@ -516,6 +560,44 @@ impl HirLower {
                         },
                         margins,
                         lower_margins(wrap_margins),
+                        text_direction.map(|value| match value {
+                            hir::TextboxTextDirection::Horizontal => {
+                                WordTextboxTextDirection::Horizontal
+                            }
+                            hir::TextboxTextDirection::VerticalRotated => {
+                                WordTextboxTextDirection::VerticalRotated
+                            }
+                            hir::TextboxTextDirection::Vertical => {
+                                WordTextboxTextDirection::Vertical
+                            }
+                            hir::TextboxTextDirection::BottomToTop => {
+                                WordTextboxTextDirection::BottomToTop
+                            }
+                        }),
+                        vertical_alignment.map(|value| match value {
+                            hir::TextboxVerticalAlignment::Top => WordTextboxVerticalAlignment::Top,
+                            hir::TextboxVerticalAlignment::Center => {
+                                WordTextboxVerticalAlignment::Center
+                            }
+                            hir::TextboxVerticalAlignment::Bottom => {
+                                WordTextboxVerticalAlignment::Bottom
+                            }
+                        }),
+                        match fill {
+                            hir::TextboxFill::None => WordTextboxFill::None,
+                            hir::TextboxFill::Solid(color) => {
+                                WordTextboxFill::Solid(WordColor::from_validated(color.value()))
+                            }
+                        },
+                        match border {
+                            hir::TextboxBorder::None => WordTextboxBorder::None,
+                            hir::TextboxBorder::Solid { color, width } => {
+                                WordTextboxBorder::Solid {
+                                    color: WordColor::from_validated(color.value()),
+                                    width: Self::lower_emu(width),
+                                }
+                            }
+                        },
                         z_index,
                         allow_overlap,
                         lock_anchor,
@@ -574,7 +656,8 @@ impl HirLower {
     }
 
     fn lower_section_properties(format: hir::SectionFormat) -> SectionPropertiesPlan {
-        let (page, columns, line_numbering) = format.into_parts();
+        let (page, columns, line_numbering, break_type, page_numbering, doc_grid) =
+            format.into_parts();
         let page = match page {
             hir::PageIntent::ConsumerDefault => None,
             hir::PageIntent::Explicit(page) => {
@@ -656,7 +739,46 @@ impl HirLower {
                 distance.map(Self::lower_nonnegative_twips),
             )
         });
-        SectionPropertiesPlan::new(page, columns, line_numbering, SectionBreakKind::NextPage)
+        let page_numbering = page_numbering.map(|page_numbering| {
+            let (format, start) = page_numbering.into_parts();
+            WordPageNumberingPlan::new(
+                format.map(|format| match format {
+                    hir::PageNumberFormat::Decimal => WordPageNumberFormat::Decimal,
+                    hir::PageNumberFormat::UpperRoman => WordPageNumberFormat::UpperRoman,
+                    hir::PageNumberFormat::LowerRoman => WordPageNumberFormat::LowerRoman,
+                    hir::PageNumberFormat::UpperLetter => WordPageNumberFormat::UpperLetter,
+                    hir::PageNumberFormat::LowerLetter => WordPageNumberFormat::LowerLetter,
+                }),
+                start.map(|start| WordPageNumberStart::from_validated(start.value())),
+            )
+        });
+        let break_type = break_type.map(|break_type| match break_type {
+            hir::SectionBreakType::NextPage => SectionBreakKind::NextPage,
+            hir::SectionBreakType::Continuous => SectionBreakKind::Continuous,
+            hir::SectionBreakType::EvenPage => SectionBreakKind::EvenPage,
+            hir::SectionBreakType::OddPage => SectionBreakKind::OddPage,
+        });
+        let doc_grid = doc_grid.map(|doc_grid| {
+            let (grid_type, line_pitch, char_space) = doc_grid.into_parts();
+            WordDocumentGrid::new(
+                grid_type.map(|grid_type| match grid_type {
+                    hir::DocumentGridType::Default => WordDocumentGridType::Default,
+                    hir::DocumentGridType::Lines => WordDocumentGridType::Lines,
+                    hir::DocumentGridType::LinesAndChars => WordDocumentGridType::LinesAndChars,
+                    hir::DocumentGridType::SnapToChars => WordDocumentGridType::SnapToChars,
+                }),
+                line_pitch.map(Self::lower_twips),
+                char_space,
+            )
+        });
+        SectionPropertiesPlan::new(
+            page,
+            columns,
+            line_numbering,
+            page_numbering,
+            break_type,
+            doc_grid,
+        )
     }
 
     fn lower_theme(theme: hir::Theme) -> WordTheme {
@@ -670,10 +792,30 @@ impl HirLower {
         )
     }
 
+    #[allow(clippy::type_complexity)]
     fn lower_styles(
         styles: hir::StyleCatalog,
-    ) -> (Vec<WordParagraphStyle>, Vec<WordCharacterStyle>) {
-        let (source_paragraphs, source_characters) = styles.into_parts();
+    ) -> (
+        Option<WordBuiltinParagraphStyleOverride>,
+        [Option<WordBuiltinParagraphStyleOverride>; 9],
+        Vec<WordParagraphStyle>,
+        Vec<WordCharacterStyle>,
+    ) {
+        let (source_normal, source_headings, source_paragraphs, source_characters) =
+            styles.into_parts();
+        let normal_style = source_normal.map(|style| {
+            let (properties, origin) = style.into_parts();
+            WordBuiltinParagraphStyleOverride::new(Self::lower_style_properties(properties), origin)
+        });
+        let heading_styles = source_headings.map(|entry| {
+            entry.map(|style| {
+                let (properties, origin) = style.into_parts();
+                WordBuiltinParagraphStyleOverride::new(
+                    Self::lower_style_properties(properties),
+                    origin,
+                )
+            })
+        });
         let paragraph_styles = source_paragraphs
             .into_iter()
             .enumerate()
@@ -704,7 +846,12 @@ impl HirLower {
                 )
             })
             .collect();
-        (paragraph_styles, character_styles)
+        (
+            normal_style,
+            heading_styles,
+            paragraph_styles,
+            character_styles,
+        )
     }
 
     fn lower_character_style_properties(
@@ -760,6 +907,7 @@ impl HirLower {
             kerning,
             underline_color,
             highlight,
+            fit_width,
         ) = font.into_parts();
         let family = family.map(|family| {
             let (ascii, high_ansi, east_asia, complex_script) = family.into_parts();
@@ -874,6 +1022,7 @@ impl HirLower {
             kerning.map(|value| WordKerning::from_validated(value.half_points())),
             underline_color,
             highlight,
+            fit_width.map(|value| WordFitText::from_validated(value.twips(), None)),
         ))
     }
 
@@ -889,6 +1038,38 @@ impl HirLower {
             LanguageTag::from_validated(Self::lower_property_text(language.into_value()))
         });
         CorePropertiesPlan::new(title, authors, language, origin)
+    }
+
+    fn lower_document_settings(settings: hir::DocumentSettings) -> WordDocumentSettings {
+        let (
+            punctuation_compression,
+            punctuation_kerning,
+            east_asia_layout,
+            default_tab_stop,
+            latin_language,
+            east_asia_language,
+            origin,
+        ) = settings.into_parts();
+        let punctuation_compression = punctuation_compression.map(|value| match value {
+            hir::PunctuationCompression::None => WordPunctuationCompression::None,
+            hir::PunctuationCompression::Compress => WordPunctuationCompression::Compress,
+            hir::PunctuationCompression::CompressAndKana => {
+                WordPunctuationCompression::CompressAndKana
+            }
+        });
+        let default_tab_stop = default_tab_stop.map(Self::lower_twips);
+        let lower_language = |language: hir::LanguageTag| {
+            LanguageTag::from_validated(Self::lower_property_text(language.into_value()))
+        };
+        WordDocumentSettings::new(
+            punctuation_compression,
+            punctuation_kerning,
+            east_asia_layout,
+            default_tab_stop,
+            latin_language.map(lower_language),
+            east_asia_language.map(lower_language),
+            origin,
+        )
     }
 
     fn lower_property_text(value: hir::TextFragment) -> PropertyText {
@@ -1017,6 +1198,67 @@ impl HirLower {
     fn lower_choice_item(item: hir::ChoiceItem) -> WordChoiceItem {
         let (display, value) = item.into_parts();
         WordChoiceItem::new(display, value)
+    }
+
+    pub(super) fn resolve_image_extent(
+        size: hir::ImageSizeSpec,
+        pixels: PixelDimensions,
+        origin: SourceSpan,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) -> Option<EmuSize> {
+        const MAX_POSITIVE_COORDINATE: u128 = 27_273_042_316_900;
+        match size {
+            hir::ImageSizeSpec::Exact { width, height } => Some(EmuSize::new(
+                Self::lower_emu(width),
+                Self::lower_emu(height),
+            )),
+            hir::ImageSizeSpec::FitWidth(width) => {
+                let width_emu = Self::lower_emu(width);
+                let computed = Self::round_scaled(
+                    width_emu.value() as u128,
+                    1,
+                    u128::from(pixels.height()),
+                    u128::from(pixels.width()),
+                )
+                .filter(|value| *value > 0 && *value <= MAX_POSITIVE_COORDINATE)
+                .and_then(|value| i64::try_from(value).ok());
+                match computed {
+                    Some(height_emu) => {
+                        Some(EmuSize::new(width_emu, Emu::from_rounded(height_emu)))
+                    }
+                    None => {
+                        diagnostics.push(Diagnostic::invalid_image_size(
+                            "height",
+                            "computed proportional height out of range",
+                            origin,
+                        ));
+                        None
+                    }
+                }
+            }
+            hir::ImageSizeSpec::FitHeight(height) => {
+                let height_emu = Self::lower_emu(height);
+                let computed = Self::round_scaled(
+                    height_emu.value() as u128,
+                    1,
+                    u128::from(pixels.width()),
+                    u128::from(pixels.height()),
+                )
+                .filter(|value| *value > 0 && *value <= MAX_POSITIVE_COORDINATE)
+                .and_then(|value| i64::try_from(value).ok());
+                match computed {
+                    Some(width_emu) => Some(EmuSize::new(Emu::from_rounded(width_emu), height_emu)),
+                    None => {
+                        diagnostics.push(Diagnostic::invalid_image_size(
+                            "width",
+                            "computed proportional width out of range",
+                            origin,
+                        ));
+                        None
+                    }
+                }
+            }
+        }
     }
 
     fn lower_emu(length: hir::Length) -> Emu {

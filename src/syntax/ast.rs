@@ -13,13 +13,15 @@ pub(crate) use blocks::{
 };
 pub(crate) use declarations::{
     CallableParameter, ComponentDeclaration, ComponentKind, DataStore, EnumDeclaration,
-    FunctionDeclaration, LetDeclaration, Metadata, Numbering, ParamType, Params, Style, Theme,
+    FunctionDeclaration, LetDeclaration, Metadata, Numbering, ParamType, Params, Settings, Style,
+    Theme,
 };
 pub(crate) use expression::{
     CallArgument, CallExpression, Expression, ListComprehension, MatchArm, MatchPattern,
     NamedArgument, RecordExpression,
 };
 pub(crate) use inline::{
-    Bookmark, Comment, FieldInterpolation, Inline, InlineBreak, InlineContentControl,
-    InlineSequence, InlineTab, Link, Note, ProseParagraph, Revision, Span, ValueInterpolation,
+    Bookmark, Comment, FieldCall, FieldInterpolation, Inline, InlineBreak, InlineContentControl,
+    InlineSequence, InlineSymbol, InlineTab, Link, Note, ProseParagraph, Revision, Span,
+    ValueInterpolation,
 };

@@ -8,6 +8,8 @@ impl<'source, 'tokens> Parser<'source, 'tokens> {
         while !self.at_end() && !self.at(SyntaxKind::PreambleFence) {
             if self.at_identifier_text("metadata") {
                 self.parse_metadata();
+            } else if self.at_identifier_text("settings") {
+                self.parse_settings();
             } else if self.at_identifier_text("theme") {
                 self.parse_theme();
             } else if self.at_identifier_text("style") {
@@ -44,6 +46,14 @@ impl<'source, 'tokens> Parser<'source, 'tokens> {
         self.finish();
     }
 
+    pub(super) fn parse_settings(&mut self) {
+        self.start(SyntaxKind::Settings);
+        self.bump();
+        self.eat_expression_layout();
+        self.parse_property_block(SyntaxKind::SettingsProperty);
+        self.finish();
+    }
+
     pub(super) fn parse_theme(&mut self) {
         self.start(SyntaxKind::Theme);
         self.bump();
@@ -56,7 +66,21 @@ impl<'source, 'tokens> Parser<'source, 'tokens> {
         self.start(SyntaxKind::Style);
         self.bump();
         self.eat_expression_layout();
-        self.expect(SyntaxKind::Identifier);
+        if self.at(SyntaxKind::Identifier)
+            && self.kind_after_expression_layout(self.position + 1) == Some(SyntaxKind::Dot)
+        {
+            self.start(SyntaxKind::QualifiedNameExpression);
+            self.bump();
+            while self.kind_after_expression_layout(self.position) == Some(SyntaxKind::Dot) {
+                self.eat_expression_layout();
+                self.bump();
+                self.eat_expression_layout();
+                self.expect(SyntaxKind::Identifier);
+            }
+            self.finish();
+        } else {
+            self.expect(SyntaxKind::Identifier);
+        }
         self.eat_expression_layout();
         self.expect(SyntaxKind::Colon);
         self.eat_expression_layout();

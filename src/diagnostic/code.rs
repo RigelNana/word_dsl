@@ -364,6 +364,22 @@ pub enum DiagnosticCode {
     UnknownListId,
     /// A nested list exceeded Word's 9-level limit or its numbering definition's levels.
     ListDepthExceeded,
+    /// More than one top-level settings declaration was provided.
+    DuplicateSettings,
+    /// A settings property appeared more than once.
+    DuplicateSettingsProperty,
+    /// A settings property had the wrong value shape or value.
+    InvalidSettingsProperty,
+    /// A settings property is not supported.
+    UnsupportedSettingsProperty,
+    /// A symbol directive omitted a required `font` or `char` argument.
+    MissingSymbolArgument,
+    /// A symbol directive argument appeared more than once.
+    DuplicateSymbolArgument,
+    /// A symbol directive argument had the wrong value shape or value.
+    InvalidSymbolArgument,
+    /// A symbol directive argument is not supported.
+    UnsupportedSymbolArgument,
     /// A compiler invariant failed without writing output.
     InternalInvariant,
 }
@@ -551,6 +567,14 @@ impl DiagnosticCode {
             Self::DuplicateListId => "WD1337",
             Self::UnknownListId => "WD1338",
             Self::ListDepthExceeded => "WD1339",
+            Self::DuplicateSettings => "WD1340",
+            Self::DuplicateSettingsProperty => "WD1341",
+            Self::InvalidSettingsProperty => "WD1342",
+            Self::UnsupportedSettingsProperty => "WD4029",
+            Self::MissingSymbolArgument => "WD1343",
+            Self::DuplicateSymbolArgument => "WD1344",
+            Self::InvalidSymbolArgument => "WD1345",
+            Self::UnsupportedSymbolArgument => "WD4030",
             Self::InvalidXmlCharacter => "WD5001",
             Self::InternalInvariant => "WD6001",
         }

@@ -52,21 +52,27 @@ impl HirLower {
             hanging,
             hanging_chars,
         ) = indentation.into_parts();
+        let lower_signed_twips = |value: hir::SignedLength| {
+            let (negative, length) = value.into_parts();
+            let magnitude = i32::try_from(Self::lower_nonnegative_twips(length).value())
+                .expect("validated signed indentation fits in i32");
+            if negative { -magnitude } else { magnitude }
+        };
         let indentation = WordParagraphIndentation::new(
-            start.map(Self::lower_twips),
+            start.map(lower_signed_twips),
             start_chars
                 .map(|value| i32::try_from(value.value()).expect("validated character indent")),
-            end.map(Self::lower_twips),
+            end.map(lower_signed_twips),
             end_chars
                 .map(|value| i32::try_from(value.value()).expect("validated character indent")),
-            first_line.map(Self::lower_twips),
+            first_line.map(Self::lower_nonnegative_twips),
             first_line_chars
                 .map(|value| i32::try_from(value.value()).expect("validated character indent")),
-            hanging.map(Self::lower_twips),
+            hanging.map(Self::lower_nonnegative_twips),
             hanging_chars
                 .map(|value| i32::try_from(value.value()).expect("validated character indent")),
         );
-        let (before, after, line) = spacing.into_parts();
+        let (before, before_lines, after, after_lines, line) = spacing.into_parts();
         let line = line.map(|line| match line {
             hir::LineSpacing::Multiple {
                 numerator,
@@ -82,8 +88,10 @@ impl HirLower {
             }
         });
         let spacing = WordParagraphSpacing::new(
-            before.map(Self::lower_twips),
-            after.map(Self::lower_twips),
+            before.map(Self::lower_nonnegative_twips),
+            before_lines.map(hir::LineUnitSpacing::value),
+            after.map(Self::lower_nonnegative_twips),
+            after_lines.map(hir::LineUnitSpacing::value),
             line,
         );
         let (

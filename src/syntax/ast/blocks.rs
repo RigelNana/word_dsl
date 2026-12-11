@@ -712,6 +712,10 @@ pub(crate) struct Image {
 }
 
 impl Image {
+    pub(crate) fn cast(syntax: SyntaxNode) -> Option<Self> {
+        (syntax.kind() == SyntaxKind::Image).then_some(Self { syntax })
+    }
+
     pub(crate) fn arguments(&self) -> impl Iterator<Item = NamedArgument> + '_ {
         self.syntax
             .children()

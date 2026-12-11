@@ -114,7 +114,7 @@ impl<W: Write + Seek> Emitter<W> {
                 Self::write_comments(archive, package, part_id, comments)
             }
             (PartKind::Settings, PartBody::Settings(settings)) => {
-                Self::write_word_settings(archive, *settings)
+                Self::write_word_settings(archive, settings)
             }
             (PartKind::CoreProperties, PartBody::CoreProperties(core_properties)) => {
                 Self::write_core_properties(archive, core_properties)

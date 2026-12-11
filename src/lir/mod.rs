@@ -38,7 +38,7 @@ pub(crate) use header_footer::{
     HeaderFooterHandle, HeaderFooterKind, HeaderFooterPart, HeaderFooterReference, HeaderFooterSlot,
 };
 pub use image::{Emu, EmuSize, InlineImage};
-pub(crate) use image::{ImageFormat, ImageHandle, WordImage};
+pub(crate) use image::{ImageFormat, ImageHandle, WordImage, WordImageAlignment};
 pub(crate) use note::{NoteReference, WordNote, WordNoteBody, WordNoteId, WordNoteKind, WordNotes};
 pub(crate) use numbering::{
     AbstractNumberId, AbstractNumbering, HeadingNumberingBinding, NumberId, NumberingInstance,
@@ -61,24 +61,28 @@ pub(crate) use paragraph::{
 pub(crate) use range::{RangeMarker, RangeMarkerKind, WordHyperlink, WordHyperlinkTarget};
 pub(crate) use revision::{WordRevision, WordRevisionId, WordRevisionKind};
 pub use run::{Paragraph, Run};
-pub(crate) use run::{ParagraphProperties, WordBreak, WordBreakClear, WordOutlineLevel};
+pub(crate) use run::{
+    ParagraphProperties, WordBreak, WordBreakClear, WordOutlineLevel, WordSymbol,
+};
 pub(crate) use sdt::{MceNamespaces, WordContentControlAppearance, WordContentControlLock};
 pub use sdt::{
     WordChoiceItem, WordContentControl, WordContentControlKind, WordContentControlProperties,
     WordDataBinding,
 };
 pub(crate) use section::{
-    LineNumberRestart, LineNumbering, PageMargins, PageOrientation, PageProperties, PageSize,
-    SectionBreakKind, SectionColumns, SectionProperties,
+    DocumentGrid, DocumentGridType, LineNumberRestart, LineNumbering, PageMargins,
+    PageNumberFormat, PageNumbering, PageOrientation, PageProperties, PageSize, SectionBreakKind,
+    SectionColumns, SectionProperties,
 };
-pub(crate) use settings::WordSettings;
+pub(crate) use settings::{WordPunctuationCompression, WordSettings, WordSettingsParts};
 pub(crate) use style::{
     BuiltinParagraphStyle, ParagraphStyleReference, RgbColor, WordBaselineOffset,
     WordBaselinePosition, WordCharSpacing, WordCharacterStyle, WordCharacterStyleId,
-    WordCharacterStyleProperties, WordColorIntent, WordEmphasisMark, WordFontFamilyIntent,
-    WordFontFamilyPlan, WordFontScalePercent, WordFontSize, WordHighlightColor, WordKerning,
-    WordParagraphAlignment, WordParagraphStyle, WordParagraphStyleId, WordParagraphStyleProperties,
-    WordStyleFont, WordStyles, WordTheme, WordUnderlineColor, WordUnderlineStyle,
+    WordCharacterStyleProperties, WordColorIntent, WordDefaultLanguages, WordEmphasisMark,
+    WordFitText, WordFontFamilyIntent, WordFontFamilyPlan, WordFontScalePercent, WordFontSize,
+    WordHighlightColor, WordKerning, WordParagraphAlignment, WordParagraphStyle,
+    WordParagraphStyleId, WordParagraphStyleProperties, WordStyleFont, WordStyles, WordTheme,
+    WordUnderlineColor, WordUnderlineStyle,
 };
 pub(crate) use table::{
     PercentFiftieths, Table, TableCell, TableGrid, TableRow, Twips, WordTableAlignment,
@@ -89,6 +93,7 @@ pub(crate) use table::{
 pub use text::{InvalidText, Text};
 pub use textbox::WordTextbox;
 pub(crate) use textbox::{
-    WordBodyMargins, WordHorizontalRelativeTo, WordTextboxWrap, WordVerticalRelativeTo,
-    WordWrapMargins,
+    WordBodyMargins, WordHorizontalRelativeTo, WordTextboxBorder, WordTextboxFill,
+    WordTextboxTextDirection, WordTextboxVerticalAlignment, WordTextboxWrap,
+    WordVerticalRelativeTo, WordWrapMargins,
 };

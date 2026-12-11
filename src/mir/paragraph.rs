@@ -68,7 +68,7 @@ impl WordParagraphFormat {
             indentation: WordParagraphIndentation::new(
                 None, None, None, None, None, None, None, None,
             ),
-            spacing: WordParagraphSpacing::new(None, None, None),
+            spacing: WordParagraphSpacing::new(None, None, None, None, None),
             pagination: WordParagraphPagination::new(None, None, None, None),
             typography: WordParagraphTypography::new((
                 None, None, None, None, None, None, None, None, None, None, None, None,
@@ -88,7 +88,7 @@ impl WordParagraphFormat {
             indentation: WordParagraphIndentation::new(
                 None, None, None, None, None, None, None, None,
             ),
-            spacing: WordParagraphSpacing::new(None, None, None),
+            spacing: WordParagraphSpacing::new(None, None, None, None, None),
             pagination: WordParagraphPagination::new(Some(true), Some(true), None, None),
             typography: WordParagraphTypography::new((
                 None, None, None, None, None, None, None, None, None, None, None, None,
@@ -101,7 +101,8 @@ impl WordParagraphFormat {
 
     pub(crate) fn set_default_start_indent(&mut self, start: Twips) {
         if self.indentation.start.is_none() && self.indentation.start_chars.is_none() {
-            self.indentation.start = Some(start);
+            self.indentation.start =
+                Some(i32::try_from(start.value()).expect("validated twips fit in i32"));
         }
     }
 
@@ -468,9 +469,9 @@ impl WordParagraphPagination {
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) struct WordParagraphIndentation {
-    start: Option<Twips>,
+    start: Option<i32>,
     start_chars: Option<i32>,
-    end: Option<Twips>,
+    end: Option<i32>,
     end_chars: Option<i32>,
     first_line: Option<Twips>,
     first_line_chars: Option<i32>,
@@ -481,9 +482,9 @@ pub(crate) struct WordParagraphIndentation {
 impl WordParagraphIndentation {
     #[allow(clippy::too_many_arguments)]
     pub(crate) const fn new(
-        start: Option<Twips>,
+        start: Option<i32>,
         start_chars: Option<i32>,
-        end: Option<Twips>,
+        end: Option<i32>,
         end_chars: Option<i32>,
         first_line: Option<Twips>,
         first_line_chars: Option<i32>,
@@ -506,9 +507,9 @@ impl WordParagraphIndentation {
     pub(crate) const fn into_parts(
         self,
     ) -> (
-        Option<Twips>,
         Option<i32>,
-        Option<Twips>,
+        Option<i32>,
+        Option<i32>,
         Option<i32>,
         Option<Twips>,
         Option<i32>,
@@ -531,27 +532,46 @@ impl WordParagraphIndentation {
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) struct WordParagraphSpacing {
     before: Option<Twips>,
+    before_lines: Option<u32>,
     after: Option<Twips>,
+    after_lines: Option<u32>,
     line: Option<WordLineSpacing>,
 }
 
 impl WordParagraphSpacing {
     pub(crate) const fn new(
         before: Option<Twips>,
+        before_lines: Option<u32>,
         after: Option<Twips>,
+        after_lines: Option<u32>,
         line: Option<WordLineSpacing>,
     ) -> Self {
         Self {
             before,
+            before_lines,
             after,
+            after_lines,
             line,
         }
     }
 
+    #[allow(clippy::type_complexity)]
     pub(crate) const fn into_parts(
         self,
-    ) -> (Option<Twips>, Option<Twips>, Option<WordLineSpacing>) {
-        (self.before, self.after, self.line)
+    ) -> (
+        Option<Twips>,
+        Option<u32>,
+        Option<Twips>,
+        Option<u32>,
+        Option<WordLineSpacing>,
+    ) {
+        (
+            self.before,
+            self.before_lines,
+            self.after,
+            self.after_lines,
+            self.line,
+        )
     }
 }
 

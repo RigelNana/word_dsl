@@ -17,6 +17,7 @@ mod metadata;
 mod numbering;
 mod paragraph;
 use paragraph::DiagnosticReporter;
+mod settings;
 mod style;
 mod table;
 mod textbox;
@@ -29,27 +30,31 @@ use super::{
     CharacterIndent, CharacterStyle, CharacterStyleId, CharacterStyleProperties, ChoiceItem,
     ColorIntent, ColumnCount, ColumnLayout, Comment, CommentAuthor, CommentCatalog, CommentRange,
     ContentControlAppearance, ContentControlKind, ContentControlLock, ContentControlProperties,
-    CustomXmlCatalog, CustomXmlStore, CustomXmlStoreId, DataBinding, Document, DocumentParts,
-    EmphasisMark, FontFamilyIntent, FontFamilyPlan, FontProperties, FontScalePercent, FontSize,
-    HeaderFooterKind, HeaderFooterRegion, HeaderFooterSlot, Heading, HighlightColor, Hyperlink,
-    HyphenationMode, Image, Inline, InlineBreakKind, InlineContentControl, InlineFieldIntent,
-    InlineFieldKind, InlineSequence, Kerning, LanguageTag, Length, LengthUnit, LineNumberCountBy,
-    LineNumberRestart, LineNumberStart, LineNumbering, LineSpacing, LinkTarget, ListBlock,
-    ListConfig, ListEntry, ListItem, ListKind, ListStart, Metadata, Note, NoteCatalog, NoteKind,
-    NoteReference, NumberingAlignment, NumberingCatalog, NumberingDefinition, NumberingFormat,
-    NumberingId, NumberingLevelParts, NumberingLevelSpec, NumberingRestart, NumberingSuffix,
-    OutlineLevel, PageMargins, PageOrientation, PageSetup, PageSize, PageSizePreset, Paragraph,
-    ParagraphAlignment, ParagraphBorder, ParagraphBorders, ParagraphColor, ParagraphDirection,
-    ParagraphFormat, ParagraphIndentation, ParagraphLineNumbering, ParagraphOutlineLevel,
-    ParagraphPagination, ParagraphShading, ParagraphSpacing, ParagraphStyle, ParagraphStyleBase,
-    ParagraphStyleId, ParagraphStyleProperties, ParagraphTextDirection, ParagraphTypography,
-    Revision, RevisionCatalog, RevisionKind, RevisionRange, RgbColor, Section, SectionFormat,
-    ShadingPattern, SignedLength, StyleCatalog, TabAlignment, TabLeader, TabStop, Table,
-    TableAlignment, TableBorders, TableCell, TableCellBorders, TableCellFormat, TableCellMargins,
-    TableCellVerticalAlignment, TableDirection, TableFormat, TableLayout, TableOfContentsIntent,
-    TableRow, TableRowFormat, TableRowHeight, TableWidth, TextAlignment, TextFragment, Textbox,
-    TextboxHorizontalRelativeTo, TextboxMargins, TextboxVerticalRelativeTo, TextboxWrap, Theme,
-    TocLevelRange, UnderlineColor, UnderlineStyle,
+    CustomXmlCatalog, CustomXmlStore, CustomXmlStoreId, DataBinding, Document, DocumentGrid,
+    DocumentGridType, DocumentParts, DocumentSettings, EmphasisMark, FitWidth, FontFamilyIntent,
+    FontFamilyPlan, FontProperties, FontScalePercent, FontSize, HeaderFooterKind,
+    HeaderFooterRegion, HeaderFooterSlot, Heading, HighlightColor, Hyperlink, HyphenationMode,
+    Image, ImageAlignment, ImageSizeSpec, Inline, InlineBreakKind, InlineContentControl,
+    InlineFieldIntent, InlineFieldKind, InlineImage, InlineSequence, InlineSymbol, Kerning,
+    LanguageTag, Length, LengthUnit, LineNumberCountBy, LineNumberRestart, LineNumberStart,
+    LineNumbering, LineSpacing, LineUnitSpacing, LinkTarget, ListBlock, ListConfig, ListEntry,
+    ListItem, ListKind, ListStart, Metadata, Note, NoteCatalog, NoteKind, NoteReference,
+    NumberingAlignment, NumberingCatalog, NumberingDefinition, NumberingFormat, NumberingId,
+    NumberingLevelParts, NumberingLevelSpec, NumberingRestart, NumberingSuffix, OutlineLevel,
+    PageMargins, PageNumberFormat, PageNumberStart, PageNumbering, PageOrientation, PageSetup,
+    PageSize, PageSizePreset, Paragraph, ParagraphAlignment, ParagraphBorder, ParagraphBorders,
+    ParagraphColor, ParagraphDirection, ParagraphFormat, ParagraphIndentation,
+    ParagraphLineNumbering, ParagraphOutlineLevel, ParagraphPagination, ParagraphShading,
+    ParagraphSpacing, ParagraphStyle, ParagraphStyleBase, ParagraphStyleId,
+    ParagraphStyleProperties, ParagraphTextDirection, ParagraphTypography, PunctuationCompression,
+    Revision, RevisionCatalog, RevisionKind, RevisionRange, RgbColor, Section, SectionBreakType,
+    SectionFormat, ShadingPattern, SignedLength, StyleCatalog, StyleRefTarget, TabAlignment,
+    TabLeader, TabStop, Table, TableAlignment, TableBorders, TableCell, TableCellBorders,
+    TableCellFormat, TableCellMargins, TableCellVerticalAlignment, TableDirection, TableFormat,
+    TableLayout, TableOfContentsIntent, TableRow, TableRowFormat, TableRowHeight, TableWidth,
+    TextAlignment, TextFragment, Textbox, TextboxBorder, TextboxFill, TextboxHorizontalRelativeTo,
+    TextboxMargins, TextboxTextDirection, TextboxVerticalAlignment, TextboxVerticalRelativeTo,
+    TextboxWrap, Theme, TocLevelRange, UnderlineColor, UnderlineStyle,
 };
 
 /// Typed style-name namespaces for the current compilation unit. Paragraph
@@ -72,6 +77,7 @@ pub(super) struct StyleNameCatalog {
 pub(crate) struct SurfaceDesugar {
     document: syntax::Document,
     metadata: Vec<syntax::Metadata>,
+    settings: Vec<syntax::Settings>,
     themes: Vec<syntax::Theme>,
     styles: Vec<syntax::Style>,
     data_stores: Vec<syntax::DataStore>,
@@ -124,6 +130,7 @@ impl SurfaceDesugar {
         Self::with_evaluation(
             document,
             metadata,
+            Vec::new(),
             themes,
             styles,
             data_stores,
@@ -132,9 +139,11 @@ impl SurfaceDesugar {
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(crate) const fn with_evaluation(
         document: syntax::Document,
         metadata: Vec<syntax::Metadata>,
+        settings: Vec<syntax::Settings>,
         themes: Vec<syntax::Theme>,
         styles: Vec<syntax::Style>,
         data_stores: Vec<syntax::DataStore>,
@@ -144,6 +153,7 @@ impl SurfaceDesugar {
         Self {
             document,
             metadata,
+            settings,
             themes,
             styles,
             data_stores,
@@ -161,6 +171,7 @@ impl SurfaceDesugar {
         let origin = self.document.origin();
         let mut diagnostics = Vec::new();
         let metadata = Self::lower_metadata(self.metadata, &mut diagnostics);
+        let settings = Self::lower_settings(self.settings, &mut diagnostics);
         let theme = Self::lower_theme(self.themes, &mut diagnostics);
         let (styles, style_names) =
             Self::lower_styles(self.styles, theme.is_some(), &mut diagnostics);
@@ -224,6 +235,7 @@ impl SurfaceDesugar {
         if diagnostics.is_empty() {
             Ok(Document::new(DocumentParts {
                 metadata,
+                settings,
                 theme,
                 styles,
                 numberings,
@@ -256,9 +268,15 @@ impl SurfaceDesugar {
         let mut page = None;
         let mut columns = None;
         let mut line_numbering = None;
+        let mut break_type = None;
+        let mut page_numbering = None;
+        let mut doc_grid = None;
         let mut page_seen = false;
         let mut columns_seen = false;
         let mut line_numbering_seen = false;
+        let mut break_type_seen = false;
+        let mut page_numbering_seen = false;
+        let mut doc_grid_seen = false;
 
         for argument in section.arguments() {
             let argument_origin = argument.origin();
@@ -311,6 +329,39 @@ impl SurfaceDesugar {
                         line_numbering = Self::lower_section_line_numbering(value, diagnostics);
                     }
                 }
+                "break_type" => {
+                    if break_type_seen {
+                        diagnostics.push(Diagnostic::duplicate_section_argument(
+                            name,
+                            SourceSpan::from_range(name_token.text_range()),
+                        ));
+                    } else {
+                        break_type_seen = true;
+                        break_type = Self::lower_section_break_type(value, diagnostics);
+                    }
+                }
+                "page_numbering" => {
+                    if page_numbering_seen {
+                        diagnostics.push(Diagnostic::duplicate_section_argument(
+                            name,
+                            SourceSpan::from_range(name_token.text_range()),
+                        ));
+                    } else {
+                        page_numbering_seen = true;
+                        page_numbering = Self::lower_section_page_numbering(value, diagnostics);
+                    }
+                }
+                "doc_grid" => {
+                    if doc_grid_seen {
+                        diagnostics.push(Diagnostic::duplicate_section_argument(
+                            name,
+                            SourceSpan::from_range(name_token.text_range()),
+                        ));
+                    } else {
+                        doc_grid_seen = true;
+                        doc_grid = Self::lower_section_doc_grid(value, diagnostics);
+                    }
+                }
                 unsupported => diagnostics.push(Diagnostic::unsupported_section_argument(
                     unsupported,
                     SourceSpan::from_range(name_token.text_range()),
@@ -355,9 +406,311 @@ impl SurfaceDesugar {
                 diagnostics,
             ),
             regions,
-            SectionFormat::new(page, columns, line_numbering),
+            SectionFormat::new(
+                page,
+                columns,
+                line_numbering,
+                break_type,
+                page_numbering,
+                doc_grid,
+            ),
             origin,
         )
+    }
+
+    fn lower_section_break_type(
+        expression: syntax::Expression,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) -> Option<SectionBreakType> {
+        let break_type = expression
+            .dot_variant()
+            .and_then(|token| match token.text() {
+                "next_page" => Some(SectionBreakType::NextPage),
+                "continuous" => Some(SectionBreakType::Continuous),
+                "even_page" => Some(SectionBreakType::EvenPage),
+                "odd_page" => Some(SectionBreakType::OddPage),
+                _ => None,
+            });
+        if break_type.is_none() {
+            diagnostics.push(Diagnostic::invalid_section_argument(
+                "break_type",
+                "`.next_page`, `.continuous`, `.even_page`, or `.odd_page`",
+                expression.origin(),
+            ));
+        }
+        break_type
+    }
+
+    fn lower_section_doc_grid(
+        expression: syntax::Expression,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) -> Option<DocumentGrid> {
+        let origin = expression.origin();
+        let Some(record) = expression.record() else {
+            diagnostics.push(Diagnostic::invalid_section_argument(
+                "doc_grid",
+                "a record with `type`, `line_pitch`, and/or `char_space`",
+                origin,
+            ));
+            return None;
+        };
+        let mut grid_type = None;
+        let mut line_pitch = None;
+        let mut char_space = None;
+        let mut seen = IndexMap::<String, ()>::new();
+        for field in record.arguments() {
+            let field_origin = field.origin();
+            let Some(name_token) = field.name() else {
+                diagnostics.push(Diagnostic::internal_invariant(
+                    "parsed doc_grid field has no name",
+                    field_origin,
+                ));
+                continue;
+            };
+            let name = name_token.text();
+            let qualified = format!("doc_grid.{name}");
+            if seen.insert(name.to_owned(), ()).is_some() {
+                diagnostics.push(Diagnostic::duplicate_section_argument(
+                    &qualified,
+                    field_origin,
+                ));
+                continue;
+            }
+            let Some(value) = field.value() else {
+                diagnostics.push(Diagnostic::internal_invariant(
+                    "parsed doc_grid field has no value",
+                    field_origin,
+                ));
+                continue;
+            };
+            match name {
+                "type" => {
+                    grid_type = value.dot_variant().and_then(|token| match token.text() {
+                        "default" => Some(DocumentGridType::Default),
+                        "lines" => Some(DocumentGridType::Lines),
+                        "lines_and_chars" => Some(DocumentGridType::LinesAndChars),
+                        "snap_to_chars" => Some(DocumentGridType::SnapToChars),
+                        _ => None,
+                    });
+                    if grid_type.is_none() {
+                        diagnostics.push(Diagnostic::invalid_section_argument(
+                            &qualified,
+                            "`.default`, `.lines`, `.lines_and_chars`, or `.snap_to_chars`",
+                            value.origin(),
+                        ));
+                    }
+                }
+                "line_pitch" => {
+                    line_pitch = Self::lower_section_positive_twips(value, &qualified, diagnostics);
+                }
+                "char_space" => {
+                    char_space = Self::lower_section_signed_i32(value, &qualified, diagnostics);
+                }
+                _ => diagnostics.push(Diagnostic::unsupported_section_argument(
+                    &qualified,
+                    field_origin,
+                )),
+            }
+        }
+        if seen.is_empty() {
+            diagnostics.push(Diagnostic::invalid_section_argument(
+                "doc_grid",
+                "at least one of `type`, `line_pitch`, or `char_space`",
+                origin,
+            ));
+            return None;
+        }
+        Some(DocumentGrid::new(grid_type, line_pitch, char_space))
+    }
+
+    fn lower_section_positive_twips(
+        expression: syntax::Expression,
+        name: &str,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) -> Option<Length> {
+        const EXPECTED: &str = "a positive length in `pt`, `mm`, `cm`, or `in` up to 31680 twips";
+        let origin = expression.origin();
+        if expression.is_negative() || expression.list().is_some() || expression.record().is_some()
+        {
+            diagnostics.push(Diagnostic::invalid_section_argument(name, EXPECTED, origin));
+            return None;
+        }
+        let Some(token) = expression
+            .scalar_token()
+            .filter(|token| token.kind() == syntax::SyntaxKind::LengthLiteral)
+        else {
+            diagnostics.push(Diagnostic::invalid_section_argument(name, EXPECTED, origin));
+            return None;
+        };
+        let Some((number, unit)) = Self::split_absolute_length(token.text()) else {
+            diagnostics.push(Diagnostic::invalid_section_argument(name, EXPECTED, origin));
+            return None;
+        };
+        let Some((numerator, denominator)) = Self::parse_positive_decimal(number) else {
+            diagnostics.push(Diagnostic::invalid_section_argument(name, EXPECTED, origin));
+            return None;
+        };
+        let Some(twips) = Self::length_to_twips(numerator, denominator, unit) else {
+            diagnostics.push(Diagnostic::invalid_section_argument(name, EXPECTED, origin));
+            return None;
+        };
+        if twips > 31_680 {
+            diagnostics.push(Diagnostic::invalid_section_argument(name, EXPECTED, origin));
+            return None;
+        }
+        Some(Length::new(numerator, denominator, unit))
+    }
+
+    fn lower_section_signed_i32(
+        expression: syntax::Expression,
+        name: &str,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) -> Option<i32> {
+        let origin = expression.origin();
+        if expression.list().is_some() || expression.record().is_some() {
+            diagnostics.push(Diagnostic::invalid_section_argument(
+                name,
+                "a signed 32-bit integer",
+                origin,
+            ));
+            return None;
+        }
+        let value = expression
+            .scalar_token()
+            .filter(|token| token.kind() == syntax::SyntaxKind::IntegerLiteral)
+            .and_then(|token| {
+                let raw = token.text().parse::<i64>().ok()?;
+                let signed = if expression.is_negative() {
+                    raw.checked_neg()?
+                } else {
+                    raw
+                };
+                i32::try_from(signed).ok()
+            });
+        if value.is_none() {
+            diagnostics.push(Diagnostic::invalid_section_argument(
+                name,
+                "a signed 32-bit integer",
+                origin,
+            ));
+        }
+        value
+    }
+
+    fn lower_section_page_numbering(
+        expression: syntax::Expression,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) -> Option<PageNumbering> {
+        let origin = expression.origin();
+        let Some(record) = (!expression.is_negative())
+            .then(|| expression.record())
+            .flatten()
+        else {
+            diagnostics.push(Diagnostic::invalid_section_argument(
+                "page_numbering",
+                "a record `{ format: .decimal|.upper_roman|.lower_roman|.upper_letter|.lower_letter, start: <nonnegative integer> }`",
+                origin,
+            ));
+            return None;
+        };
+        let mut format = None;
+        let mut start = None;
+        let mut seen = IndexMap::<String, ()>::new();
+        let diagnostics_before = diagnostics.len();
+        for field in record.arguments() {
+            let field_origin = field.origin();
+            let Some(name_token) = field.name() else {
+                diagnostics.push(Diagnostic::internal_invariant(
+                    "parsed page-numbering field has no name",
+                    field_origin,
+                ));
+                continue;
+            };
+            let name = name_token.text();
+            let qualified = format!("page_numbering.{name}");
+            if seen.insert(name.to_owned(), ()).is_some() {
+                diagnostics.push(Diagnostic::duplicate_section_argument(
+                    &qualified,
+                    field_origin,
+                ));
+                continue;
+            }
+            let Some(value) = field.value() else {
+                diagnostics.push(Diagnostic::internal_invariant(
+                    "parsed page-numbering field has no value",
+                    field_origin,
+                ));
+                continue;
+            };
+            match name {
+                "format" => {
+                    format = Self::lower_page_number_format(value, &qualified, diagnostics);
+                }
+                "start" => {
+                    start = Self::lower_page_number_start(value, &qualified, diagnostics);
+                }
+                _ => diagnostics.push(Diagnostic::unsupported_section_argument(
+                    &qualified,
+                    field_origin,
+                )),
+            }
+        }
+        if diagnostics.len() == diagnostics_before && format.is_none() && start.is_none() {
+            diagnostics.push(Diagnostic::invalid_section_argument(
+                "page_numbering",
+                "a record with at least one of `format` or `start`",
+                origin,
+            ));
+            return None;
+        }
+        Some(PageNumbering::new(format, start))
+    }
+
+    fn lower_page_number_format(
+        expression: syntax::Expression,
+        name: &str,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) -> Option<PageNumberFormat> {
+        let format = expression
+            .dot_variant()
+            .and_then(|token| match token.text() {
+                "decimal" => Some(PageNumberFormat::Decimal),
+                "upper_roman" => Some(PageNumberFormat::UpperRoman),
+                "lower_roman" => Some(PageNumberFormat::LowerRoman),
+                "upper_letter" => Some(PageNumberFormat::UpperLetter),
+                "lower_letter" => Some(PageNumberFormat::LowerLetter),
+                _ => None,
+            });
+        if format.is_none() {
+            diagnostics.push(Diagnostic::invalid_section_argument(
+                name,
+                "`.decimal`, `.upper_roman`, `.lower_roman`, `.upper_letter`, or `.lower_letter`",
+                expression.origin(),
+            ));
+        }
+        format
+    }
+
+    fn lower_page_number_start(
+        expression: syntax::Expression,
+        name: &str,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) -> Option<PageNumberStart> {
+        let origin = expression.origin();
+        let start = (!expression.is_negative())
+            .then(|| expression.scalar_token())
+            .flatten()
+            .filter(|token| token.kind() == syntax::SyntaxKind::IntegerLiteral)
+            .and_then(|token| token.text().parse::<u16>().ok())
+            .and_then(PageNumberStart::new);
+        if start.is_none() {
+            diagnostics.push(Diagnostic::invalid_section_argument(
+                name,
+                "an integer from 0 through 32767",
+                origin,
+            ));
+        }
+        start
     }
 
     fn lower_section_line_numbering(
@@ -624,9 +977,6 @@ impl SurfaceDesugar {
             ContentStory::HeaderFooter,
             diagnostics,
         );
-        if blocks.is_empty() {
-            diagnostics.push(Diagnostic::empty_header_footer(constructor, origin));
-        }
         Some(HeaderFooterRegion::new(kind, slot?, blocks, origin))
     }
 

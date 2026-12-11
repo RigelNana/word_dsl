@@ -54,7 +54,7 @@ impl WordParagraphFormat {
             indentation: WordParagraphIndentation::from_validated(
                 None, None, None, None, None, None, None, None,
             ),
-            spacing: WordParagraphSpacing::from_validated(None, None, None),
+            spacing: WordParagraphSpacing::from_validated(None, None, None, None, None),
             pagination: WordParagraphPagination::from_validated(None, None, None, None),
             typography: WordParagraphTypography::new((
                 None, None, None, None, None, None, None, None, None, None, None, None,
@@ -539,9 +539,9 @@ impl WordParagraphPagination {
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) struct WordParagraphIndentation {
-    start: Option<Twips>,
+    start: Option<i32>,
     start_chars: Option<i32>,
-    end: Option<Twips>,
+    end: Option<i32>,
     end_chars: Option<i32>,
     first_line: Option<Twips>,
     first_line_chars: Option<i32>,
@@ -552,9 +552,9 @@ pub(crate) struct WordParagraphIndentation {
 impl WordParagraphIndentation {
     #[allow(clippy::too_many_arguments)]
     pub(crate) const fn from_validated(
-        start: Option<Twips>,
+        start: Option<i32>,
         start_chars: Option<i32>,
-        end: Option<Twips>,
+        end: Option<i32>,
         end_chars: Option<i32>,
         first_line: Option<Twips>,
         first_line_chars: Option<i32>,
@@ -573,7 +573,7 @@ impl WordParagraphIndentation {
         }
     }
 
-    pub(crate) const fn start(self) -> Option<Twips> {
+    pub(crate) const fn start(self) -> Option<i32> {
         self.start
     }
 
@@ -581,7 +581,7 @@ impl WordParagraphIndentation {
         self.start_chars
     }
 
-    pub(crate) const fn end(self) -> Option<Twips> {
+    pub(crate) const fn end(self) -> Option<i32> {
         self.end
     }
 
@@ -620,19 +620,25 @@ impl WordParagraphIndentation {
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) struct WordParagraphSpacing {
     before: Option<Twips>,
+    before_lines: Option<u32>,
     after: Option<Twips>,
+    after_lines: Option<u32>,
     line: Option<WordLineSpacing>,
 }
 
 impl WordParagraphSpacing {
     pub(crate) const fn from_validated(
         before: Option<Twips>,
+        before_lines: Option<u32>,
         after: Option<Twips>,
+        after_lines: Option<u32>,
         line: Option<WordLineSpacing>,
     ) -> Self {
         Self {
             before,
+            before_lines,
             after,
+            after_lines,
             line,
         }
     }
@@ -641,8 +647,16 @@ impl WordParagraphSpacing {
         self.before
     }
 
+    pub(crate) const fn before_lines(self) -> Option<u32> {
+        self.before_lines
+    }
+
     pub(crate) const fn after(self) -> Option<Twips> {
         self.after
+    }
+
+    pub(crate) const fn after_lines(self) -> Option<u32> {
+        self.after_lines
     }
 
     pub(crate) const fn line(self) -> Option<WordLineSpacing> {
@@ -650,7 +664,11 @@ impl WordParagraphSpacing {
     }
 
     const fn is_empty(self) -> bool {
-        self.before.is_none() && self.after.is_none() && self.line.is_none()
+        self.before.is_none()
+            && self.before_lines.is_none()
+            && self.after.is_none()
+            && self.after_lines.is_none()
+            && self.line.is_none()
     }
 }
 

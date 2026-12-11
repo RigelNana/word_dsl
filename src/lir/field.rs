@@ -89,6 +89,44 @@ impl WordField {
     }
 
     #[allow(clippy::too_many_arguments)]
+    pub(crate) fn style_reference(
+        style_argument: &str,
+        quoted: bool,
+        include_number: bool,
+        cached_result: Option<Vec<Run>>,
+        dirty: bool,
+        locked: bool,
+        representation: FieldRepresentation,
+        origin: SourceSpan,
+    ) -> Self {
+        let mut instruction = String::from(" STYLEREF ");
+        if quoted {
+            instruction.push('"');
+            for ch in style_argument.chars() {
+                if ch == '"' || ch == '\\' {
+                    instruction.push('\\');
+                }
+                instruction.push(ch);
+            }
+            instruction.push('"');
+        } else {
+            instruction.push_str(style_argument);
+        }
+        if include_number {
+            instruction.push_str(" \\n");
+        }
+        instruction.push(' ');
+        Self::new(
+            instruction,
+            cached_result,
+            dirty,
+            locked,
+            representation,
+            origin,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn table_of_contents(
         level_start: u8,
         level_end: u8,

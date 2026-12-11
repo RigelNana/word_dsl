@@ -1,5 +1,69 @@
 use crate::source::{SourceSpan, TextProvenance};
 
+use super::Twips;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum WordPunctuationCompression {
+    None,
+    Compress,
+    CompressAndKana,
+}
+
+pub(crate) struct WordDocumentSettings {
+    punctuation_compression: Option<WordPunctuationCompression>,
+    punctuation_kerning: Option<bool>,
+    east_asia_layout: Option<bool>,
+    default_tab_stop: Option<Twips>,
+    latin_language: Option<LanguageTag>,
+    east_asia_language: Option<LanguageTag>,
+    origin: SourceSpan,
+}
+
+impl WordDocumentSettings {
+    pub(crate) const fn new(
+        punctuation_compression: Option<WordPunctuationCompression>,
+        punctuation_kerning: Option<bool>,
+        east_asia_layout: Option<bool>,
+        default_tab_stop: Option<Twips>,
+        latin_language: Option<LanguageTag>,
+        east_asia_language: Option<LanguageTag>,
+        origin: SourceSpan,
+    ) -> Self {
+        Self {
+            punctuation_compression,
+            punctuation_kerning,
+            east_asia_layout,
+            default_tab_stop,
+            latin_language,
+            east_asia_language,
+            origin,
+        }
+    }
+
+    #[allow(clippy::type_complexity)]
+    pub(crate) fn into_parts(
+        self,
+    ) -> (
+        Option<WordPunctuationCompression>,
+        Option<bool>,
+        Option<bool>,
+        Option<Twips>,
+        Option<LanguageTag>,
+        Option<LanguageTag>,
+        SourceSpan,
+    ) {
+        (
+            self.punctuation_compression,
+            self.punctuation_kerning,
+            self.east_asia_layout,
+            self.default_tab_stop,
+            self.latin_language,
+            self.east_asia_language,
+            self.origin,
+        )
+    }
+}
+
 pub(crate) struct CorePropertiesPlan {
     title: Option<PropertyText>,
     authors: Vec<PropertyText>,

@@ -3,14 +3,15 @@ use crate::source::{
 };
 
 use super::{
-    BlockContentControl, BookmarkCatalog, CommentCatalog, HeaderFooterRegion, InlineSequence,
-    Metadata, NoteCatalog, NumberingCatalog, NumberingFormat, NumberingId, ParagraphFormat,
-    ParagraphStyleId, RevisionCatalog, StyleCatalog, Table, TableOfContentsIntent, TextFragment,
-    Theme,
+    BlockContentControl, BookmarkCatalog, CommentCatalog, DocumentSettings, HeaderFooterRegion,
+    InlineSequence, Metadata, NoteCatalog, NumberingCatalog, NumberingFormat, NumberingId,
+    ParagraphFormat, ParagraphStyleId, RevisionCatalog, RgbColor, StyleCatalog, Table,
+    TableOfContentsIntent, TextFragment, Theme,
 };
 
 pub(crate) struct Document {
     metadata: Option<Metadata>,
+    settings: Option<DocumentSettings>,
     theme: Option<Theme>,
     styles: StyleCatalog,
     numberings: NumberingCatalog,
@@ -26,6 +27,7 @@ pub(crate) struct Document {
 
 pub(crate) struct DocumentParts {
     pub(crate) metadata: Option<Metadata>,
+    pub(crate) settings: Option<DocumentSettings>,
     pub(crate) theme: Option<Theme>,
     pub(crate) styles: StyleCatalog,
     pub(crate) numberings: NumberingCatalog,
@@ -43,6 +45,7 @@ impl Document {
     pub(crate) fn new(parts: DocumentParts) -> Self {
         Self {
             metadata: parts.metadata,
+            settings: parts.settings,
             theme: parts.theme,
             styles: parts.styles,
             numberings: parts.numberings,
@@ -60,6 +63,7 @@ impl Document {
     pub(crate) fn into_parts(self) -> DocumentParts {
         DocumentParts {
             metadata: self.metadata,
+            settings: self.settings,
             theme: self.theme,
             styles: self.styles,
             numberings: self.numberings,
@@ -133,6 +137,9 @@ pub(crate) struct SectionFormat {
     page: Option<PageSetup>,
     columns: Option<ColumnLayout>,
     line_numbering: Option<LineNumbering>,
+    break_type: Option<SectionBreakType>,
+    page_numbering: Option<PageNumbering>,
+    doc_grid: Option<DocumentGrid>,
 }
 
 impl SectionFormat {
@@ -141,6 +148,9 @@ impl SectionFormat {
             page: None,
             columns: None,
             line_numbering: None,
+            break_type: None,
+            page_numbering: None,
+            doc_grid: None,
         }
     }
 
@@ -148,22 +158,127 @@ impl SectionFormat {
         page: Option<PageSetup>,
         columns: Option<ColumnLayout>,
         line_numbering: Option<LineNumbering>,
+        break_type: Option<SectionBreakType>,
+        page_numbering: Option<PageNumbering>,
+        doc_grid: Option<DocumentGrid>,
     ) -> Self {
         Self {
             page,
             columns,
             line_numbering,
+            break_type,
+            page_numbering,
+            doc_grid,
         }
     }
 
+    #[allow(clippy::type_complexity)]
     pub(crate) const fn into_parts(
         self,
     ) -> (
         Option<PageSetup>,
         Option<ColumnLayout>,
         Option<LineNumbering>,
+        Option<SectionBreakType>,
+        Option<PageNumbering>,
+        Option<DocumentGrid>,
     ) {
-        (self.page, self.columns, self.line_numbering)
+        (
+            self.page,
+            self.columns,
+            self.line_numbering,
+            self.break_type,
+            self.page_numbering,
+            self.doc_grid,
+        )
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum DocumentGridType {
+    Default,
+    Lines,
+    LinesAndChars,
+    SnapToChars,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct DocumentGrid {
+    grid_type: Option<DocumentGridType>,
+    line_pitch: Option<Length>,
+    char_space: Option<i32>,
+}
+
+impl DocumentGrid {
+    pub(crate) const fn new(
+        grid_type: Option<DocumentGridType>,
+        line_pitch: Option<Length>,
+        char_space: Option<i32>,
+    ) -> Self {
+        Self {
+            grid_type,
+            line_pitch,
+            char_space,
+        }
+    }
+
+    pub(crate) const fn into_parts(
+        self,
+    ) -> (Option<DocumentGridType>, Option<Length>, Option<i32>) {
+        (self.grid_type, self.line_pitch, self.char_space)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum SectionBreakType {
+    NextPage,
+    Continuous,
+    EvenPage,
+    OddPage,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum PageNumberFormat {
+    Decimal,
+    UpperRoman,
+    LowerRoman,
+    UpperLetter,
+    LowerLetter,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct PageNumberStart(u16);
+
+impl PageNumberStart {
+    pub(crate) const fn new(value: u16) -> Option<Self> {
+        if value <= 32767 {
+            Some(Self(value))
+        } else {
+            None
+        }
+    }
+
+    pub(crate) const fn value(self) -> u16 {
+        self.0
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct PageNumbering {
+    format: Option<PageNumberFormat>,
+    start: Option<PageNumberStart>,
+}
+
+impl PageNumbering {
+    pub(crate) const fn new(
+        format: Option<PageNumberFormat>,
+        start: Option<PageNumberStart>,
+    ) -> Self {
+        Self { format, start }
+    }
+
+    pub(crate) const fn into_parts(self) -> (Option<PageNumberFormat>, Option<PageNumberStart>) {
+        (self.format, self.start)
     }
 }
 
@@ -589,12 +704,27 @@ impl Length {
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum ImageSizeSpec {
+    Exact { width: Length, height: Length },
+    FitWidth(Length),
+    FitHeight(Length),
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum ImageAlignment {
+    Left,
+    Center,
+    Right,
+}
+
 pub(crate) struct Image {
     source: String,
     source_origin: SourceSpan,
-    width: Length,
-    height: Length,
+    size: ImageSizeSpec,
     alt_text: TextFragment,
+    alignment: Option<ImageAlignment>,
+    keep_with_next: Option<bool>,
     origin: SourceSpan,
 }
 
@@ -602,30 +732,42 @@ impl Image {
     pub(crate) const fn new(
         source: String,
         source_origin: SourceSpan,
-        width: Length,
-        height: Length,
+        size: ImageSizeSpec,
         alt_text: TextFragment,
+        alignment: Option<ImageAlignment>,
+        keep_with_next: Option<bool>,
         origin: SourceSpan,
     ) -> Self {
         Self {
             source,
             source_origin,
-            width,
-            height,
+            size,
             alt_text,
+            alignment,
+            keep_with_next,
             origin,
         }
     }
 
+    #[allow(clippy::type_complexity)]
     pub(crate) fn into_parts(
         self,
-    ) -> (String, SourceSpan, Length, Length, TextFragment, SourceSpan) {
+    ) -> (
+        String,
+        SourceSpan,
+        ImageSizeSpec,
+        TextFragment,
+        Option<ImageAlignment>,
+        Option<bool>,
+        SourceSpan,
+    ) {
         (
             self.source,
             self.source_origin,
-            self.width,
-            self.height,
+            self.size,
             self.alt_text,
+            self.alignment,
+            self.keep_with_next,
             self.origin,
         )
     }
@@ -698,6 +840,33 @@ impl TextboxMargins {
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum TextboxTextDirection {
+    Horizontal,
+    VerticalRotated,
+    Vertical,
+    BottomToTop,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum TextboxVerticalAlignment {
+    Top,
+    Center,
+    Bottom,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum TextboxFill {
+    None,
+    Solid(RgbColor),
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum TextboxBorder {
+    None,
+    Solid { color: RgbColor, width: Length },
+}
+
 pub(crate) struct Textbox {
     width: Length,
     height: Length,
@@ -708,6 +877,10 @@ pub(crate) struct Textbox {
     wrap: TextboxWrap,
     margins: Option<TextboxMargins>,
     wrap_margins: TextboxMargins,
+    text_direction: Option<TextboxTextDirection>,
+    vertical_alignment: Option<TextboxVerticalAlignment>,
+    fill: TextboxFill,
+    border: TextboxBorder,
     z_index: u32,
     allow_overlap: bool,
     lock_anchor: bool,
@@ -731,6 +904,10 @@ impl Textbox {
         wrap: TextboxWrap,
         margins: Option<TextboxMargins>,
         wrap_margins: TextboxMargins,
+        text_direction: Option<TextboxTextDirection>,
+        vertical_alignment: Option<TextboxVerticalAlignment>,
+        fill: TextboxFill,
+        border: TextboxBorder,
         z_index: u32,
         allow_overlap: bool,
         lock_anchor: bool,
@@ -751,6 +928,10 @@ impl Textbox {
             wrap,
             margins,
             wrap_margins,
+            text_direction,
+            vertical_alignment,
+            fill,
+            border,
             z_index,
             allow_overlap,
             lock_anchor,
@@ -776,6 +957,10 @@ impl Textbox {
         TextboxWrap,
         Option<TextboxMargins>,
         TextboxMargins,
+        Option<TextboxTextDirection>,
+        Option<TextboxVerticalAlignment>,
+        TextboxFill,
+        TextboxBorder,
         u32,
         bool,
         bool,
@@ -796,6 +981,10 @@ impl Textbox {
             self.wrap,
             self.margins,
             self.wrap_margins,
+            self.text_direction,
+            self.vertical_alignment,
+            self.fill,
+            self.border,
             self.z_index,
             self.allow_overlap,
             self.lock_anchor,

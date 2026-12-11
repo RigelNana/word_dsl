@@ -1,27 +1,61 @@
 use super::{HeadingNumberingBinding, Text, WordParagraphFormat};
 
+/// Document-level default language tags emitted in `w:docDefaults`.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct WordDefaultLanguages {
+    latin: Option<Text>,
+    east_asia: Option<Text>,
+}
+
+impl WordDefaultLanguages {
+    pub(crate) const fn new(latin: Option<Text>, east_asia: Option<Text>) -> Self {
+        Self { latin, east_asia }
+    }
+
+    pub(crate) const fn latin(&self) -> Option<&Text> {
+        self.latin.as_ref()
+    }
+
+    pub(crate) const fn east_asia(&self) -> Option<&Text> {
+        self.east_asia.as_ref()
+    }
+}
+
 /// The paragraph and character styles required by a compiled document.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct WordStyles {
+    default_languages: Option<WordDefaultLanguages>,
     includes_headings: bool,
     heading_numbering: Option<HeadingNumberingBinding>,
+    normal_style: Option<Box<WordParagraphStyleProperties>>,
+    heading_styles: Box<[Option<WordParagraphStyleProperties>; 9]>,
     paragraph_styles: Vec<WordParagraphStyle>,
     character_styles: Vec<WordCharacterStyle>,
 }
 
 impl WordStyles {
-    pub(crate) const fn new(
+    pub(crate) fn new(
+        default_languages: Option<WordDefaultLanguages>,
         includes_headings: bool,
         heading_numbering: Option<HeadingNumberingBinding>,
+        normal_style: Option<WordParagraphStyleProperties>,
+        heading_styles: [Option<WordParagraphStyleProperties>; 9],
         paragraph_styles: Vec<WordParagraphStyle>,
         character_styles: Vec<WordCharacterStyle>,
     ) -> Self {
         Self {
+            default_languages,
             includes_headings,
             heading_numbering,
+            normal_style: normal_style.map(Box::new),
+            heading_styles: Box::new(heading_styles),
             paragraph_styles,
             character_styles,
         }
+    }
+
+    pub(crate) const fn default_languages(&self) -> Option<&WordDefaultLanguages> {
+        self.default_languages.as_ref()
     }
 
     pub(crate) const fn includes_headings(&self) -> bool {
@@ -30,6 +64,14 @@ impl WordStyles {
 
     pub(crate) const fn heading_numbering(&self) -> Option<HeadingNumberingBinding> {
         self.heading_numbering
+    }
+
+    pub(crate) fn normal_style(&self) -> Option<&WordParagraphStyleProperties> {
+        self.normal_style.as_deref()
+    }
+
+    pub(crate) fn heading_style(&self, index: usize) -> Option<&WordParagraphStyleProperties> {
+        self.heading_styles.get(index).and_then(Option::as_ref)
     }
 
     pub(crate) fn paragraph_styles(&self) -> &[WordParagraphStyle] {
@@ -358,6 +400,7 @@ pub(crate) struct WordStyleFont {
     kerning: Option<WordKerning>,
     underline_color: Option<WordUnderlineColor>,
     highlight: Option<WordHighlightColor>,
+    fit_text: Option<WordFitText>,
 }
 pub(crate) type WordStyleFontParts = (
     Option<WordFontFamilyPlan>,
@@ -382,6 +425,7 @@ pub(crate) type WordStyleFontParts = (
     Option<WordKerning>,
     Option<WordUnderlineColor>,
     Option<WordHighlightColor>,
+    Option<WordFitText>,
 );
 
 impl WordStyleFont {
@@ -409,6 +453,7 @@ impl WordStyleFont {
             kerning,
             underline_color,
             highlight,
+            fit_text,
         ) = parts;
         Self {
             family,
@@ -433,6 +478,7 @@ impl WordStyleFont {
             kerning,
             underline_color,
             highlight,
+            fit_text,
         }
     }
 
@@ -460,6 +506,7 @@ impl WordStyleFont {
             kerning: None,
             underline_color: None,
             highlight: None,
+            fit_text: None,
         }
     }
 
@@ -549,6 +596,10 @@ impl WordStyleFont {
 
     pub(crate) const fn highlight(&self) -> Option<WordHighlightColor> {
         self.highlight
+    }
+
+    pub(crate) const fn fit_text(&self) -> Option<WordFitText> {
+        self.fit_text
     }
 }
 
@@ -686,6 +737,27 @@ pub(crate) enum WordHighlightColor {
     DarkYellow,
     DarkGray,
     LightGray,
+}
+
+/// A validated fit-text target width in twips with an optional run-group ID.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct WordFitText {
+    twips: u32,
+    id: Option<u32>,
+}
+
+impl WordFitText {
+    pub(crate) const fn from_validated(twips: u32, id: Option<u32>) -> Self {
+        Self { twips, id }
+    }
+
+    pub(crate) const fn twips(self) -> u32 {
+        self.twips
+    }
+
+    pub(crate) const fn id(self) -> Option<u32> {
+        self.id
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

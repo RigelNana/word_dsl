@@ -115,9 +115,9 @@ impl<W: Write + Seek> Emitter<W> {
             }
             if let Some(run) = runs.get(run_boundary) {
                 if active_revision == Some(crate::lir::WordRevisionKind::Delete) {
-                    Self::write_deleted_run(xml, run)?;
+                    Self::write_deleted_run(xml, package, source, run)?;
                 } else {
-                    Self::write_run(xml, run)?;
+                    Self::write_run(xml, package, source, run)?;
                 }
             }
         }
@@ -463,18 +463,31 @@ impl<W: Write + Seek> Emitter<W> {
         xml: &mut Writer<T>,
         spacing: crate::lir::WordParagraphSpacing,
     ) -> io::Result<()> {
-        if spacing.before().is_none() && spacing.after().is_none() && spacing.line().is_none() {
+        if spacing.before().is_none()
+            && spacing.before_lines().is_none()
+            && spacing.after().is_none()
+            && spacing.after_lines().is_none()
+            && spacing.line().is_none()
+        {
             return Ok(());
         }
         let before = spacing.before().map(|value| value.value().to_string());
+        let before_lines = spacing.before_lines().map(|value| value.to_string());
         let after = spacing.after().map(|value| value.value().to_string());
+        let after_lines = spacing.after_lines().map(|value| value.to_string());
         let line = spacing.line().map(|value| value.value().to_string());
         let mut element = BytesStart::new("w:spacing");
         if let Some(value) = before.as_deref() {
             element.push_attribute(("w:before", value));
         }
+        if let Some(value) = before_lines.as_deref() {
+            element.push_attribute(("w:beforeLines", value));
+        }
         if let Some(value) = after.as_deref() {
             element.push_attribute(("w:after", value));
+        }
+        if let Some(value) = after_lines.as_deref() {
+            element.push_attribute(("w:afterLines", value));
         }
         if let Some(value) = line.as_deref() {
             element.push_attribute(("w:line", value));
@@ -505,9 +518,9 @@ impl<W: Write + Seek> Emitter<W> {
         {
             return Ok(());
         }
-        let start = indentation.start().map(|value| value.value().to_string());
+        let start = indentation.start().map(|value| value.to_string());
         let start_chars = indentation.start_chars().map(|value| value.to_string());
-        let end = indentation.end().map(|value| value.value().to_string());
+        let end = indentation.end().map(|value| value.to_string());
         let end_chars = indentation.end_chars().map(|value| value.to_string());
         let hanging = indentation.hanging().map(|value| value.value().to_string());
         let hanging_chars = indentation.hanging_chars().map(|value| value.to_string());

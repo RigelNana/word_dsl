@@ -183,6 +183,27 @@ impl FormatWriter {
             .nth(index)
     }
 
+    pub(super) fn token_after_kind(
+        node: &SyntaxNode,
+        marker: SyntaxKind,
+        target: SyntaxKind,
+    ) -> Option<SyntaxToken> {
+        let mut saw_marker = false;
+        for token in node
+            .children_with_tokens()
+            .filter_map(NodeOrToken::into_token)
+        {
+            if saw_marker {
+                if token.kind() == target {
+                    return Some(token);
+                }
+            } else if token.kind() == marker {
+                saw_marker = true;
+            }
+        }
+        None
+    }
+
     pub(super) fn first_child_of_kind(node: &SyntaxNode, kind: SyntaxKind) -> Option<SyntaxNode> {
         node.children().find(|child| child.kind() == kind)
     }

@@ -1,6 +1,9 @@
 use crate::source::{SourceSpan, TextProvenance};
 
-use super::{NoteReference, WordCharacterStyleId, WordCharacterStyleProperties, WordFieldPlan};
+use super::{
+    InlineDrawing, NoteReference, PropertyText, WordCharacterStyleId, WordCharacterStyleProperties,
+    WordFieldPlan,
+};
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(crate) struct RunProperties {
@@ -71,6 +74,21 @@ pub(crate) enum WordBreakKind {
     Column,
 }
 
+pub(crate) struct WordSymbol {
+    font: PropertyText,
+    char_code: u16,
+}
+
+impl WordSymbol {
+    pub(crate) const fn new(font: PropertyText, char_code: u16) -> Self {
+        Self { font, char_code }
+    }
+
+    pub(crate) fn into_parts(self) -> (PropertyText, u16) {
+        (self.font, self.char_code)
+    }
+}
+
 pub(crate) enum RunContent {
     Text {
         text: String,
@@ -80,6 +98,8 @@ pub(crate) enum RunContent {
     NoteReference(NoteReference),
     Break(WordBreakKind),
     Tab,
+    Symbol(WordSymbol),
+    Drawing(InlineDrawing),
 }
 
 pub(crate) struct Run {
@@ -141,6 +161,30 @@ impl Run {
     pub(crate) const fn tab(properties: RunProperties, origin: Option<SourceSpan>) -> Self {
         Self {
             content: RunContent::Tab,
+            properties,
+            origin,
+        }
+    }
+
+    pub(crate) const fn symbol(
+        symbol: WordSymbol,
+        properties: RunProperties,
+        origin: Option<SourceSpan>,
+    ) -> Self {
+        Self {
+            content: RunContent::Symbol(symbol),
+            properties,
+            origin,
+        }
+    }
+
+    pub(crate) const fn drawing(
+        drawing: InlineDrawing,
+        properties: RunProperties,
+        origin: Option<SourceSpan>,
+    ) -> Self {
+        Self {
+            content: RunContent::Drawing(drawing),
             properties,
             origin,
         }

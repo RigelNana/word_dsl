@@ -311,10 +311,10 @@ impl HirLower {
     fn lower_table_cell_margins(margins: hir::TableCellMargins) -> WordTableCellMargins {
         let (top, right, bottom, left) = margins.into_parts();
         WordTableCellMargins::new(
-            top.map(Self::lower_twips),
-            right.map(Self::lower_twips),
-            bottom.map(Self::lower_twips),
-            left.map(Self::lower_twips),
+            top.map(Self::lower_nonnegative_twips),
+            right.map(Self::lower_nonnegative_twips),
+            bottom.map(Self::lower_nonnegative_twips),
+            left.map(Self::lower_nonnegative_twips),
         )
     }
 
@@ -362,12 +362,12 @@ impl HirLower {
                 hir::TableAlignment::Center => WordTableAlignment::Center,
                 hir::TableAlignment::End => WordTableAlignment::End,
             }),
-            indent.map(Self::lower_twips),
+            indent.map(Self::lower_nonnegative_twips),
             direction.map(|value| match value {
                 hir::TableDirection::Ltr => WordTableDirection::Ltr,
                 hir::TableDirection::Rtl => WordTableDirection::Rtl,
             }),
-            cell_spacing.map(Self::lower_twips),
+            cell_spacing.map(Self::lower_nonnegative_twips),
             cell_margins.map(Self::lower_table_cell_margins),
             Self::lower_table_borders(borders),
             shading.map(Self::lower_paragraph_shading),
@@ -379,10 +379,10 @@ impl HirLower {
         WordTableRowFormat::new(
             height.map(|height| match height {
                 hir::TableRowHeight::AtLeast(value) => {
-                    WordTableRowHeight::AtLeast(Self::lower_twips(value))
+                    WordTableRowHeight::AtLeast(Self::lower_nonnegative_twips(value))
                 }
                 hir::TableRowHeight::Exact(value) => {
-                    WordTableRowHeight::Exact(Self::lower_twips(value))
+                    WordTableRowHeight::Exact(Self::lower_nonnegative_twips(value))
                 }
             }),
             allow_split,
@@ -521,6 +521,7 @@ impl HirLower {
                         ParagraphProperties::default(),
                         cell.origin,
                         ParagraphSyntaxOrigin::TableCell,
+                        context,
                     )));
                 }
                 cells.push(TableCell::new(

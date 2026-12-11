@@ -1,5 +1,12 @@
-use super::HirBookmarkId;
+use super::{HirBookmarkId, ParagraphStyleId};
 use crate::source::SourceSpan;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum StyleRefTarget {
+    Normal,
+    Heading(u8),
+    Custom(ParagraphStyleId),
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum InlineFieldKind {
@@ -7,6 +14,10 @@ pub(crate) enum InlineFieldKind {
     PageCount,
     Reference(HirBookmarkId),
     PageReference(HirBookmarkId),
+    StyleReference {
+        target: StyleRefTarget,
+        include_number: bool,
+    },
 }
 
 pub(crate) struct InlineFieldIntent {

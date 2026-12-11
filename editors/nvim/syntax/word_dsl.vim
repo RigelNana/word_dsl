@@ -33,7 +33,7 @@ syntax match wordDslEscape /\\[@\[\]*_^~\\]/
 
 " Directives (`@section`, `@table`, `@word.page`, `@sdt.rich_text`, `@if`, etc.)
 syntax match wordDslControlDirective /@\%(if\|else\|for\|match\)\>/
-syntax match wordDslDirective /@\%(document\|section\|header\|footer\|p\|heading\|list\|item\|table\|thead\|row\|cell\|image\|textbox\|page_break\|column_break\|br\|tab\|link\|span\|bookmark\|comment\|ins\|del\|footnote\|endnote\)\>/
+syntax match wordDslDirective /@\%(document\|section\|header\|footer\|p\|heading\|list\|item\|table\|thead\|row\|cell\|image\|textbox\|page_break\|column_break\|br\|tab\|symbol\|link\|span\|bookmark\|comment\|ins\|del\|footnote\|endnote\)\>/
 syntax match wordDslBuiltinDirective /@\%(word\|sdt\)\.[A-Za-z_][A-Za-z0-9_]*/
 
 " Value / component interpolations (avoid matching email addresses like a@b.com)

@@ -59,6 +59,9 @@ impl NavigationEngine {
         for entry in &index.styles {
             symbols.push(Self::symbol_from_entry(source, entry, None));
         }
+        for entry in &index.builtin_styles {
+            symbols.push(Self::symbol_from_entry(source, entry, None));
+        }
         for entry in &index.numberings {
             symbols.push(Self::symbol_from_entry(source, entry, None));
         }
@@ -242,6 +245,9 @@ impl NavigationEngine {
                 [prefix, name] if prefix == "params" => {
                     return index.find_param(name).map(|entry| entry.name_span);
                 }
+                [w, s, name] if w == "word" && s == "styles" => {
+                    return index.find_builtin_style(name).map(|entry| entry.name_span);
+                }
                 [enum_name, variant_name] => {
                     if let Some(decl) = index.find_enum(enum_name) {
                         if token.text() == enum_name {
@@ -288,6 +294,29 @@ impl NavigationEngine {
             [prefix, name] if prefix == "params" => {
                 index.find_param(name).map(|entry| entry.documentation.clone())
             }
+            [w, s, name] if w == "word" && s == "styles" => {
+                if let Some(entry) = index.find_builtin_style(name) {
+                    return Some(entry.documentation.clone());
+                }
+                matches!(
+                    name.as_str(),
+                    "normal"
+                        | "heading1"
+                        | "heading2"
+                        | "heading3"
+                        | "heading4"
+                        | "heading5"
+                        | "heading6"
+                        | "heading7"
+                        | "heading8"
+                        | "heading9"
+                )
+                .then(|| {
+                    format!(
+                        "```word-dsl\nword.styles.{name}\n```\nBuilt-in Word paragraph style. Customize via `style word.styles.{name}: paragraph {{ ... }}` or reference via `@word.style_ref(word.styles.{name})`."
+                    )
+                })
+            }
             [enum_name, variant_name] => index.find_enum(enum_name).and_then(|decl| {
                 decl.variants
                     .iter()
@@ -320,20 +349,27 @@ impl NavigationEngine {
         let has_at = parent
             .children_with_tokens()
             .filter_map(NodeOrToken::into_token)
-            .any(|tok| tok.kind() == SyntaxKind::At);
+            .any(|tok| tok.kind() == SyntaxKind::At)
+            || (parent.kind() == SyntaxKind::FieldCall
+                && parent.parent().is_some_and(|grandparent| {
+                    grandparent
+                        .children_with_tokens()
+                        .filter_map(NodeOrToken::into_token)
+                        .any(|tok| tok.kind() == SyntaxKind::At)
+                }));
         if !has_at {
             return None;
         }
         let doc = match parent.kind() {
             SyntaxKind::Document => "**`@document`** — Explicit document root container.",
             SyntaxKind::Section => {
-                "**`@section`** — Page-setup section (`size`, `orientation`, `margins`, `columns`, `break_type`)."
+                "**`@section`** — Page-setup section (`page`, `columns`, `line_numbering`, `break_type`, `page_numbering`, `doc_grid`)."
             }
             SyntaxKind::Header => {
-                "**`@header`** — Section header region (`kind: .default | .first | .even`)."
+                "**`@header`** — Section header region (`kind: .default | .first | .even`; empty `{}` clears inheritance)."
             }
             SyntaxKind::Footer => {
-                "**`@footer`** — Section footer region (`kind: .default | .first | .even`)."
+                "**`@footer`** — Section footer region (`kind: .default | .first | .even`; empty `{}` clears inheritance)."
             }
             SyntaxKind::Paragraph => {
                 "**`@p`** — Explicit styled paragraph (`style`, `alignment`, `space_before`, `space_after`, ...)."
@@ -356,10 +392,10 @@ impl NavigationEngine {
                 "**`@cell`** — Table cell (`colspan`, `rowspan`, `background`, `vertical_align`)."
             }
             SyntaxKind::Image => {
-                "**`@image`** — Embedded raster image (`src`, `width`, `height`, `alt`, `wrap`)."
+                "**`@image`** — Block or inline raster image (`source`, `size`, `alt`, `alignment`, `keep_with_next`)."
             }
             SyntaxKind::Textbox => {
-                "**`@textbox`** — Positioned Word textbox (`width`, `height`, `wrap`, ...)."
+                "**`@textbox`** — Positioned Word textbox (`width`, `height`, `x`, `y`, `wrap`, `text_direction`, `vertical_alignment`, `fill`, `border`, ...)."
             }
             SyntaxKind::Toc => {
                 "**`@word.toc`** — Word Table of Contents field (`levels`, `hyperlinks`, `placeholder`)."
@@ -371,11 +407,14 @@ impl NavigationEngine {
                 "**`@br`** — Inline line break (`@br` or `@br(clear: .none | .left | .right | .all)`)."
             }
             SyntaxKind::InlineTab => "**`@tab`** — Inline tab stop advance.",
+            SyntaxKind::InlineSymbol => {
+                "**`@symbol`** — Inline font symbol glyph (`@symbol(font: \"Wingdings 2\", char: \"F052\")`)."
+            }
             SyntaxKind::Link => {
                 "**`@link`** — External hyperlink (`url: \"...\"`) or internal bookmark link (`bookmark: \"...\"`)."
             }
             SyntaxKind::Span => {
-                "**`@span`** — Inline character style or run override (`style`, `bold`, `italic`, `color`, ...)."
+                "**`@span`** — Inline character style or run override (`style`, `bold`, `italic`, `color`, `fit_width`, ...)."
             }
             SyntaxKind::Bookmark => {
                 "**`@bookmark`** — Named bookmark anchor target for `@link`, `@word.ref`, and `@word.page_ref`."
@@ -389,7 +428,7 @@ impl NavigationEngine {
                 "**`@sdt.*`** — OOXML Structured Document Tag (content control)."
             }
             SyntaxKind::FieldInterpolation | SyntaxKind::FieldCall => {
-                "**`@word.*`** — Word dynamic field (`page`, `pages`, `toc`, `ref`, `page_ref`)."
+                "**`@word.*`** — Word dynamic field (`page`, `pages`, `toc`, `ref`, `page_ref`, `style_ref`)."
             }
             _ => return None,
         };
@@ -401,9 +440,12 @@ impl NavigationEngine {
             "metadata" => Some(
                 "**`metadata`** — Document package core properties (`title`, `author`, `language`, ...).",
             ),
+            "settings" => Some(
+                "**`settings`** — Document typography, East Asian layout, default tab stop, and default language settings (`punctuation_compression`, `punctuation_kerning`, `east_asia_layout`, `default_tab_stop`, `latin_language`, `east_asia_language`).",
+            ),
             "theme" => Some("**`theme`** — Global document color and font theme."),
             "style" => Some(
-                "**`style`** — Reusable paragraph or character style (`style name: paragraph { ... }`).",
+                "**`style`** — Reusable or built-in style (`style name: paragraph { ... }` / `style word.styles.normal: paragraph { ... }`).",
             ),
             "numbering" => Some(
                 "**`numbering`** — Reusable multilevel numbering definition (`levels`, `apply_to_headings`).",

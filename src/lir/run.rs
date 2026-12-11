@@ -1,8 +1,9 @@
 use crate::source::{ParagraphSyntaxOrigin, SourceSpan};
 
 use super::{
-    NoteReference, NumberingReference, ParagraphStyleReference, RangeMarker, SectionProperties,
-    Text, WordCharacterStyleId, WordCharacterStyleProperties, WordField, WordParagraphFormat,
+    InlineImage, NoteReference, NumberingReference, ParagraphStyleReference, RangeMarker,
+    SectionProperties, Text, WordCharacterStyleId, WordCharacterStyleProperties, WordField,
+    WordParagraphFormat,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -20,6 +21,26 @@ pub(crate) enum WordBreak {
     Column,
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct WordSymbol {
+    font: Text,
+    char_code: u16,
+}
+
+impl WordSymbol {
+    pub(crate) const fn new(font: Text, char_code: u16) -> Self {
+        Self { font, char_code }
+    }
+
+    pub(crate) const fn font(&self) -> &Text {
+        &self.font
+    }
+
+    pub(crate) fn char_hex(&self) -> String {
+        format!("{:04X}", self.char_code)
+    }
+}
+
 /// A validated WordprocessingML text run.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Run {
@@ -29,6 +50,8 @@ pub struct Run {
     note_reference: Option<NoteReference>,
     line_break: Option<WordBreak>,
     tab: bool,
+    symbol: Option<WordSymbol>,
+    drawing: Option<InlineImage>,
     origin: Option<SourceSpan>,
 }
 
@@ -42,6 +65,8 @@ impl Run {
             note_reference: None,
             line_break: None,
             tab: false,
+            symbol: None,
+            drawing: None,
             origin: None,
         }
     }
@@ -55,6 +80,8 @@ impl Run {
             note_reference: None,
             line_break: None,
             tab: false,
+            symbol: None,
+            drawing: None,
         }
     }
 
@@ -66,6 +93,8 @@ impl Run {
             note_reference: None,
             line_break: None,
             tab: false,
+            symbol: None,
+            drawing: None,
             origin,
         }
     }
@@ -81,6 +110,8 @@ impl Run {
             note_reference: Some(reference),
             line_break: None,
             tab: false,
+            symbol: None,
+            drawing: None,
             origin,
         }
     }
@@ -93,6 +124,8 @@ impl Run {
             note_reference: None,
             line_break: Some(line_break),
             tab: false,
+            symbol: None,
+            drawing: None,
             origin,
         }
     }
@@ -105,6 +138,36 @@ impl Run {
             note_reference: None,
             line_break: None,
             tab: true,
+            symbol: None,
+            drawing: None,
+            origin,
+        }
+    }
+
+    pub(crate) const fn from_symbol(symbol: WordSymbol, origin: Option<SourceSpan>) -> Self {
+        Self {
+            text: Text::empty(),
+            properties: RunProperties::new(),
+            field: None,
+            note_reference: None,
+            line_break: None,
+            tab: false,
+            symbol: Some(symbol),
+            drawing: None,
+            origin,
+        }
+    }
+
+    pub(crate) const fn from_drawing(drawing: InlineImage, origin: Option<SourceSpan>) -> Self {
+        Self {
+            text: Text::empty(),
+            properties: RunProperties::new(),
+            field: None,
+            note_reference: None,
+            line_break: None,
+            tab: false,
+            symbol: None,
+            drawing: Some(drawing),
             origin,
         }
     }
@@ -220,6 +283,12 @@ impl Run {
     }
     pub(crate) const fn is_tab(&self) -> bool {
         self.tab
+    }
+    pub(crate) const fn symbol(&self) -> Option<&WordSymbol> {
+        self.symbol.as_ref()
+    }
+    pub(crate) const fn drawing(&self) -> Option<&InlineImage> {
+        self.drawing.as_ref()
     }
 }
 

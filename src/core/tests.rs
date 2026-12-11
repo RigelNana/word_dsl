@@ -133,8 +133,18 @@ fn explicit_sections_desugar_to_typed_page_and_column_intent() {
         sections.next().expect("first section").into_parts();
     assert_eq!(first_blocks.len(), 1);
     assert!(first_explicit);
-    let (first_page, first_columns, first_line_numbering) = first_format.into_parts();
+    let (
+        first_page,
+        first_columns,
+        first_line_numbering,
+        first_break_type,
+        first_page_numbering,
+        first_doc_grid,
+    ) = first_format.into_parts();
     assert!(first_line_numbering.is_none());
+    assert!(first_break_type.is_none());
+    assert!(first_page_numbering.is_none());
+    assert!(first_doc_grid.is_none());
     let (first_count, first_spacing, first_separator) =
         first_columns.expect("first column layout").into_parts();
     assert_eq!(first_count.value(), 1);
@@ -151,8 +161,18 @@ fn explicit_sections_desugar_to_typed_page_and_column_intent() {
     let (_, _, second_format, second_explicit, _) =
         sections.next().expect("second section").into_parts();
     assert!(second_explicit);
-    let (second_page, second_columns, second_line_numbering) = second_format.into_parts();
+    let (
+        second_page,
+        second_columns,
+        second_line_numbering,
+        second_break_type,
+        second_page_numbering,
+        second_doc_grid,
+    ) = second_format.into_parts();
     assert!(second_line_numbering.is_none());
+    assert!(second_break_type.is_none());
+    assert!(second_page_numbering.is_none());
+    assert!(second_doc_grid.is_none());
     let (second_count, second_spacing, second_separator) =
         second_columns.expect("second column layout").into_parts();
     assert_eq!(second_count.value(), 2);
@@ -349,7 +369,9 @@ fn cell_text(cell: super::TableCell) -> String {
             | Inline::ContentControl(_)
             | Inline::Break { .. }
             | Inline::Tab { .. }
-            | Inline::Link(_) => {
+            | Inline::Symbol(_)
+            | Inline::Link(_)
+            | Inline::Image(_) => {
                 panic!("legacy table cell unexpectedly contained rich inline content")
             }
         })

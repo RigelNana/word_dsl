@@ -1,6 +1,6 @@
 # Word DSL 语言设计（语言基线）
 
-> 状态：语言基线；语义、终止模型与诊断模型已收敛；Surface 已完成两模式 `--- ... ---` Code preamble + `@` Markup 触发 + `.variant` + `{}` record 语法重设计，后端覆盖至 v0.27 断页/断栏/换行/制表/超链接与多级编号/续编/标题自动编号
+> 状态：语言基线；语义、终止模型与诊断模型已收敛；Surface 已完成两模式 `--- ... ---` Code preamble + `@` Markup 触发 + `.variant` + `{}` record 语法重设计，后端覆盖至 v0.30 东亚排版、文档网格与文本框视觉原语（`settings { ... }` 文档排版/兼容设置与 `w:docDefaults` 语言、`@section` `doc_grid`、段落行单位 `before_lines`/`after_lines`、行内 `fit_width` `<w:fitText>`、以及 `@textbox` `text_direction`/`vertical_alignment`/`fill`/`border`）、v0.29 学术/正式文档版式以及 v0.28 格式化器与 stdio LSP 工具链
 > 上层架构：[Word DSL / IR 分层架构设计](./dsl-ir-architecture.md)  
 > 具体 IR：[Word DSL 具体 IR 与 OOXML 抽象设计](./ir-model-design.md)  
 > 格式研究：[Word 与 OOXML 研究文档](./word-ooxml-research.md)
@@ -35,7 +35,7 @@ DSL Source
   -> HIR DocumentIntent
 ```
 
-源文件采用清晰的两模式设计：可选的顶部 `--- ... ---` Code preamble 放置所有声明（`params`、`enum`、`metadata`、`theme`、`style`、`numbering`、`data_store`、`let`、`fn`、`component`），无需指令前缀；正文为 Markup 模式，直接书写自然正文、Markdown 标题与多级列表，并用单个 `@` 统一触发块级/行内构造器、控制流、Word 域与插值（简洁 `@expr` 与任意复杂 `@{ expr }`）。所有内建枚举选项统一使用 `.variant`（用户 `enum` 同时支持上下文推导 `.variant` 与限定名 `Enum.variant`），所有 record 统一使用 `{ key: value }`。
+源文件采用清晰的两模式设计：可选的顶部 `--- ... ---` Code preamble 放置所有声明（`params`、`enum`、`metadata`、`settings`、`theme`、`style`、`numbering`、`data_store`、`let`、`fn`、`component`），无需指令前缀；正文为 Markup 模式，直接书写自然正文、Markdown 标题与多级列表，并用单个 `@` 统一触发块级/行内构造器、控制流、Word 域与插值（简洁 `@expr` 与任意复杂 `@{ expr }`）。所有内建枚举选项统一使用 `.variant`（用户 `enum` 同时支持上下文推导 `.variant` 与限定名 `Enum.variant`），所有 record 统一使用 `{ key: value }`。
 
 示意：
 
@@ -206,7 +206,7 @@ params {
 
 【决策】以文件首部可选的 `--- ... ---` 栅栏区分 **Code preamble** 与 **Markup body**，在 Markup 中使用 `@` 作为唯一指令/插值触发符：
 
-- **Code preamble（可选，位于文件顶部 `---` 与 `---` 之间）**：纯代码模式，声明 `params`、`metadata`、`theme`、`enum`、`style`、`numbering`、`data_store`、`let`、`fn`、`component`，不带 `@` 前缀。
+- **Code preamble（可选，位于文件顶部 `---` 与 `---` 之间）**：纯代码模式，声明 `params`、`metadata`、`settings`、`theme`、`enum`、`style`、`numbering`、`data_store`、`let`、`fn`、`component`，不带 `@` 前缀。
 - **Markup body（闭合 `---` 之后，或省略 preamble 时的整份源码）**：默认按正文解析：
   - `# ` 至 `###### ` 是 Markdown 标题；`- ` 与 `1. ` 支持按缩进嵌套的多级列表项。
   - `@section`、`@header`、`@footer`、`@document`、`@p`、`@heading`、`@list`、`@item`、`@table`、`@thead`、`@row`、`@cell`、`@image`、`@textbox`、`@page_break`、`@column_break`、`@word.toc`、`@sdt.<kind>`、`@if`、`@else`、`@for`、`@match` 以及 `@component(...)` 均由 `@` 触发。

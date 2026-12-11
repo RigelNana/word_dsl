@@ -40,6 +40,7 @@ pub(super) struct FontPropertyAccumulator {
     underline_color: Option<UnderlineColor>,
     underline_color_origin: Option<SourceSpan>,
     highlight: Option<HighlightColor>,
+    fit_width: Option<FitWidth>,
     double_strikethrough_origin: Option<SourceSpan>,
     imprint_origin: Option<SourceSpan>,
     position_origin: Option<SourceSpan>,
@@ -72,6 +73,7 @@ impl FontPropertyAccumulator {
                 | "kerning"
                 | "underline_color"
                 | "highlight"
+                | "fit_width"
         )
     }
 
@@ -123,7 +125,7 @@ impl FontPropertyAccumulator {
             ) {
                 diagnostics.push(Diagnostic::invalid_style_property(
                     &format!("font.{name}"),
-                    "`family`, `size`, `bold`, `italic`, `underline`, `baseline`, `strikethrough`, `emphasis_mark`, `scale`, `spacing`, `position`, `double_strikethrough`, `all_caps`, `small_caps`, `outline`, `shadow`, `emboss`, `imprint`, `hidden`, `kerning`, `underline_color`, or `highlight`",
+                    "`family`, `size`, `bold`, `italic`, `underline`, `baseline`, `strikethrough`, `emphasis_mark`, `scale`, `spacing`, `position`, `double_strikethrough`, `all_caps`, `small_caps`, `outline`, `shadow`, `emboss`, `imprint`, `hidden`, `kerning`, `underline_color`, `highlight`, or `fit_width`",
                     field_origin,
                 ));
             }
@@ -223,6 +225,9 @@ impl FontPropertyAccumulator {
             "highlight" => {
                 self.highlight = SurfaceDesugar::lower_highlight_color(value, diagnostics);
             }
+            "fit_width" => {
+                self.fit_width = SurfaceDesugar::lower_fit_width(value, diagnostics);
+            }
             _ => unreachable!("checked by Self::is_field_name"),
         }
         true
@@ -296,6 +301,7 @@ impl FontPropertyAccumulator {
             self.kerning,
             self.underline_color,
             self.highlight,
+            self.fit_width,
         ))
     }
 }
@@ -709,6 +715,32 @@ impl SurfaceDesugar {
             return None;
         }
         u16::try_from(scaled_numerator / denominator).ok()
+    }
+    pub(super) fn lower_fit_width(
+        expression: syntax::Expression,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) -> Option<FitWidth> {
+        let origin = expression.origin();
+        let fit_width = (!expression.is_negative()
+            && expression.list().is_none()
+            && expression.record().is_none())
+        .then(|| expression.scalar_token())
+        .flatten()
+        .filter(|token| token.kind() == syntax::SyntaxKind::LengthLiteral)
+        .and_then(|token| {
+            let (number, unit) = Self::split_absolute_length(token.text())?;
+            let (numerator, denominator) = Self::parse_positive_decimal(number)?;
+            let twips = Self::length_to_twips(numerator, denominator, unit)?;
+            FitWidth::from_twips(twips)
+        });
+        if fit_width.is_none() {
+            diagnostics.push(Diagnostic::invalid_style_property(
+                "font.fit_width",
+                "a positive length in `pt`, `mm`, `cm`, or `in` up to 31680 twips",
+                origin,
+            ));
+        }
+        fit_width
     }
     pub(super) fn lower_kerning(
         expression: syntax::Expression,

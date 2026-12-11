@@ -9,12 +9,13 @@ use rowan::{GreenNode, Language, SyntaxKind as RawSyntaxKind};
 pub(crate) use ast::{
     Block, BlockCall, BlockContentControl, Bookmark, BreakBlock, CallArgument, CallExpression,
     CallableParameter, Comment, ComponentDeclaration, ComponentKind, DataStore, Document,
-    EnumDeclaration, Expression, FieldInterpolation, ForBlock, FunctionDeclaration, HeaderFooter,
-    Heading, IfBlock, Image, Inline, InlineBreak, InlineContentControl, InlineSequence, InlineTab,
-    LetDeclaration, Link, ListBlock, ListComprehension, ListEntry, ListItem, MatchArm, MatchBlock,
-    MatchPattern, Metadata, NamedArgument, Note, Numbering, Paragraph, ParamType, Params,
-    ProseParagraph, RecordExpression, Revision, Section, Span, Style, Table, TableCell, TableItem,
-    TableRowItem, Textbox, Theme, Toc, ValueInterpolation,
+    EnumDeclaration, Expression, FieldCall, FieldInterpolation, ForBlock, FunctionDeclaration,
+    HeaderFooter, Heading, IfBlock, Image, Inline, InlineBreak, InlineContentControl,
+    InlineSequence, InlineSymbol, InlineTab, LetDeclaration, Link, ListBlock, ListComprehension,
+    ListEntry, ListItem, MatchArm, MatchBlock, MatchPattern, Metadata, NamedArgument, Note,
+    Numbering, Paragraph, ParamType, Params, ProseParagraph, RecordExpression, Revision, Section,
+    Settings, Span, Style, Table, TableCell, TableItem, TableRowItem, Textbox, Theme, Toc,
+    ValueInterpolation,
 };
 use lexer::Lexer;
 use parser::Parser;
@@ -188,6 +189,9 @@ pub(crate) enum SyntaxKind {
     Link = 136,
     Numbering = 137,
     NumberingProperty = 138,
+    Settings = 139,
+    SettingsProperty = 140,
+    InlineSymbol = 141,
 }
 
 impl SyntaxKind {
@@ -332,6 +336,9 @@ impl SyntaxKind {
             136 => Self::Link,
             137 => Self::Numbering,
             138 => Self::NumberingProperty,
+            139 => Self::Settings,
+            140 => Self::SettingsProperty,
+            141 => Self::InlineSymbol,
             _ => unreachable!("green trees contain only Word DSL syntax kinds"),
         }
     }
@@ -477,6 +484,9 @@ impl SyntaxKind {
             Self::Link => "link",
             Self::Numbering => "numbering declaration",
             Self::NumberingProperty => "numbering property",
+            Self::Settings => "settings declaration",
+            Self::SettingsProperty => "settings property",
+            Self::InlineSymbol => "symbol",
         }
     }
 }
@@ -510,6 +520,10 @@ impl Parse {
 
     pub(crate) fn metadata(&self) -> impl Iterator<Item = Metadata> {
         self.preamble_children().filter_map(Metadata::cast)
+    }
+
+    pub(crate) fn settings(&self) -> impl Iterator<Item = Settings> {
+        self.preamble_children().filter_map(Settings::cast)
     }
 
     pub(crate) fn themes(&self) -> impl Iterator<Item = Theme> {

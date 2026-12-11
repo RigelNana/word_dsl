@@ -2,10 +2,27 @@ use crate::source::SourceSpan;
 
 use super::{HeadingNumberingBinding, PropertyText, WordParagraphFormat};
 
+pub(crate) struct WordBuiltinParagraphStyleOverride {
+    properties: WordParagraphStyleProperties,
+    origin: SourceSpan,
+}
+
+impl WordBuiltinParagraphStyleOverride {
+    pub(crate) const fn new(properties: WordParagraphStyleProperties, origin: SourceSpan) -> Self {
+        Self { properties, origin }
+    }
+
+    pub(crate) fn into_parts(self) -> (WordParagraphStyleProperties, SourceSpan) {
+        (self.properties, self.origin)
+    }
+}
+
 pub(crate) struct WordStyleCatalog {
     includes_headings: bool,
     heading_numbering: Option<HeadingNumberingBinding>,
     theme: Option<WordTheme>,
+    normal_style: Option<WordBuiltinParagraphStyleOverride>,
+    heading_styles: [Option<WordBuiltinParagraphStyleOverride>; 9],
     paragraph_styles: Vec<WordParagraphStyle>,
     character_styles: Vec<WordCharacterStyle>,
 }
@@ -15,6 +32,8 @@ impl WordStyleCatalog {
         includes_headings: bool,
         heading_numbering: Option<HeadingNumberingBinding>,
         theme: Option<WordTheme>,
+        normal_style: Option<WordBuiltinParagraphStyleOverride>,
+        heading_styles: [Option<WordBuiltinParagraphStyleOverride>; 9],
         paragraph_styles: Vec<WordParagraphStyle>,
         character_styles: Vec<WordCharacterStyle>,
     ) -> Self {
@@ -22,17 +41,22 @@ impl WordStyleCatalog {
             includes_headings,
             heading_numbering,
             theme,
+            normal_style,
+            heading_styles,
             paragraph_styles,
             character_styles,
         }
     }
 
+    #[allow(clippy::type_complexity)]
     pub(crate) fn into_parts(
         self,
     ) -> (
         bool,
         Option<HeadingNumberingBinding>,
         Option<WordTheme>,
+        Option<WordBuiltinParagraphStyleOverride>,
+        [Option<WordBuiltinParagraphStyleOverride>; 9],
         Vec<WordParagraphStyle>,
         Vec<WordCharacterStyle>,
     ) {
@@ -40,6 +64,8 @@ impl WordStyleCatalog {
             self.includes_headings,
             self.heading_numbering,
             self.theme,
+            self.normal_style,
+            self.heading_styles,
             self.paragraph_styles,
             self.character_styles,
         )
@@ -180,6 +206,15 @@ impl WordCharacterStyleProperties {
         self.font.overlay(overlay.font);
         if overlay.color.is_some() {
             self.color = overlay.color;
+        }
+    }
+
+    pub(crate) const fn assign_fit_text_id(&mut self, id: u32) -> bool {
+        if let Some(fit_text) = self.font.fit_text.as_mut() {
+            fit_text.id = Some(id);
+            true
+        } else {
+            false
         }
     }
 
@@ -350,6 +385,7 @@ pub(crate) struct WordStyleFont {
     kerning: Option<WordKerning>,
     underline_color: Option<WordUnderlineColor>,
     highlight: Option<WordHighlightColor>,
+    fit_text: Option<WordFitText>,
 }
 pub(crate) type WordStyleFontParts = (
     Option<WordFontFamilyPlan>,
@@ -374,6 +410,7 @@ pub(crate) type WordStyleFontParts = (
     Option<WordKerning>,
     Option<WordUnderlineColor>,
     Option<WordHighlightColor>,
+    Option<WordFitText>,
 );
 
 impl WordStyleFont {
@@ -401,6 +438,7 @@ impl WordStyleFont {
             kerning,
             underline_color,
             highlight,
+            fit_text,
         ) = parts;
         Self {
             family,
@@ -425,6 +463,7 @@ impl WordStyleFont {
             kerning,
             underline_color,
             highlight,
+            fit_text,
         }
     }
 
@@ -452,6 +491,7 @@ impl WordStyleFont {
             self.kerning,
             self.underline_color,
             self.highlight,
+            self.fit_text,
         )
     }
 
@@ -521,6 +561,9 @@ impl WordStyleFont {
         }
         if overlay.highlight.is_some() {
             self.highlight = overlay.highlight;
+        }
+        if overlay.fit_text.is_some() {
+            self.fit_text = overlay.fit_text;
         }
     }
 }
@@ -652,6 +695,27 @@ pub(crate) enum WordHighlightColor {
     DarkYellow,
     DarkGray,
     LightGray,
+}
+
+/// A validated fit-text target width in twips with an optional run-group ID.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct WordFitText {
+    twips: u32,
+    id: Option<u32>,
+}
+
+impl WordFitText {
+    pub(crate) const fn from_validated(twips: u32, id: Option<u32>) -> Self {
+        Self { twips, id }
+    }
+
+    pub(crate) const fn twips(self) -> u32 {
+        self.twips
+    }
+
+    pub(crate) const fn id(self) -> Option<u32> {
+        self.id
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

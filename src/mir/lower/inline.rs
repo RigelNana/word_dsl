@@ -126,9 +126,16 @@ impl HirLower {
         properties: ParagraphProperties,
         origin: SourceSpan,
         syntax: ParagraphSyntaxOrigin,
+        context: &mut FlowLowerContext<'_>,
     ) -> Paragraph {
         let mut builder = InlineRunBuilder::new();
-        Self::lower_inline_sequence(content, &RunProperties::default(), None, &mut builder);
+        Self::lower_inline_sequence(
+            content,
+            &RunProperties::default(),
+            None,
+            &mut builder,
+            context,
+        );
         let (runs, range_events) = builder.into_parts();
         Paragraph::new(runs, range_events, properties, origin, syntax)
     }
@@ -138,6 +145,7 @@ impl HirLower {
         properties: &RunProperties,
         style_origin: Option<SourceSpan>,
         builder: &mut InlineRunBuilder,
+        context: &mut FlowLowerContext<'_>,
     ) {
         for inline in sequence.into_items() {
             match inline {
@@ -156,6 +164,7 @@ impl HirLower {
                         &nested,
                         Self::cover_origins(style_origin, Some(origin)),
                         builder,
+                        context,
                     );
                 }
                 hir::Inline::Emphasis { content, origin } => {
@@ -165,6 +174,7 @@ impl HirLower {
                         &nested,
                         Self::cover_origins(style_origin, Some(origin)),
                         builder,
+                        context,
                     );
                 }
                 hir::Inline::Underline { content, origin } => {
@@ -174,6 +184,7 @@ impl HirLower {
                         &nested,
                         Self::cover_origins(style_origin, Some(origin)),
                         builder,
+                        context,
                     );
                 }
                 hir::Inline::Superscript { content, origin } => {
@@ -183,6 +194,7 @@ impl HirLower {
                         &nested,
                         Self::cover_origins(style_origin, Some(origin)),
                         builder,
+                        context,
                     );
                 }
                 hir::Inline::Subscript { content, origin } => {
@@ -192,6 +204,7 @@ impl HirLower {
                         &nested,
                         Self::cover_origins(style_origin, Some(origin)),
                         builder,
+                        context,
                     );
                 }
                 hir::Inline::Strikethrough { content, origin } => {
@@ -201,6 +214,7 @@ impl HirLower {
                         &nested,
                         Self::cover_origins(style_origin, Some(origin)),
                         builder,
+                        context,
                     );
                 }
                 hir::Inline::Span {
@@ -211,7 +225,13 @@ impl HirLower {
                 } => {
                     let style =
                         style.map(|style| WordCharacterStyleId::from_validated(style.value()));
-                    let direct = Self::lower_character_style_properties(direct);
+                    let mut direct = Self::lower_character_style_properties(direct);
+                    if direct.assign_fit_text_id(*context.next_fit_text_id) {
+                        *context.next_fit_text_id = context
+                            .next_fit_text_id
+                            .checked_add(1)
+                            .expect("a document cannot contain more than u32::MAX fit_width spans");
+                    }
                     let nested = properties.clone().with_span_format(style, direct);
                     builder.prevent_merge();
                     Self::lower_inline_sequence(
@@ -219,6 +239,7 @@ impl HirLower {
                         &nested,
                         Self::cover_origins(style_origin, Some(origin)),
                         builder,
+                        context,
                     );
                     builder.prevent_merge();
                 }
@@ -226,21 +247,39 @@ impl HirLower {
                     let (bookmark, content, origin) = bookmark.into_parts();
                     let bookmark = MirBookmarkId::from_index(bookmark.index());
                     builder.bookmark_start(bookmark, origin);
-                    Self::lower_inline_sequence(content, properties, style_origin, builder);
+                    Self::lower_inline_sequence(
+                        content,
+                        properties,
+                        style_origin,
+                        builder,
+                        context,
+                    );
                     builder.bookmark_end(bookmark, origin);
                 }
                 hir::Inline::Comment(comment) => {
                     let (comment, content, origin) = comment.into_parts();
                     let comment = MirCommentId::from_index(comment.index());
                     builder.comment_start(comment, origin);
-                    Self::lower_inline_sequence(content, properties, style_origin, builder);
+                    Self::lower_inline_sequence(
+                        content,
+                        properties,
+                        style_origin,
+                        builder,
+                        context,
+                    );
                     builder.comment_end(comment, origin);
                 }
                 hir::Inline::Revision(revision) => {
                     let (revision, content, origin) = revision.into_parts();
                     let revision = MirRevisionId::from_index(revision.index());
                     builder.revision_start(revision, origin);
-                    Self::lower_inline_sequence(content, properties, style_origin, builder);
+                    Self::lower_inline_sequence(
+                        content,
+                        properties,
+                        style_origin,
+                        builder,
+                        context,
+                    );
                     builder.revision_end(revision, origin);
                 }
                 hir::Inline::ContentControl(content_control) => {
@@ -248,7 +287,13 @@ impl HirLower {
                     let plan = Self::lower_content_control_properties(control_properties);
                     let id = plan.id();
                     builder.content_control_start(plan, origin);
-                    Self::lower_inline_sequence(content, properties, style_origin, builder);
+                    Self::lower_inline_sequence(
+                        content,
+                        properties,
+                        style_origin,
+                        builder,
+                        context,
+                    );
                     builder.content_control_end(id, origin);
                 }
                 hir::Inline::Field(field) => {
@@ -267,6 +312,22 @@ impl HirLower {
                                 MirBookmarkId::from_index(bookmark.index()),
                                 field_origin,
                             )
+                        }
+                        hir::InlineFieldKind::StyleReference {
+                            target,
+                            include_number,
+                        } => {
+                            let target = match target {
+                                hir::StyleRefTarget::Normal => WordStyleRefTarget::Normal,
+                                hir::StyleRefTarget::Heading(level) => {
+                                    *context.includes_headings = true;
+                                    WordStyleRefTarget::Heading(level)
+                                }
+                                hir::StyleRefTarget::Custom(id) => {
+                                    WordStyleRefTarget::Custom(Self::lower_style_id(id))
+                                }
+                            };
+                            WordFieldPlan::style_reference(target, include_number, field_origin)
                         }
                     };
                     builder.push_atomic(Run::field(
@@ -308,6 +369,18 @@ impl HirLower {
                         Self::cover_origins(Some(origin), style_origin),
                     ));
                 }
+                hir::Inline::Symbol(symbol) => {
+                    let (font, char_code, origin) = symbol.into_parts();
+                    let (text, provenance, font_origin) = font.into_parts();
+                    builder.push_atomic(Run::symbol(
+                        WordSymbol::new(
+                            PropertyText::new(text, provenance, font_origin),
+                            char_code,
+                        ),
+                        properties.clone(),
+                        Self::cover_origins(Some(origin), style_origin),
+                    ));
+                }
                 hir::Inline::Link(link) => {
                     let (target, tooltip, content, origin) = link.into_parts();
                     let target = match target {
@@ -324,8 +397,41 @@ impl HirLower {
                         PropertyText::new(text, provenance, origin)
                     });
                     builder.hyperlink_start(WordHyperlink::new(target, tooltip), origin);
-                    Self::lower_inline_sequence(content, properties, style_origin, builder);
+                    Self::lower_inline_sequence(
+                        content,
+                        properties,
+                        style_origin,
+                        builder,
+                        context,
+                    );
                     builder.hyperlink_end(origin);
+                }
+                hir::Inline::Image(figure) => {
+                    let (asset, size, alt_text, image_origin) = figure.into_parts();
+                    let Some((resource, pixels)) = context
+                        .resource_by_asset
+                        .get(asset.index())
+                        .copied()
+                        .flatten()
+                    else {
+                        continue;
+                    };
+                    let Some(extent) =
+                        Self::resolve_image_extent(size, pixels, image_origin, context.diagnostics)
+                    else {
+                        continue;
+                    };
+                    let (text, provenance, text_origin) = alt_text.into_parts();
+                    builder.push_atomic(Run::drawing(
+                        InlineDrawing::new(
+                            resource,
+                            extent,
+                            AlternativeText::new(text, provenance, text_origin),
+                            image_origin,
+                        ),
+                        properties.clone(),
+                        Self::cover_origins(Some(image_origin), style_origin),
+                    ));
                 }
             }
         }

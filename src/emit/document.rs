@@ -149,7 +149,9 @@ impl<W: Write + Seek> Emitter<W> {
             DocumentBlock::ContentControl(control) => {
                 control.blocks().iter().any(Self::block_has_images)
             }
-            DocumentBlock::Paragraph(_) => false,
+            DocumentBlock::Paragraph(paragraph) => {
+                paragraph.runs().iter().any(|run| run.drawing().is_some())
+            }
         }
     }
 
@@ -222,8 +224,14 @@ impl<W: Write + Seek> Emitter<W> {
                 xml.write_event(Event::Empty(element))?;
             }
         }
-        if let Some(SectionBreakKind::NextPage) = properties.break_kind() {
-            Self::write_empty_value(xml, "w:type", "nextPage")?;
+        if let Some(break_kind) = properties.break_kind() {
+            let value = match break_kind {
+                SectionBreakKind::NextPage => "nextPage",
+                SectionBreakKind::Continuous => "continuous",
+                SectionBreakKind::EvenPage => "evenPage",
+                SectionBreakKind::OddPage => "oddPage",
+            };
+            Self::write_empty_value(xml, "w:type", value)?;
         }
         if let Some(page) = properties.page() {
             let size = page.size();
@@ -284,6 +292,24 @@ impl<W: Write + Seek> Emitter<W> {
             }
             xml.write_event(Event::Empty(element))?;
         }
+        if let Some(page_numbering) = properties.page_numbering() {
+            let start = page_numbering.start().map(|value| value.to_string());
+            let mut element = BytesStart::new("w:pgNumType");
+            if let Some(format) = page_numbering.format() {
+                let value = match format {
+                    PageNumberFormat::Decimal => "decimal",
+                    PageNumberFormat::UpperRoman => "upperRoman",
+                    PageNumberFormat::LowerRoman => "lowerRoman",
+                    PageNumberFormat::UpperLetter => "upperLetter",
+                    PageNumberFormat::LowerLetter => "lowerLetter",
+                };
+                element.push_attribute(("w:fmt", value));
+            }
+            if let Some(value) = start.as_deref() {
+                element.push_attribute(("w:start", value));
+            }
+            xml.write_event(Event::Empty(element))?;
+        }
         if let Some(columns) = properties.columns() {
             let count = columns.count().to_string();
             let spacing = columns.spacing().map(|value| value.value().to_string());
@@ -300,29 +326,66 @@ impl<W: Write + Seek> Emitter<W> {
         if properties.title_page() {
             xml.write_event(Event::Empty(BytesStart::new("w:titlePg")))?;
         }
+        if let Some(doc_grid) = properties.doc_grid() {
+            let line_pitch = doc_grid.line_pitch().map(|value| value.value().to_string());
+            let char_space = doc_grid.char_space().map(|value| value.to_string());
+            let mut element = BytesStart::new("w:docGrid");
+            if let Some(grid_type) = doc_grid.grid_type() {
+                let value = match grid_type {
+                    DocumentGridType::Default => "default",
+                    DocumentGridType::Lines => "lines",
+                    DocumentGridType::LinesAndChars => "linesAndChars",
+                    DocumentGridType::SnapToChars => "snapToChars",
+                };
+                element.push_attribute(("w:type", value));
+            }
+            if let Some(value) = line_pitch.as_deref() {
+                element.push_attribute(("w:linePitch", value));
+            }
+            if let Some(value) = char_space.as_deref() {
+                element.push_attribute(("w:charSpace", value));
+            }
+            xml.write_event(Event::Empty(element))?;
+        }
         xml.write_event(Event::End(BytesEnd::new("w:sectPr")))
     }
-    pub(super) fn write_run<T: Write>(xml: &mut Writer<T>, run: &Run) -> Result<(), EmitError> {
-        Self::write_run_with_text_element(xml, run, "w:t")
+    pub(super) fn write_run<T: Write>(
+        xml: &mut Writer<T>,
+        package: &PackagePlan,
+        source: PartId,
+        run: &Run,
+    ) -> Result<(), EmitError> {
+        Self::write_run_with_text_element(xml, package, source, run, "w:t")
     }
 
     pub(super) fn write_deleted_run<T: Write>(
         xml: &mut Writer<T>,
+        package: &PackagePlan,
+        source: PartId,
         run: &Run,
     ) -> Result<(), EmitError> {
-        Self::write_run_with_text_element(xml, run, "w:delText")
+        Self::write_run_with_text_element(xml, package, source, run, "w:delText")
     }
 
     fn write_run_with_text_element<T: Write>(
         xml: &mut Writer<T>,
+        package: &PackagePlan,
+        source: PartId,
         run: &Run,
         text_element: &'static str,
     ) -> Result<(), EmitError> {
         if let Some(field) = run.field() {
-            return Self::write_field(xml, field, run);
+            return Self::write_field(xml, package, source, field, run);
         }
         if let Some(reference) = run.note_reference() {
             return Self::write_note_reference_run(xml, reference, run);
+        }
+        if let Some(drawing) = run.drawing() {
+            xml.write_event(Event::Start(BytesStart::new("w:r")))?;
+            Self::write_run_properties(xml, run)?;
+            Self::write_drawing_element(xml, package, source, drawing)?;
+            xml.write_event(Event::End(BytesEnd::new("w:r")))?;
+            return Ok(());
         }
         if let Some(line_break) = run.line_break() {
             xml.write_event(Event::Start(BytesStart::new("w:r")))?;
@@ -356,6 +419,17 @@ impl<W: Write + Seek> Emitter<W> {
             xml.write_event(Event::End(BytesEnd::new("w:r")))?;
             return Ok(());
         }
+        if let Some(symbol) = run.symbol() {
+            xml.write_event(Event::Start(BytesStart::new("w:r")))?;
+            Self::write_run_properties(xml, run)?;
+            let mut element = BytesStart::new("w:sym");
+            let char_hex = symbol.char_hex();
+            element.push_attribute(("w:font", symbol.font().as_str()));
+            element.push_attribute(("w:char", char_hex.as_str()));
+            xml.write_event(Event::Empty(element))?;
+            xml.write_event(Event::End(BytesEnd::new("w:r")))?;
+            return Ok(());
+        }
         xml.write_event(Event::Start(BytesStart::new("w:r")))?;
         Self::write_run_properties(xml, run)?;
         let mut text = BytesStart::new(text_element);
@@ -386,6 +460,8 @@ impl<W: Write + Seek> Emitter<W> {
     }
     pub(super) fn write_field<T: Write>(
         xml: &mut Writer<T>,
+        package: &PackagePlan,
+        source: PartId,
         field: &WordField,
         formatting: &Run,
     ) -> Result<(), EmitError> {
@@ -402,7 +478,7 @@ impl<W: Write + Seek> Emitter<W> {
                 xml.write_event(Event::Start(element))?;
                 if let Some(cached_result) = field.cached_result() {
                     for run in cached_result {
-                        Self::write_run(xml, run)?;
+                        Self::write_run(xml, package, source, run)?;
                     }
                 } else if formatting.is_bold() || formatting.is_italic() {
                     xml.write_event(Event::Start(BytesStart::new("w:r")))?;
@@ -426,7 +502,7 @@ impl<W: Write + Seek> Emitter<W> {
                 Self::write_field_character_run(xml, "separate", field, formatting)?;
                 if let Some(cached_result) = field.cached_result() {
                     for run in cached_result {
-                        Self::write_run(xml, run)?;
+                        Self::write_run(xml, package, source, run)?;
                     }
                 }
                 Self::write_field_character_run(xml, "end", field, formatting)?;
@@ -458,24 +534,92 @@ impl<W: Write + Seek> Emitter<W> {
     }
     pub(super) fn write_word_settings(
         archive: &mut ZipWriter<W>,
-        settings: WordSettings,
+        settings: &WordSettings,
     ) -> Result<(), EmitError> {
         let mut xml = Writer::new(archive);
         Self::write_declaration(&mut xml)?;
         let mut root = BytesStart::new("w:settings");
         root.push_attribute(("xmlns:w", WORDPROCESSINGML_NAMESPACE));
         xml.write_event(Event::Start(root))?;
-        if settings.updates_fields_on_open() {
-            Self::write_empty_value(&mut xml, "w:updateFields", "true")?;
+        if let Some(tab_stop) = settings.default_tab_stop() {
+            let value = tab_stop.value().to_string();
+            Self::write_empty_value(&mut xml, "w:defaultTabStop", value.as_str())?;
         }
         if settings.uses_even_and_odd_headers() {
             xml.write_event(Event::Empty(BytesStart::new("w:evenAndOddHeaders")))?;
+        }
+        if let Some(kerning) = settings.punctuation_kerning() {
+            Self::write_on_off(&mut xml, "w:noPunctuationKerning", !kerning)?;
+        }
+        if let Some(compression) = settings.punctuation_compression() {
+            let value = match compression {
+                WordPunctuationCompression::None => "doNotCompress",
+                WordPunctuationCompression::Compress => "compressPunctuation",
+                WordPunctuationCompression::CompressAndKana => "compressPunctuationAndJapaneseKana",
+            };
+            Self::write_empty_value(&mut xml, "w:characterSpacingControl", value)?;
+        }
+        if settings.updates_fields_on_open() {
+            Self::write_empty_value(&mut xml, "w:updateFields", "true")?;
+        }
+        if settings.east_asia_layout() == Some(true) {
+            xml.write_event(Event::Start(BytesStart::new("w:compat")))?;
+            xml.write_event(Event::Empty(BytesStart::new(
+                "w:balanceSingleByteDoubleByteWidth",
+            )))?;
+            xml.write_event(Event::Empty(BytesStart::new("w:adjustLineHeightInTable")))?;
+            xml.write_event(Event::Empty(BytesStart::new("w:useFELayout")))?;
+            let mut compat_setting = BytesStart::new("w:compatSetting");
+            compat_setting.push_attribute(("w:name", "compatibilityMode"));
+            compat_setting.push_attribute(("w:uri", "http://schemas.microsoft.com/office/word"));
+            compat_setting.push_attribute(("w:val", "15"));
+            xml.write_event(Event::Empty(compat_setting))?;
+            xml.write_event(Event::End(BytesEnd::new("w:compat")))?;
+        }
+        if settings.latin_language().is_some() || settings.east_asia_language().is_some() {
+            let mut theme_lang = BytesStart::new("w:themeFontLang");
+            if let Some(latin) = settings.latin_language() {
+                theme_lang.push_attribute(("w:val", latin.as_str()));
+            }
+            if let Some(east_asia) = settings.east_asia_language() {
+                theme_lang.push_attribute(("w:eastAsia", east_asia.as_str()));
+            }
+            xml.write_event(Event::Empty(theme_lang))?;
         }
         xml.write_event(Event::End(BytesEnd::new("w:settings")))?;
         Ok(())
     }
 
     pub(super) fn write_inline_image<T: Write>(
+        xml: &mut Writer<T>,
+        package: &PackagePlan,
+        source: PartId,
+        image: &InlineImage,
+    ) -> Result<(), EmitError> {
+        xml.write_event(Event::Start(BytesStart::new("w:p")))?;
+        if image.keep_with_next().is_some() || image.alignment().is_some() {
+            xml.write_event(Event::Start(BytesStart::new("w:pPr")))?;
+            if let Some(keep_with_next) = image.keep_with_next() {
+                Self::write_on_off(xml, "w:keepNext", keep_with_next)?;
+            }
+            if let Some(alignment) = image.alignment() {
+                let value = match alignment {
+                    WordImageAlignment::Left => "left",
+                    WordImageAlignment::Center => "center",
+                    WordImageAlignment::Right => "right",
+                };
+                Self::write_empty_value(xml, "w:jc", value)?;
+            }
+            xml.write_event(Event::End(BytesEnd::new("w:pPr")))?;
+        }
+        xml.write_event(Event::Start(BytesStart::new("w:r")))?;
+        Self::write_drawing_element(xml, package, source, image)?;
+        xml.write_event(Event::End(BytesEnd::new("w:r")))?;
+        xml.write_event(Event::End(BytesEnd::new("w:p")))?;
+        Ok(())
+    }
+
+    fn write_drawing_element<T: Write>(
         xml: &mut Writer<T>,
         package: &PackagePlan,
         source: PartId,
@@ -490,8 +634,6 @@ impl<W: Write + Seek> Emitter<W> {
         );
         let picture_name = format!("Picture {}", image.document_property_id());
 
-        xml.write_event(Event::Start(BytesStart::new("w:p")))?;
-        xml.write_event(Event::Start(BytesStart::new("w:r")))?;
         xml.write_event(Event::Start(BytesStart::new("w:drawing")))?;
 
         let mut inline = BytesStart::new("wp:inline");
@@ -565,8 +707,6 @@ impl<W: Write + Seek> Emitter<W> {
         xml.write_event(Event::End(BytesEnd::new("a:graphic")))?;
         xml.write_event(Event::End(BytesEnd::new("wp:inline")))?;
         xml.write_event(Event::End(BytesEnd::new("w:drawing")))?;
-        xml.write_event(Event::End(BytesEnd::new("w:r")))?;
-        xml.write_event(Event::End(BytesEnd::new("w:p")))?;
         Ok(())
     }
 
@@ -700,10 +840,39 @@ impl<W: Write + Seek> Emitter<W> {
         xml.write_event(Event::Start(geometry))?;
         xml.write_event(Event::Empty(BytesStart::new("a:avLst")))?;
         xml.write_event(Event::End(BytesEnd::new("a:prstGeom")))?;
-        xml.write_event(Event::Empty(BytesStart::new("a:noFill")))?;
-        xml.write_event(Event::Start(BytesStart::new("a:ln")))?;
-        xml.write_event(Event::Empty(BytesStart::new("a:noFill")))?;
-        xml.write_event(Event::End(BytesEnd::new("a:ln")))?;
+        match textbox.fill() {
+            crate::lir::WordTextboxFill::None => {
+                xml.write_event(Event::Empty(BytesStart::new("a:noFill")))?;
+            }
+            crate::lir::WordTextboxFill::Solid(color) => {
+                xml.write_event(Event::Start(BytesStart::new("a:solidFill")))?;
+                let rgb = format!("{:06X}", color.value());
+                let mut srgb = BytesStart::new("a:srgbClr");
+                srgb.push_attribute(("val", rgb.as_str()));
+                xml.write_event(Event::Empty(srgb))?;
+                xml.write_event(Event::End(BytesEnd::new("a:solidFill")))?;
+            }
+        }
+        match textbox.border() {
+            crate::lir::WordTextboxBorder::None => {
+                xml.write_event(Event::Start(BytesStart::new("a:ln")))?;
+                xml.write_event(Event::Empty(BytesStart::new("a:noFill")))?;
+                xml.write_event(Event::End(BytesEnd::new("a:ln")))?;
+            }
+            crate::lir::WordTextboxBorder::Solid { color, width } => {
+                let width_emu = width.value().to_string();
+                let mut line = BytesStart::new("a:ln");
+                line.push_attribute(("w", width_emu.as_str()));
+                xml.write_event(Event::Start(line))?;
+                xml.write_event(Event::Start(BytesStart::new("a:solidFill")))?;
+                let rgb = format!("{:06X}", color.value());
+                let mut srgb = BytesStart::new("a:srgbClr");
+                srgb.push_attribute(("val", rgb.as_str()));
+                xml.write_event(Event::Empty(srgb))?;
+                xml.write_event(Event::End(BytesEnd::new("a:solidFill")))?;
+                xml.write_event(Event::End(BytesEnd::new("a:ln")))?;
+            }
+        }
         xml.write_event(Event::End(BytesEnd::new("wps:spPr")))?;
 
         xml.write_event(Event::Start(BytesStart::new("wps:txbx")))?;
@@ -713,10 +882,16 @@ impl<W: Write + Seek> Emitter<W> {
         xml.write_event(Event::End(BytesEnd::new("wps:txbx")))?;
 
         let mut body = BytesStart::new("wps:bodyPr");
+        if let Some(direction) = textbox.text_direction() {
+            body.push_attribute(("vert", direction.as_ooxml()));
+        }
         body.push_attribute(("lIns", l_ins.as_str()));
         body.push_attribute(("tIns", t_ins.as_str()));
         body.push_attribute(("rIns", r_ins.as_str()));
         body.push_attribute(("bIns", b_ins.as_str()));
+        if let Some(alignment) = textbox.vertical_alignment() {
+            body.push_attribute(("anchor", alignment.as_ooxml()));
+        }
         xml.write_event(Event::Empty(body))?;
 
         xml.write_event(Event::End(BytesEnd::new("wps:wsp")))?;

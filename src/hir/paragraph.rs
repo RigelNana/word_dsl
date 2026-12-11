@@ -1,4 +1,4 @@
-use super::{Length, ParagraphAlignment, RgbColor};
+use super::{Length, ParagraphAlignment, RgbColor, SignedLength};
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(crate) struct ParagraphFormat {
@@ -89,7 +89,9 @@ impl ParagraphFormat {
             && self.indentation.hanging.is_none()
             && self.indentation.hanging_chars.is_none()
             && self.spacing.before.is_none()
+            && self.spacing.before_lines.is_none()
             && self.spacing.after.is_none()
+            && self.spacing.after_lines.is_none()
             && self.spacing.line.is_none()
             && self.pagination.is_empty()
             && self.typography.is_empty()
@@ -495,9 +497,9 @@ impl CharacterIndent {
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) struct ParagraphIndentation {
-    start: Option<Length>,
+    start: Option<SignedLength>,
     start_chars: Option<CharacterIndent>,
-    end: Option<Length>,
+    end: Option<SignedLength>,
     end_chars: Option<CharacterIndent>,
     first_line: Option<Length>,
     first_line_chars: Option<CharacterIndent>,
@@ -508,9 +510,9 @@ pub(crate) struct ParagraphIndentation {
 impl ParagraphIndentation {
     #[allow(clippy::too_many_arguments)]
     pub(crate) const fn from_validated(
-        start: Option<Length>,
+        start: Option<SignedLength>,
         start_chars: Option<CharacterIndent>,
-        end: Option<Length>,
+        end: Option<SignedLength>,
         end_chars: Option<CharacterIndent>,
         first_line: Option<Length>,
         first_line_chars: Option<CharacterIndent>,
@@ -533,9 +535,9 @@ impl ParagraphIndentation {
     pub(crate) const fn into_parts(
         self,
     ) -> (
-        Option<Length>,
+        Option<SignedLength>,
         Option<CharacterIndent>,
-        Option<Length>,
+        Option<SignedLength>,
         Option<CharacterIndent>,
         Option<Length>,
         Option<CharacterIndent>,
@@ -555,28 +557,62 @@ impl ParagraphIndentation {
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct LineUnitSpacing(u32);
+
+impl LineUnitSpacing {
+    pub(crate) const fn from_validated(value: u32) -> Self {
+        Self(value)
+    }
+
+    pub(crate) const fn value(self) -> u32 {
+        self.0
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) struct ParagraphSpacing {
     before: Option<Length>,
+    before_lines: Option<LineUnitSpacing>,
     after: Option<Length>,
+    after_lines: Option<LineUnitSpacing>,
     line: Option<LineSpacing>,
 }
 
 impl ParagraphSpacing {
     pub(crate) const fn from_validated(
         before: Option<Length>,
+        before_lines: Option<LineUnitSpacing>,
         after: Option<Length>,
+        after_lines: Option<LineUnitSpacing>,
         line: Option<LineSpacing>,
     ) -> Self {
         Self {
             before,
+            before_lines,
             after,
+            after_lines,
             line,
         }
     }
 
-    pub(crate) const fn into_parts(self) -> (Option<Length>, Option<Length>, Option<LineSpacing>) {
-        (self.before, self.after, self.line)
+    #[allow(clippy::type_complexity)]
+    pub(crate) const fn into_parts(
+        self,
+    ) -> (
+        Option<Length>,
+        Option<LineUnitSpacing>,
+        Option<Length>,
+        Option<LineUnitSpacing>,
+        Option<LineSpacing>,
+    ) {
+        (
+            self.before,
+            self.before_lines,
+            self.after,
+            self.after_lines,
+            self.line,
+        )
     }
 }
 

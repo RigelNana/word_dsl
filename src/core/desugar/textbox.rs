@@ -28,6 +28,10 @@ impl SurfaceDesugar {
         let mut wrap = None;
         let mut margins = None;
         let mut wrap_margins = None;
+        let mut text_direction = None;
+        let mut vertical_alignment = None;
+        let mut fill = None;
+        let mut border = None;
         let mut z_index = None;
         let mut allow_overlap = None;
         let mut lock_anchor = None;
@@ -63,6 +67,10 @@ impl SurfaceDesugar {
                 "wrap" => &mut wrap,
                 "margin" | "margins" => &mut margins,
                 "wrap_margins" => &mut wrap_margins,
+                "text_direction" => &mut text_direction,
+                "vertical_alignment" => &mut vertical_alignment,
+                "fill" => &mut fill,
+                "border" => &mut border,
                 "z_index" => &mut z_index,
                 "allow_overlap" => &mut allow_overlap,
                 "lock_anchor" => &mut lock_anchor,
@@ -134,6 +142,22 @@ impl SurfaceDesugar {
             Some(value) => Self::lower_textbox_wrap_margins(CONSTRUCTOR, value, diagnostics),
             None => Some(Self::zero_margins()),
         };
+        let text_direction = match text_direction {
+            Some(value) => Self::lower_textbox_text_direction(CONSTRUCTOR, value, diagnostics),
+            None => None,
+        };
+        let vertical_alignment = match vertical_alignment {
+            Some(value) => Self::lower_textbox_vertical_alignment(CONSTRUCTOR, value, diagnostics),
+            None => None,
+        };
+        let fill = match fill {
+            Some(value) => Self::lower_textbox_fill(CONSTRUCTOR, value, diagnostics),
+            None => Some(TextboxFill::None),
+        };
+        let border = match border {
+            Some(value) => Self::lower_textbox_border(CONSTRUCTOR, value, diagnostics),
+            None => Some(TextboxBorder::None),
+        };
         let z_index = match z_index {
             Some(value) => Self::lower_textbox_z_index(CONSTRUCTOR, value, diagnostics),
             None => Some(0),
@@ -196,6 +220,10 @@ impl SurfaceDesugar {
                 wrap.expect("validated textbox has wrap"),
                 margins,
                 wrap_margins.expect("validated textbox has wrap_margins"),
+                text_direction,
+                vertical_alignment,
+                fill.expect("validated textbox has fill"),
+                border.expect("validated textbox has border"),
                 z_index.expect("validated textbox has z_index"),
                 allow_overlap.expect("validated textbox has allow_overlap"),
                 lock_anchor.expect("validated textbox has lock_anchor"),
@@ -487,23 +515,25 @@ impl SurfaceDesugar {
             ));
             return None;
         };
-        let Some(emu) = Self::length_to_emu(numerator, denominator, unit) else {
-            diagnostics.push(Diagnostic::invalid_textbox_argument(
-                constructor,
-                name,
-                expected,
-                origin,
-            ));
-            return None;
-        };
-        if emu as u128 > MAX_TEXTBOX_EMU {
-            diagnostics.push(Diagnostic::invalid_textbox_argument(
-                constructor,
-                name,
-                "an absolute length of at most 2147483647 EMU",
-                origin,
-            ));
-            return None;
+        if numerator > 0 {
+            let Some(emu) = Self::length_to_emu(numerator, denominator, unit) else {
+                diagnostics.push(Diagnostic::invalid_textbox_argument(
+                    constructor,
+                    name,
+                    expected,
+                    origin,
+                ));
+                return None;
+            };
+            if emu as u128 > MAX_TEXTBOX_EMU {
+                diagnostics.push(Diagnostic::invalid_textbox_argument(
+                    constructor,
+                    name,
+                    "an absolute length of at most 2147483647 EMU",
+                    origin,
+                ));
+                return None;
+            }
         }
         Some(Length::new(numerator, denominator, unit))
     }
@@ -737,5 +767,234 @@ impl SurfaceDesugar {
                 None
             }
         }
+    }
+
+    fn lower_textbox_text_direction(
+        constructor: &str,
+        expression: syntax::Expression,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) -> Option<TextboxTextDirection> {
+        const EXPECTED: &str =
+            "`.horizontal`, `.vertical_rotated`, `.vertical`, or `.bottom_to_top`";
+        let origin = expression.origin();
+        let value = (!expression.is_negative())
+            .then(|| expression.dot_variant())
+            .flatten()
+            .and_then(|token| match token.text() {
+                "horizontal" => Some(TextboxTextDirection::Horizontal),
+                "vertical_rotated" => Some(TextboxTextDirection::VerticalRotated),
+                "vertical" => Some(TextboxTextDirection::Vertical),
+                "bottom_to_top" => Some(TextboxTextDirection::BottomToTop),
+                _ => None,
+            });
+        if value.is_none() {
+            diagnostics.push(Diagnostic::invalid_textbox_argument(
+                constructor,
+                "text_direction",
+                EXPECTED,
+                origin,
+            ));
+        }
+        value
+    }
+
+    fn lower_textbox_vertical_alignment(
+        constructor: &str,
+        expression: syntax::Expression,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) -> Option<TextboxVerticalAlignment> {
+        const EXPECTED: &str = "`.top`, `.center`, or `.bottom`";
+        let origin = expression.origin();
+        let value = (!expression.is_negative())
+            .then(|| expression.dot_variant())
+            .flatten()
+            .and_then(|token| match token.text() {
+                "top" => Some(TextboxVerticalAlignment::Top),
+                "center" => Some(TextboxVerticalAlignment::Center),
+                "bottom" => Some(TextboxVerticalAlignment::Bottom),
+                _ => None,
+            });
+        if value.is_none() {
+            diagnostics.push(Diagnostic::invalid_textbox_argument(
+                constructor,
+                "vertical_alignment",
+                EXPECTED,
+                origin,
+            ));
+        }
+        value
+    }
+
+    fn lower_textbox_rgb_color(expression: &syntax::Expression) -> Option<RgbColor> {
+        (!expression.is_negative())
+            .then(|| expression.scalar_token())
+            .flatten()
+            .filter(|token| token.kind() == syntax::SyntaxKind::ColorLiteral)
+            .and_then(|token| {
+                let raw = token.text();
+                (raw.len() == 7)
+                    .then(|| u32::from_str_radix(&raw[1..], 16).ok())
+                    .flatten()
+            })
+            .and_then(RgbColor::new)
+    }
+
+    fn lower_textbox_fill(
+        constructor: &str,
+        expression: syntax::Expression,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) -> Option<TextboxFill> {
+        const EXPECTED: &str = "`.none` or a `#RRGGBB` color";
+        let origin = expression.origin();
+        let fill = if let Some(token) = (!expression.is_negative())
+            .then(|| expression.dot_variant())
+            .flatten()
+        {
+            (token.text() == "none").then_some(TextboxFill::None)
+        } else {
+            Self::lower_textbox_rgb_color(&expression).map(TextboxFill::Solid)
+        };
+        if fill.is_none() {
+            diagnostics.push(Diagnostic::invalid_textbox_argument(
+                constructor,
+                "fill",
+                EXPECTED,
+                origin,
+            ));
+        }
+        fill
+    }
+
+    fn lower_textbox_border(
+        constructor: &str,
+        expression: syntax::Expression,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) -> Option<TextboxBorder> {
+        const EXPECTED: &str = "`.none` or `{ color: #RRGGBB, width: <length> }`";
+        const MAX_LINE_WIDTH_EMU: i64 = 20_116_800;
+        let origin = expression.origin();
+        if let Some(token) = (!expression.is_negative())
+            .then(|| expression.dot_variant())
+            .flatten()
+        {
+            if token.text() == "none" {
+                return Some(TextboxBorder::None);
+            }
+            diagnostics.push(Diagnostic::invalid_textbox_argument(
+                constructor,
+                "border",
+                EXPECTED,
+                origin,
+            ));
+            return None;
+        }
+        let Some(record) = (!expression.is_negative())
+            .then(|| expression.record())
+            .flatten()
+        else {
+            diagnostics.push(Diagnostic::invalid_textbox_argument(
+                constructor,
+                "border",
+                EXPECTED,
+                origin,
+            ));
+            return None;
+        };
+        let mut color = None;
+        let mut width = None;
+        let mut seen = IndexMap::<String, ()>::new();
+        let mut failed = false;
+        for field in record.arguments() {
+            let field_origin = field.origin();
+            let Some(name_token) = field.name() else {
+                diagnostics.push(Diagnostic::internal_invariant(
+                    "parsed textbox border field has no name",
+                    field_origin,
+                ));
+                failed = true;
+                continue;
+            };
+            let name = name_token.text();
+            let qualified = format!("border.{name}");
+            if seen.insert(name.to_owned(), ()).is_some() {
+                diagnostics.push(Diagnostic::duplicate_textbox_argument(
+                    &qualified,
+                    field_origin,
+                ));
+                failed = true;
+                continue;
+            }
+            let Some(value) = field.value() else {
+                diagnostics.push(Diagnostic::internal_invariant(
+                    "parsed textbox border field has no value",
+                    field_origin,
+                ));
+                failed = true;
+                continue;
+            };
+            match name {
+                "color" => match Self::lower_textbox_rgb_color(&value) {
+                    Some(rgb) => color = Some(rgb),
+                    None => {
+                        diagnostics.push(Diagnostic::invalid_textbox_argument(
+                            constructor,
+                            &qualified,
+                            "a `#RRGGBB` color",
+                            value.origin(),
+                        ));
+                        failed = true;
+                    }
+                },
+                "width" => {
+                    let length = Self::lower_textbox_positive_length(
+                        constructor,
+                        &qualified,
+                        value,
+                        diagnostics,
+                    );
+                    match length {
+                        Some(length) => {
+                            let (numerator, denominator, unit) = length.into_parts();
+                            match Self::length_to_emu(numerator, denominator, unit) {
+                                Some(emu) if emu <= MAX_LINE_WIDTH_EMU => width = Some(length),
+                                _ => {
+                                    diagnostics.push(Diagnostic::invalid_textbox_argument(
+                                        constructor,
+                                        &qualified,
+                                        "a positive length up to 1584pt",
+                                        field_origin,
+                                    ));
+                                    failed = true;
+                                }
+                            }
+                        }
+                        None => failed = true,
+                    }
+                }
+                _ => {
+                    diagnostics.push(Diagnostic::unsupported_textbox_argument(
+                        &qualified,
+                        field_origin,
+                    ));
+                    failed = true;
+                }
+            }
+        }
+        if seen.is_empty() {
+            diagnostics.push(Diagnostic::invalid_textbox_argument(
+                constructor,
+                "border",
+                "a record with at least `color` or `width`",
+                origin,
+            ));
+            return None;
+        }
+        if failed {
+            return None;
+        }
+        Some(TextboxBorder::Solid {
+            color: color.unwrap_or_else(|| RgbColor::new(0).expect("black is valid")),
+            width: width.unwrap_or_else(|| Length::new(3, 4, LengthUnit::Points)),
+        })
     }
 }

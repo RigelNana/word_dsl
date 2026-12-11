@@ -65,6 +65,7 @@ impl FormatWriter {
         matches!(
             kind,
             SyntaxKind::Metadata
+                | SyntaxKind::Settings
                 | SyntaxKind::Theme
                 | SyntaxKind::Style
                 | SyntaxKind::DataStore
@@ -85,6 +86,11 @@ impl FormatWriter {
                 self.push("metadata ");
                 self.format_property_block(node, indent);
             }
+            SyntaxKind::Settings => {
+                self.push_indent(indent);
+                self.push("settings ");
+                self.format_property_block(node, indent);
+            }
             SyntaxKind::Theme => {
                 self.push_indent(indent);
                 self.push("theme ");
@@ -93,11 +99,24 @@ impl FormatWriter {
             SyntaxKind::Style => {
                 self.push_indent(indent);
                 self.push("style ");
-                if let Some(name) = Self::nth_token_of_kind(node, SyntaxKind::Identifier, 1) {
+                if let Some(qualified) =
+                    Self::first_child_of_kind(node, SyntaxKind::QualifiedNameExpression)
+                {
+                    let segments: Vec<String> = qualified
+                        .children_with_tokens()
+                        .filter_map(NodeOrToken::into_token)
+                        .filter(|token| token.kind() == SyntaxKind::Identifier)
+                        .map(|token| token.text().to_owned())
+                        .collect();
+                    self.push(&segments.join("."));
+                } else if let Some(name) = Self::nth_token_of_kind(node, SyntaxKind::Identifier, 1)
+                {
                     self.push(name.text());
                 }
                 self.push(": ");
-                if let Some(kind) = Self::nth_token_of_kind(node, SyntaxKind::Identifier, 2) {
+                if let Some(kind) =
+                    Self::token_after_kind(node, SyntaxKind::Colon, SyntaxKind::Identifier)
+                {
                     self.push(kind.text());
                 }
                 self.push(" ");
@@ -136,6 +155,7 @@ impl FormatWriter {
             NodeOrToken::Node(child) => matches!(
                 child.kind(),
                 SyntaxKind::MetadataProperty
+                    | SyntaxKind::SettingsProperty
                     | SyntaxKind::ThemeProperty
                     | SyntaxKind::StyleProperty
                     | SyntaxKind::DataStoreProperty
@@ -177,6 +197,7 @@ impl FormatWriter {
                     if matches!(
                         child.kind(),
                         SyntaxKind::MetadataProperty
+                            | SyntaxKind::SettingsProperty
                             | SyntaxKind::ThemeProperty
                             | SyntaxKind::StyleProperty
                             | SyntaxKind::DataStoreProperty

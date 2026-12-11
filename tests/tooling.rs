@@ -216,6 +216,8 @@ fn formatter_edge_cases_are_all_idempotent() {
             "    }\n",
             "    @sdt.rich_text(tag: \"summary\", title: \"Summary\") { @p[SDT body] }\n",
             "    @textbox(width: 6cm, height: 3cm) { @p[Box] }\n",
+            "    @image(source: \"fig.png\", size: { width: 8cm }, alt: \"Fig\", alignment: .center, keep_with_next: true)\n",
+            "    Inline @image(source: \"icon.png\", size: { height: 10pt }, alt: \"Icon\") text.\n",
             "    @column_break\n",
             "  }\n",
             "}\n",
@@ -229,4 +231,78 @@ fn formatter_edge_cases_are_all_idempotent() {
         assert_eq!(once, twice, "case {idx} was not idempotent");
         assert!(formatter.check(&once), "case {idx} failed Formatter::check");
     }
+}
+
+#[test]
+fn formatter_preserves_builtin_styles_section_layout_style_ref_and_inline_images()
+-> Result<(), Box<dyn Error>> {
+    let messy = concat!(
+        "---\n",
+        "style   word.styles.normal : paragraph { font:{size:12pt}\nspacing:{before:0pt,after:0pt} }\n",
+        "style word.styles.heading1:paragraph{alignment:.center\npage_break_before:true}\n",
+        "---\n",
+        "@document{\n",
+        "@section(break_type:.odd_page,page_numbering:{format:.upper_roman,start:1}){\n",
+        "@header{}\n",
+        "@footer{@p[@word.style_ref(word.styles.heading1, number: true) - @word.page()]}\n",
+        "# 第一章\n",
+        "@p(indentation:{first_line:0pt})[正文]\n",
+        "}\n",
+        "}\n",
+    );
+
+    let formatter = Formatter::new();
+    let once = formatter.format(messy);
+    let twice = formatter.format(&once);
+    assert_eq!(once, twice);
+    assert!(formatter.check(&once));
+    assert!(once.contains("style word.styles.normal: paragraph {"));
+    assert!(once.contains("style word.styles.heading1: paragraph {"));
+    assert!(once.contains("@header {}"));
+    assert!(once.contains("@word.style_ref(word.styles.heading1, number: true)"));
+
+    let raw_docx = Compiler::new()
+        .build(messy, Cursor::new(Vec::new()))?
+        .into_output()
+        .into_inner();
+    let formatted_docx = Compiler::new()
+        .build(&once, Cursor::new(Vec::new()))?
+        .into_output()
+        .into_inner();
+    assert_eq!(raw_docx, formatted_docx);
+    Ok(())
+}
+
+#[test]
+fn formatter_preserves_v030_settings_doc_grid_fit_width_and_textbox_visuals()
+-> Result<(), Box<dyn Error>> {
+    let messy = concat!(
+        "---\n",
+        "settings{punctuation_compression:.compress\neast_asia_layout:true\ndefault_tab_stop:21pt}\n",
+        "---\n",
+        "@document{\n",
+        "@section(doc_grid:{type:.lines,line_pitch:15.6pt}){\n",
+        "@p(spacing:{before_lines:1.0,after_lines:0.5})[@span(fit_width:48pt)[日期]@symbol(font:\"Wingdings 2\",char:\"F052\")]\n",
+        "@textbox(width:15.65mm,height:237.5mm,text_direction:.vertical_rotated,vertical_alignment:.top,fill:#FFFFFF,border:{width:0.75pt,color:#000000}){@p[书脊]}\n",
+        "}\n",
+        "}\n",
+    );
+
+    let formatter = Formatter::new();
+    let once = formatter.format(messy);
+    let twice = formatter.format(&once);
+    assert_eq!(once, twice);
+    assert!(formatter.check(&once));
+    assert!(once.contains("settings {\n  punctuation_compression: .compress\n"));
+
+    let raw_docx = Compiler::new()
+        .build(messy, Cursor::new(Vec::new()))?
+        .into_output()
+        .into_inner();
+    let formatted_docx = Compiler::new()
+        .build(&once, Cursor::new(Vec::new()))?
+        .into_output()
+        .into_inner();
+    assert_eq!(raw_docx, formatted_docx);
+    Ok(())
 }

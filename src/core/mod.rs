@@ -25,18 +25,23 @@ pub(crate) use content_control::{
 };
 pub(crate) use desugar::SurfaceDesugar;
 pub(crate) use document::{
-    Block, BlockBreakKind, ColumnCount, ColumnLayout, Document, DocumentParts, Heading, Image,
-    Length, LengthUnit, LineNumberCountBy, LineNumberRestart, LineNumberStart, LineNumbering,
-    ListBlock, ListConfig, ListEntry, ListItem, ListItemBody, ListKind, ListStart, OutlineLevel,
-    PageMargins, PageOrientation, PageSetup, PageSetupParts, PageSize, PageSizePreset, Paragraph,
-    Section, SectionFormat, SignedLength, Textbox, TextboxHorizontalRelativeTo, TextboxMargins,
-    TextboxVerticalRelativeTo, TextboxWrap,
+    Block, BlockBreakKind, ColumnCount, ColumnLayout, Document, DocumentGrid, DocumentGridType,
+    DocumentParts, Heading, Image, ImageAlignment, ImageSizeSpec, Length, LengthUnit,
+    LineNumberCountBy, LineNumberRestart, LineNumberStart, LineNumbering, ListBlock, ListConfig,
+    ListEntry, ListItem, ListItemBody, ListKind, ListStart, OutlineLevel, PageMargins,
+    PageNumberFormat, PageNumberStart, PageNumbering, PageOrientation, PageSetup, PageSetupParts,
+    PageSize, PageSizePreset, Paragraph, Section, SectionBreakType, SectionFormat, SignedLength,
+    Textbox, TextboxBorder, TextboxFill, TextboxHorizontalRelativeTo, TextboxMargins,
+    TextboxTextDirection, TextboxVerticalAlignment, TextboxVerticalRelativeTo, TextboxWrap,
 };
-pub(crate) use field::{InlineFieldIntent, InlineFieldKind, TableOfContentsIntent, TocLevelRange};
+pub(crate) use field::{
+    InlineFieldIntent, InlineFieldKind, StyleRefTarget, TableOfContentsIntent, TocLevelRange,
+};
 pub(crate) use inline::{
-    BreakClear, Hyperlink, Inline, InlineBreakKind, InlineSequence, LinkTarget, TextFragment,
+    BreakClear, Hyperlink, Inline, InlineBreakKind, InlineImage, InlineSequence, InlineSymbol,
+    LinkTarget, TextFragment,
 };
-pub(crate) use metadata::{LanguageTag, Metadata};
+pub(crate) use metadata::{DocumentSettings, LanguageTag, Metadata, PunctuationCompression};
 pub(crate) use note::{Note, NoteCatalog, NoteKind, NoteReference};
 pub(crate) use numbering::{
     NumberingAlignment, NumberingCatalog, NumberingDefinition, NumberingFormat, NumberingId,
@@ -44,8 +49,8 @@ pub(crate) use numbering::{
 };
 pub(crate) use paragraph::{
     BorderSize, BorderSpace, BorderStyle, CharacterIndent, HyphenationMode,
-    LineNumbering as ParagraphLineNumbering, LineSpacing, ParagraphBorder, ParagraphBorders,
-    ParagraphColor, ParagraphDirection, ParagraphFormat, ParagraphIndentation,
+    LineNumbering as ParagraphLineNumbering, LineSpacing, LineUnitSpacing, ParagraphBorder,
+    ParagraphBorders, ParagraphColor, ParagraphDirection, ParagraphFormat, ParagraphIndentation,
     ParagraphOutlineLevel, ParagraphPagination, ParagraphShading, ParagraphSpacing,
     ParagraphTextDirection, ParagraphTypography, ShadingPattern, TabAlignment, TabLeader, TabStop,
     TextAlignment,
@@ -53,11 +58,11 @@ pub(crate) use paragraph::{
 pub(crate) use region::{HeaderFooterKind, HeaderFooterRegion, HeaderFooterSlot};
 pub(crate) use revision::{Revision, RevisionCatalog, RevisionKind, RevisionRange};
 pub(crate) use style::{
-    BaselineOffset, BaselinePosition, CharSpacing, CharacterStyle, CharacterStyleId,
-    CharacterStyleProperties, ColorIntent, EmphasisMark, FontFamilyIntent, FontFamilyPlan,
-    FontProperties, FontScalePercent, FontSize, HighlightColor, Kerning, ParagraphAlignment,
-    ParagraphStyle, ParagraphStyleBase, ParagraphStyleId, ParagraphStyleProperties, RgbColor,
-    StyleCatalog, Theme, UnderlineColor, UnderlineStyle,
+    BaselineOffset, BaselinePosition, BuiltinParagraphStyleOverride, CharSpacing, CharacterStyle,
+    CharacterStyleId, CharacterStyleProperties, ColorIntent, EmphasisMark, FitWidth,
+    FontFamilyIntent, FontFamilyPlan, FontProperties, FontScalePercent, FontSize, HighlightColor,
+    Kerning, ParagraphAlignment, ParagraphStyle, ParagraphStyleBase, ParagraphStyleId,
+    ParagraphStyleProperties, RgbColor, StyleCatalog, Theme, UnderlineColor, UnderlineStyle,
 };
 pub(crate) use table::{
     Table, TableAlignment, TableBorders, TableCell, TableCellBorders, TableCellFormat,

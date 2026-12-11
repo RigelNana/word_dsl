@@ -7,19 +7,24 @@ pub(crate) struct SectionProperties {
     page: Option<PageProperties>,
     columns: Option<SectionColumns>,
     line_numbering: Option<LineNumbering>,
+    page_numbering: Option<PageNumbering>,
     break_kind: Option<SectionBreakKind>,
     title_page: bool,
+    doc_grid: Option<DocumentGrid>,
 }
 
 impl SectionProperties {
+    #[allow(clippy::too_many_arguments)]
     pub(crate) const fn new(
         headers: [Option<HeaderFooterReference>; 3],
         footers: [Option<HeaderFooterReference>; 3],
         page: Option<PageProperties>,
         columns: Option<SectionColumns>,
         line_numbering: Option<LineNumbering>,
+        page_numbering: Option<PageNumbering>,
         break_kind: Option<SectionBreakKind>,
         title_page: bool,
+        doc_grid: Option<DocumentGrid>,
     ) -> Self {
         Self {
             headers,
@@ -27,8 +32,10 @@ impl SectionProperties {
             page,
             columns,
             line_numbering,
+            page_numbering,
             break_kind,
             title_page,
+            doc_grid,
         }
     }
     pub(crate) const fn headers(&self) -> &[Option<HeaderFooterReference>; 3] {
@@ -51,12 +58,93 @@ impl SectionProperties {
         self.line_numbering
     }
 
+    pub(crate) const fn page_numbering(self) -> Option<PageNumbering> {
+        self.page_numbering
+    }
+
     pub(crate) const fn break_kind(self) -> Option<SectionBreakKind> {
         self.break_kind
     }
 
     pub(crate) const fn title_page(self) -> bool {
         self.title_page
+    }
+
+    pub(crate) const fn doc_grid(self) -> Option<DocumentGrid> {
+        self.doc_grid
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum DocumentGridType {
+    Default,
+    Lines,
+    LinesAndChars,
+    SnapToChars,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct DocumentGrid {
+    grid_type: Option<DocumentGridType>,
+    line_pitch: Option<Twips>,
+    char_space: Option<i32>,
+}
+
+impl DocumentGrid {
+    pub(crate) const fn from_validated(
+        grid_type: Option<DocumentGridType>,
+        line_pitch: Option<Twips>,
+        char_space: Option<i32>,
+    ) -> Self {
+        Self {
+            grid_type,
+            line_pitch,
+            char_space,
+        }
+    }
+
+    pub(crate) const fn grid_type(self) -> Option<DocumentGridType> {
+        self.grid_type
+    }
+
+    pub(crate) const fn line_pitch(self) -> Option<Twips> {
+        self.line_pitch
+    }
+
+    pub(crate) const fn char_space(self) -> Option<i32> {
+        self.char_space
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum PageNumberFormat {
+    Decimal,
+    UpperRoman,
+    LowerRoman,
+    UpperLetter,
+    LowerLetter,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct PageNumbering {
+    format: Option<PageNumberFormat>,
+    start: Option<u16>,
+}
+
+impl PageNumbering {
+    pub(crate) const fn from_validated(
+        format: Option<PageNumberFormat>,
+        start: Option<u16>,
+    ) -> Self {
+        Self { format, start }
+    }
+
+    pub(crate) const fn format(self) -> Option<PageNumberFormat> {
+        self.format
+    }
+
+    pub(crate) const fn start(self) -> Option<u16> {
+        self.start
     }
 }
 
@@ -110,6 +198,9 @@ impl LineNumbering {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum SectionBreakKind {
     NextPage,
+    Continuous,
+    EvenPage,
+    OddPage,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

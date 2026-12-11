@@ -51,16 +51,16 @@ impl MirLower {
             hanging_chars,
         ) = indentation.into_parts();
         let indentation = WordParagraphIndentation::from_validated(
-            start.map(|value| Twips::from_validated(value.value())),
+            start,
             start_chars,
-            end.map(|value| Twips::from_validated(value.value())),
+            end,
             end_chars,
             first_line.map(|value| Twips::from_validated(value.value())),
             first_line_chars,
             hanging.map(|value| Twips::from_validated(value.value())),
             hanging_chars,
         );
-        let (before, after, line) = spacing.into_parts();
+        let (before, before_lines, after, after_lines, line) = spacing.into_parts();
         let line = line.map(|line| match line {
             mir::WordLineSpacing::Multiple(value) => WordLineSpacing::Multiple(value),
             mir::WordLineSpacing::Exact(value) => {
@@ -72,7 +72,9 @@ impl MirLower {
         });
         let spacing = WordParagraphSpacing::from_validated(
             before.map(|value| Twips::from_validated(value.value())),
+            before_lines,
             after.map(|value| Twips::from_validated(value.value())),
+            after_lines,
             line,
         );
         let (

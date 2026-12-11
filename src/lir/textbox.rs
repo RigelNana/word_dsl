@@ -1,6 +1,6 @@
 use crate::source::SourceSpan;
 
-use super::{DocumentBlock, Emu, EmuSize};
+use super::{DocumentBlock, Emu, EmuSize, RgbColor};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum WordHorizontalRelativeTo {
@@ -101,6 +101,54 @@ impl WordBodyMargins {
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum WordTextboxTextDirection {
+    Horizontal,
+    VerticalRotated,
+    Vertical,
+    BottomToTop,
+}
+
+impl WordTextboxTextDirection {
+    pub(crate) const fn as_ooxml(self) -> &'static str {
+        match self {
+            Self::Horizontal => "horz",
+            Self::VerticalRotated => "eaVert",
+            Self::Vertical => "vert",
+            Self::BottomToTop => "vert270",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum WordTextboxVerticalAlignment {
+    Top,
+    Center,
+    Bottom,
+}
+
+impl WordTextboxVerticalAlignment {
+    pub(crate) const fn as_ooxml(self) -> &'static str {
+        match self {
+            Self::Top => "t",
+            Self::Center => "ctr",
+            Self::Bottom => "b",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum WordTextboxFill {
+    None,
+    Solid(RgbColor),
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum WordTextboxBorder {
+    None,
+    Solid { color: RgbColor, width: Emu },
+}
+
 /// A floating DrawingML text box anchored in one Word story.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct WordTextbox {
@@ -119,6 +167,10 @@ pub struct WordTextbox {
     wrap: WordTextboxWrap,
     wrap_margins: WordWrapMargins,
     body_margins: WordBodyMargins,
+    text_direction: Option<WordTextboxTextDirection>,
+    vertical_alignment: Option<WordTextboxVerticalAlignment>,
+    fill: WordTextboxFill,
+    border: WordTextboxBorder,
     lock_position: bool,
     lock_size: bool,
     blocks: Vec<DocumentBlock>,
@@ -143,6 +195,10 @@ impl WordTextbox {
         wrap: WordTextboxWrap,
         wrap_margins: WordWrapMargins,
         body_margins: WordBodyMargins,
+        text_direction: Option<WordTextboxTextDirection>,
+        vertical_alignment: Option<WordTextboxVerticalAlignment>,
+        fill: WordTextboxFill,
+        border: WordTextboxBorder,
         lock_position: bool,
         lock_size: bool,
         blocks: Vec<DocumentBlock>,
@@ -164,6 +220,10 @@ impl WordTextbox {
             wrap,
             wrap_margins,
             body_margins,
+            text_direction,
+            vertical_alignment,
+            fill,
+            border,
             lock_position,
             lock_size,
             blocks,
@@ -229,6 +289,22 @@ impl WordTextbox {
 
     pub(crate) const fn body_margins(&self) -> WordBodyMargins {
         self.body_margins
+    }
+
+    pub(crate) const fn text_direction(&self) -> Option<WordTextboxTextDirection> {
+        self.text_direction
+    }
+
+    pub(crate) const fn vertical_alignment(&self) -> Option<WordTextboxVerticalAlignment> {
+        self.vertical_alignment
+    }
+
+    pub(crate) const fn fill(&self) -> WordTextboxFill {
+        self.fill
+    }
+
+    pub(crate) const fn border(&self) -> WordTextboxBorder {
+        self.border
     }
 
     pub(crate) const fn lock_position(&self) -> bool {

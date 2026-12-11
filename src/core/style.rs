@@ -81,24 +81,58 @@ impl CharacterStyleId {
     }
 }
 
+pub(crate) struct BuiltinParagraphStyleOverride {
+    properties: ParagraphStyleProperties,
+    origin: SourceSpan,
+}
+
+impl BuiltinParagraphStyleOverride {
+    pub(crate) const fn new(properties: ParagraphStyleProperties, origin: SourceSpan) -> Self {
+        Self { properties, origin }
+    }
+
+    pub(crate) fn into_parts(self) -> (ParagraphStyleProperties, SourceSpan) {
+        (self.properties, self.origin)
+    }
+}
+
 pub(crate) struct StyleCatalog {
+    normal: Option<BuiltinParagraphStyleOverride>,
+    headings: [Option<BuiltinParagraphStyleOverride>; 9],
     paragraph_styles: Vec<ParagraphStyle>,
     character_styles: Vec<CharacterStyle>,
 }
 
 impl StyleCatalog {
     pub(crate) const fn new(
+        normal: Option<BuiltinParagraphStyleOverride>,
+        headings: [Option<BuiltinParagraphStyleOverride>; 9],
         paragraph_styles: Vec<ParagraphStyle>,
         character_styles: Vec<CharacterStyle>,
     ) -> Self {
         Self {
+            normal,
+            headings,
             paragraph_styles,
             character_styles,
         }
     }
 
-    pub(crate) fn into_parts(self) -> (Vec<ParagraphStyle>, Vec<CharacterStyle>) {
-        (self.paragraph_styles, self.character_styles)
+    #[allow(clippy::type_complexity)]
+    pub(crate) fn into_parts(
+        self,
+    ) -> (
+        Option<BuiltinParagraphStyleOverride>,
+        [Option<BuiltinParagraphStyleOverride>; 9],
+        Vec<ParagraphStyle>,
+        Vec<CharacterStyle>,
+    ) {
+        (
+            self.normal,
+            self.headings,
+            self.paragraph_styles,
+            self.character_styles,
+        )
     }
 }
 
@@ -274,6 +308,7 @@ pub(crate) struct FontProperties {
     kerning: Option<Kerning>,
     underline_color: Option<UnderlineColor>,
     highlight: Option<HighlightColor>,
+    fit_width: Option<FitWidth>,
 }
 pub(crate) type FontPropertiesParts = (
     Option<FontFamilyPlan>,
@@ -298,6 +333,7 @@ pub(crate) type FontPropertiesParts = (
     Option<Kerning>,
     Option<UnderlineColor>,
     Option<HighlightColor>,
+    Option<FitWidth>,
 );
 
 impl FontProperties {
@@ -325,6 +361,7 @@ impl FontProperties {
             kerning,
             underline_color,
             highlight,
+            fit_width,
         ) = parts;
         Self {
             family,
@@ -349,6 +386,7 @@ impl FontProperties {
             kerning,
             underline_color,
             highlight,
+            fit_width,
         }
     }
 
@@ -376,6 +414,7 @@ impl FontProperties {
             self.kerning,
             self.underline_color,
             self.highlight,
+            self.fit_width,
         )
     }
 }
@@ -524,6 +563,24 @@ pub(crate) enum HighlightColor {
     DarkYellow,
     DarkGray,
     LightGray,
+}
+
+/// A validated positive fit-text target width in twips from 1 through 31680.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct FitWidth(u32);
+
+impl FitWidth {
+    pub(crate) const fn from_twips(twips: u32) -> Option<Self> {
+        if twips >= 1 && twips <= 31_680 {
+            Some(Self(twips))
+        } else {
+            None
+        }
+    }
+
+    pub(crate) const fn twips(self) -> u32 {
+        self.0
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

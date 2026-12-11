@@ -14,6 +14,23 @@ impl<W: Write + Seek> Emitter<W> {
         root.push_attribute(("xmlns:w", WORDPROCESSINGML_NAMESPACE));
         xml.write_event(Event::Start(root))?;
 
+        if let Some(languages) = styles.default_languages() {
+            xml.write_event(Event::Start(BytesStart::new("w:docDefaults")))?;
+            xml.write_event(Event::Start(BytesStart::new("w:rPrDefault")))?;
+            xml.write_event(Event::Start(BytesStart::new("w:rPr")))?;
+            let mut lang = BytesStart::new("w:lang");
+            if let Some(latin) = languages.latin() {
+                lang.push_attribute(("w:val", latin.as_str()));
+            }
+            if let Some(east_asia) = languages.east_asia() {
+                lang.push_attribute(("w:eastAsia", east_asia.as_str()));
+            }
+            xml.write_event(Event::Empty(lang))?;
+            xml.write_event(Event::End(BytesEnd::new("w:rPr")))?;
+            xml.write_event(Event::End(BytesEnd::new("w:rPrDefault")))?;
+            xml.write_event(Event::End(BytesEnd::new("w:docDefaults")))?;
+        }
+
         let mut normal = BytesStart::new("w:style");
         normal.push_attribute(("w:type", "paragraph"));
         normal.push_attribute(("w:default", "1"));
@@ -21,6 +38,32 @@ impl<W: Write + Seek> Emitter<W> {
         xml.write_event(Event::Start(normal))?;
         Self::write_empty_value(&mut xml, "w:name", "Normal")?;
         xml.write_event(Event::Empty(BytesStart::new("w:qFormat")))?;
+        if let Some(properties) = styles.normal_style() {
+            let format = properties.paragraph();
+            if !format.is_empty() {
+                xml.write_event(Event::Start(BytesStart::new("w:pPr")))?;
+                if let Some(keep) = format.keeps_with_next() {
+                    Self::write_on_off(&mut xml, "w:keepNext", keep)?;
+                }
+                if let Some(keep) = format.keeps_together() {
+                    Self::write_on_off(&mut xml, "w:keepLines", keep)?;
+                }
+                if let Some(value) = format.page_break_before() {
+                    Self::write_on_off(&mut xml, "w:pageBreakBefore", value)?;
+                }
+                if let Some(value) = format.widow_control() {
+                    Self::write_on_off(&mut xml, "w:widowControl", value)?;
+                }
+                Self::write_paragraph_format_properties(&mut xml, format, format.outline_level())?;
+                xml.write_event(Event::End(BytesEnd::new("w:pPr")))?;
+            }
+            Self::write_style_run_properties(
+                &mut xml,
+                properties.font(),
+                properties.color(),
+                None,
+            )?;
+        }
         xml.write_event(Event::End(BytesEnd::new("w:style")))?;
 
         let mut default_character = BytesStart::new("w:style");
@@ -48,26 +91,71 @@ impl<W: Write + Seek> Emitter<W> {
                 Self::write_empty_value(&mut xml, "w:next", "Normal")?;
                 xml.write_event(Event::Empty(BytesStart::new("w:qFormat")))?;
 
-                xml.write_event(Event::Start(BytesStart::new("w:pPr")))?;
-                xml.write_event(Event::Empty(BytesStart::new("w:keepNext")))?;
-                xml.write_event(Event::Empty(BytesStart::new("w:keepLines")))?;
-                if let Some(binding) = styles.heading_numbering()
-                    && (index as u8) < binding.level_count()
-                {
-                    let number_id = binding.number_id().value().to_string();
-                    xml.write_event(Event::Start(BytesStart::new("w:numPr")))?;
-                    Self::write_empty_value(&mut xml, "w:ilvl", outline_level.as_str())?;
-                    Self::write_empty_value(&mut xml, "w:numId", number_id.as_str())?;
-                    xml.write_event(Event::End(BytesEnd::new("w:numPr")))?;
-                }
-                Self::write_empty_value(&mut xml, "w:outlineLvl", outline_level.as_str())?;
-                xml.write_event(Event::End(BytesEnd::new("w:pPr")))?;
+                if let Some(properties) = styles.heading_style(index) {
+                    let format = properties.paragraph();
+                    xml.write_event(Event::Start(BytesStart::new("w:pPr")))?;
+                    Self::write_on_off(
+                        &mut xml,
+                        "w:keepNext",
+                        format.keeps_with_next().unwrap_or(true),
+                    )?;
+                    Self::write_on_off(
+                        &mut xml,
+                        "w:keepLines",
+                        format.keeps_together().unwrap_or(true),
+                    )?;
+                    if let Some(value) = format.page_break_before() {
+                        Self::write_on_off(&mut xml, "w:pageBreakBefore", value)?;
+                    }
+                    if let Some(value) = format.widow_control() {
+                        Self::write_on_off(&mut xml, "w:widowControl", value)?;
+                    }
+                    if let Some(binding) = styles.heading_numbering()
+                        && (index as u8) < binding.level_count()
+                    {
+                        let number_id = binding.number_id().value().to_string();
+                        xml.write_event(Event::Start(BytesStart::new("w:numPr")))?;
+                        Self::write_empty_value(&mut xml, "w:ilvl", outline_level.as_str())?;
+                        Self::write_empty_value(&mut xml, "w:numId", number_id.as_str())?;
+                        xml.write_event(Event::End(BytesEnd::new("w:numPr")))?;
+                    }
+                    let effective_outline = format
+                        .outline_level()
+                        .unwrap_or(WordOutlineLevel::from_validated(index as u8));
+                    Self::write_paragraph_format_properties(
+                        &mut xml,
+                        format,
+                        Some(effective_outline),
+                    )?;
+                    xml.write_event(Event::End(BytesEnd::new("w:pPr")))?;
+                    Self::write_style_run_properties(
+                        &mut xml,
+                        properties.font(),
+                        properties.color(),
+                        None,
+                    )?;
+                } else {
+                    xml.write_event(Event::Start(BytesStart::new("w:pPr")))?;
+                    xml.write_event(Event::Empty(BytesStart::new("w:keepNext")))?;
+                    xml.write_event(Event::Empty(BytesStart::new("w:keepLines")))?;
+                    if let Some(binding) = styles.heading_numbering()
+                        && (index as u8) < binding.level_count()
+                    {
+                        let number_id = binding.number_id().value().to_string();
+                        xml.write_event(Event::Start(BytesStart::new("w:numPr")))?;
+                        Self::write_empty_value(&mut xml, "w:ilvl", outline_level.as_str())?;
+                        Self::write_empty_value(&mut xml, "w:numId", number_id.as_str())?;
+                        xml.write_event(Event::End(BytesEnd::new("w:numPr")))?;
+                    }
+                    Self::write_empty_value(&mut xml, "w:outlineLvl", outline_level.as_str())?;
+                    xml.write_event(Event::End(BytesEnd::new("w:pPr")))?;
 
-                xml.write_event(Event::Start(BytesStart::new("w:rPr")))?;
-                xml.write_event(Event::Empty(BytesStart::new("w:b")))?;
-                Self::write_empty_value(&mut xml, "w:sz", size.as_str())?;
-                Self::write_empty_value(&mut xml, "w:szCs", size.as_str())?;
-                xml.write_event(Event::End(BytesEnd::new("w:rPr")))?;
+                    xml.write_event(Event::Start(BytesStart::new("w:rPr")))?;
+                    xml.write_event(Event::Empty(BytesStart::new("w:b")))?;
+                    Self::write_empty_value(&mut xml, "w:sz", size.as_str())?;
+                    Self::write_empty_value(&mut xml, "w:szCs", size.as_str())?;
+                    xml.write_event(Event::End(BytesEnd::new("w:rPr")))?;
+                }
                 xml.write_event(Event::End(BytesEnd::new("w:style")))?;
             }
         }
@@ -167,6 +255,7 @@ impl<W: Write + Seek> Emitter<W> {
             || font.kerning().is_some()
             || font.underline_color().is_some()
             || font.highlight().is_some()
+            || font.fit_text().is_some()
             || color.is_some()
             || character_style.is_some()
         {
@@ -301,6 +390,16 @@ impl<W: Write + Seek> Emitter<W> {
                             element.push_attribute(("w:color", value.as_str()));
                         }
                     }
+                }
+                xml.write_event(Event::Empty(element))?;
+            }
+            if let Some(fit_text) = font.fit_text() {
+                let width = fit_text.twips().to_string();
+                let id = fit_text.id().map(|value| value.to_string());
+                let mut element = BytesStart::new("w:fitText");
+                element.push_attribute(("w:val", width.as_str()));
+                if let Some(id) = id.as_deref() {
+                    element.push_attribute(("w:id", id));
                 }
                 xml.write_event(Event::Empty(element))?;
             }

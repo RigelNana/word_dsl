@@ -58,15 +58,15 @@ Surface / CST
 | 范围 | 当前已实现 |
 |---|---|
 | 正文 | UTF-8 prose、显式 `@p`、1–9 级 heading（支持 `apply_to_headings` 自动编号）、1–9 级多级/自定义编号列表、续编与块级 `@item { ... }` |
-| 行内内容 | 粗体、斜体、下划线、上/下标、删除线、typed `@span`、`@br`/`@tab`/`@page_break`/`@column_break`、外部/书签 `@link`、值/inline-component `@` 插值 |
+| 行内内容 | 粗体、斜体、下划线、上/下标、删除线、typed `@span`（含 `fit_width` 自适应分散对齐 `<w:fitText>`）、`@symbol(font:, char:)`（`<w:sym>` 符号字形）、`@br`/`@tab`/`@page_break`/`@column_break`、外部/书签 `@link`、值/inline-component `@` 插值 |
 | 数据与模板 | `params`、JSON/Rust 输入、`enum`、`option`、record、list、`let`、纯函数、block/inline `component` |
 | 控制流 | typed `@if`/`@else`、穷尽 `@match`、有限 `@for`、list comprehension、闭区间 |
 | 页面 | A3/A4/A5/Letter/Legal/Tabloid/自定义纸张、横竖向、页边距、装订线、镜像页边距 |
-| 节 | 多 `@section`、等宽分栏、分隔线、节级行号、页眉页脚继承、默认/首页/奇偶页 slot |
+| 节 | 多 `@section`、分节类型（`break_type: .next_page\|.continuous\|.even_page\|.odd_page`）、节级页码格式与起始值（`page_numbering`）、文档网格（`doc_grid: { type:, line_pitch:, char_space: }`）、等宽分栏、分隔线、节级行号、页眉页脚继承与空 `@header {}`/`@footer {}` 显式清空、默认/首页/奇偶页 slot |
 | 表格 | `.fixed`/`.autofit`、绝对/百分比/`.auto` 列宽、`@thead`/`@row`/`@cell` 动态行、重复表头、跨行跨列、rich cell、typed table/row/cell 格式 |
-| 图形 | 内联 PNG/JPEG；带锚定、环绕、定位、锁和 z-order 的浮动文本框 |
-| 样式 | `metadata`、`theme` 主色/字体、paragraph/character `style`、字符/段落直接格式、边框、底纹、tabs |
-| Word 域 | `@word.page()`、`@word.pages()`、`@word.toc(...)`、`@word.ref(...)`、`@word.page_ref(...)`；dirty field 与 `w:updateFields` |
+| 图形 | 块级/行内 PNG/JPEG（支持单边按比例缩放、`alignment`、`keep_with_next`）；带锚定、环绕、定位、竖排 `text_direction`、垂直对齐 `vertical_alignment`、填充 `fill`、边框 `border`、锁和 z-order 的浮动文本框 |
+| 样式 | `metadata`、`settings`（东亚标点压缩、标点字距、东亚排版兼容模式 `useFELayout`/compat 15、默认制表位、`docDefaults` 语言）、`theme` 主色/字体、自定义 paragraph/character `style`、内建 `word.styles.normal`/`heading1`..`heading9` 定制、字符/段落直接格式（含 `0pt` 显式清零与行单位 `before_lines`/`after_lines` 段距）、边框、底纹、tabs |
+| Word 域 | `@word.page()`、`@word.pages()`、`@word.toc(...)`、`@word.ref(...)`、`@word.page_ref(...)`、`@word.style_ref(...)`；dirty field 与 `w:updateFields` |
 | 引用与协作 | `@bookmark`、交叉引用、`@footnote`、`@endnote`、`@comment`、main-story 同段 `@ins`/`@del` 修订 |
 | 表单 | inline/block/row/cell SDT（`@sdt.<kind>` 与 `sdt: { ... }`）、常见 Word 2007/2010/2012 内容控件、Custom XML data binding |
 | 工具链与 DX | 无损 CST 格式化器（`word-dsl fmt`）、`word-dsl check`、JSON 诊断（`--format json`）、stdio LSP（`word-dsl lsp`：实时诊断、格式化、补全、符号大纲、悬停提示、跳转定义） |
@@ -598,15 +598,17 @@ component line(label: string, amount: int = 3) -> blocks {
 | `mirror_margins` | bool；显式 `false` 也保留 |
 | `columns` | integer `1..=45`，或 `{ count:, spacing:, separator: }` |
 | `line_numbering` | `count_by: 1..=100`、`start: 0..=32767`、`restart: .continuous\|.page\|.section`、`distance: .auto\|length` |
+| `break_type` | `.next_page\|.continuous\|.even_page\|.odd_page`；作用于该节的 `<w:type>`（省略时保持非末节 `nextPage` 默认行为） |
+| `page_numbering` | `{ format: .decimal\|.upper_roman\|.lower_roman\|.upper_letter\|.lower_letter, start: 0..=32767 }`（至少提供一项） |
 
-自定义纸张宽高必须是正绝对长度且换算后位于 `1..=31680` twips。当前栏均等宽；非末节固定使用 `nextPage` section break。
+自定义纸张宽高必须是正绝对长度且换算后位于 `1..=31680` twips。当前栏均等宽。
 
 ### 页眉与页脚
 
 ```text
-@section(page: { size: .a4, margin: 20mm }) {
+@section(page: { size: .a4, margin: 20mm }, break_type: .odd_page, page_numbering: { format: .upper_roman, start: 1 }) {
   @header { @p[默认页眉] }
-  @header(.first) { @p[首页页眉] }
+  @header(.first) {}
   @footer(.even) { @p[偶数页 @word.page()] }
   @p[正文]
 }
@@ -614,9 +616,9 @@ component line(label: string, amount: int = 3) -> blocks {
 
 - 只能位于显式 `@section`；省略参数时默认为 `.default`，也支持位置参数 `.default|.first|.even` 或具名参数 `kind: .default|.first|.even`。
 - 每节每种 header/footer slot 最多一个；未声明时继承上一节同 slot，首节未声明则为空。
+- 显式空体 `@header {}` / `@footer {}`（含 `.first`/`.even`）会生成含空 `<w:p></w:p>` 的独立 header/footer part，用于断开 `linkToPrevious` 继承。
 - `.first` 自动启用首页不同；任意 `.even` slot 自动启用奇偶页不同。
 - 每个 slot 是独立 story 和 OOXML part；图片 relationship 属于实际引用它的 story。
-- 当前没有显式清空继承 slot 的操作。
 
 ### 多级列表、自定义编号与标题自动编号
 
@@ -782,12 +784,19 @@ Table/row/cell 直接格式：
 ```text
 @image(
   source: "logo.png",
-  size: { width: 40mm, height: 20mm },
+  size: { width: 40mm },
   alt: "Company logo",
+  alignment: .center,
+  keep_with_next: true,
 )
+
+签名：@image(source: "sig.png", size: { height: 12pt }, alt: "Signature")
 ```
 
-三个字段都必填。宽高是正 `pt|mm|cm|in` 绝对长度。当前只接受 PNG/JPEG，固定为 block-level inline drawing；相同字节复用 media part，但每次出现仍有独立稳定的 drawing ID 与 alt text。不支持 URL、自动尺寸、SVG、crop、rotation、effect、浮动图片或 caption。
+- `source`、`size`、`alt` 必填。`size` 接受 `{ width:, height: }`、`{ width: }` 或 `{ height: }`（单边提供时自动读取 PNG `IHDR` / JPEG `SOF*` 像素比例并按精确整数四舍五入推导另一边，单位为正 `pt|mm|cm|in`）。
+- 独立成行的 `@image(...)` 为块级图片，额外支持可选 `alignment: .left|.center|.right` 与 `keep_with_next: bool`（便于图文不分离）。
+- 嵌入正文、`@p[...]`、`@cell[...]`、`@header`/`@footer`、`@footnote`/`@endnote`、`@link[...]` 等行内位置的 `@image(...)` 为行内绘图（禁止块级专属参数 `alignment`/`keep_with_next`，禁止放入 `@ins`/`@del` 修订内）。
+- 当前只接受 PNG/JPEG；相同字节复用 media part，但每次出现都有独立稳定的 drawing ID、part 局部 relationship 与 alt text。不支持 URL、SVG、crop、rotation、effect、浮动图片或自动题注。
 
 ### 文本框
 
@@ -861,6 +870,17 @@ theme {
 
 ```text
 ---
+style word.styles.normal: paragraph {
+  font: { family: { ascii: "Times New Roman", east_asia: "宋体" }, size: 12pt }
+  spacing: { before: 0pt, after: 0pt, line: { exact: 20pt } }
+}
+
+style word.styles.heading1: paragraph {
+  font: { family: { east_asia: "黑体" }, size: 16pt, bold: true }
+  alignment: .center
+  page_break_before: true
+}
+
 style body: paragraph {
   based_on: word.styles.normal
   font: { family: theme.fonts.minor, size: 10pt }
@@ -880,7 +900,9 @@ style code: character {
 @p[@span(family: "Aptos", size: 11pt, bold: true, color: #C7254E)[直接格式]]
 ```
 
-当前 style 名不能重复，也不能与内建 `word.styles.*` 冲突。Paragraph style 只能 `based_on: word.styles.normal`；character style 当前没有 `based_on`，支持直接扁平书写字体属性（也兼容 `font: { ... }`，但同一属性不可同时出现在两处）。样式 ID 按源码顺序稳定分配。
+- 支持通过 `style word.styles.normal: paragraph { ... }` 和 `style word.styles.heading1..heading9: paragraph { ... }` 定制 Word 内建的 `Normal` 与 `Heading1`–`Heading9` 样式（`Normal` 不可设置 `based_on`；`HeadingK` 自动保留 `outlineLvl`、默认 `keepNext`/`keepLines` 及与 `numbering { apply_to_headings: true }` 的绑定）。
+- 自定义 style 名不能重复，也不能与内建 `word.styles.*` 冲突。自定义 paragraph style 当前只支持 `based_on: word.styles.normal`；character style 当前没有 `based_on`，支持直接扁平书写字体属性（也兼容 `font: { ... }`，但同一属性不可同时出现在两处）。样式 ID 按源码顺序稳定分配。
+- `spacing.before`、`spacing.after`、`indentation.{start,end,first_line,hanging}` 接受 `0pt`/`0mm`/`0cm`/`0in`（显式输出 `0` 覆盖继承样式值）。
 
 `@span` 接受可选的位置/具名 `style`、扁平字体属性、`font: { ... }` 与 `color`，至少需要其中一项。直接格式写入正文 run 的 `w:rPr`，不会为了临时格式创建 `word/styles.xml` 条目；与 `style` 同时使用时按 Word 级联规则覆盖命名字符样式。嵌套直接格式逐字段继承，最内层显式值胜出；`**`、`*`、`__`、上下标和删除线 sugar 遵循同一规则。
 
@@ -989,10 +1011,14 @@ Tab record 为 `{ position:, alignment:, leader: }`；alignment 是 `.start|.cen
 
 @bookmark("sales_table")[销售表]
 见 @word.ref("sales_table")，第 @word.page_ref("sales_table") 页。
+
+// 页眉动态抓取当前章节标题（STYLEREF）
+@word.style_ref(word.styles.heading1, number: true) @word.style_ref(word.styles.heading1)
 ```
 
 - `@word.page()` / `@word.pages()` 生成 PAGE / NUMPAGES simple field。
 - `@word.toc(...)` 生成 TOC complex field，当前只接受 literal 参数。
+- `@word.style_ref(style, number: bool)` 生成 `STYLEREF` simple field：目标接受 `word.styles.heading1`..`word.styles.heading9`（输出与语言无关的 `STYLEREF 1`..`9`）、`word.styles.normal`（`STYLEREF "Normal"`）或自定义段落样式 `styles.<name>`（`STYLEREF "<name>"`）；`number: true` 追加 `\n` 开关抓取段落编号。
 - `@bookmark("...")[...]`、`@word.ref("...")`、`@word.page_ref("...")` 均同时支持位置参数和具名参数 `name: "..."`。
 - 书签名按 Word 约束规范化并确保唯一；引用必须解析到主文档书签。
 - 编译器写 dirty field 与 `w:updateFields`，不计算 cached result、不分页。
@@ -1274,17 +1300,16 @@ Package planner 只生成实际使用的 part：无 style/theme 时没有 `word/
 ### 文档与排版
 
 - 只输出 Transitional；尚未开放 document compatibility/default policy。
-- Section break 固定为非末节 `nextPage`；无 continuous/evenPage/oddPage。
-- 分栏仅等宽；无独立 symbol 构造器或图片超链接。
+- 分栏仅等宽；无独立 symbol 构造器。
 - 无 figure/caption/SEQ、自动题注或 TOC cached result。
 - 无公式/OMML、图表、SmartArt、普通 shape、图形组合、OLE/嵌入对象。
-- 图片仅固定尺寸 block inline PNG/JPEG；无 SVG、浮动、裁剪、旋转、effect 或 caption。
+- 图片仅支持块级/行内 PNG/JPEG（含单边等比缩放、块级对齐与 `keep_with_next`）；无 SVG、浮动图片、裁剪、旋转、effect 或自动题注。
 - 文本框是当前唯一浮动 shape，且不能嵌套。
-- 无完整 table style、`tblLook` 条件样式、自定义 style inheritance/next/link、完整主题色槽或 document defaults。
+- 无完整 table style、`tblLook` 条件样式、自定义 style 间任意继承/next/link、完整主题色槽或 `docDefaults`。
 
 ### Word 动态、协作与兼容
 
-- 域只支持 PAGE、NUMPAGES、TOC、REF、PAGEREF；无 DATE、MERGEFIELD、DOCVARIABLE 或 raw field。
+- 域只支持 PAGE、NUMPAGES、TOC、REF、PAGEREF、STYLEREF；无 DATE、MERGEFIELD、DOCVARIABLE 或 raw field。
 - 编译器不执行分页、不计算域、不生成 cached result。
 - 无 mail merge data source。
 - Legacy comment 无 reply/thread/resolved/people/reaction/durable ID。

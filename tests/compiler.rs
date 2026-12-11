@@ -52,6 +52,10 @@ mod styles;
 mod tables;
 #[path = "compiler/textboxes.rs"]
 mod textboxes;
+#[path = "compiler/v029_academic_layout.rs"]
+mod v029_academic_layout;
+#[path = "compiler/v030_east_asia_typography.rs"]
+mod v030_east_asia_typography;
 
 #[derive(Debug, Eq, PartialEq)]
 struct ObservedRun {

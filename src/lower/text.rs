@@ -1,12 +1,11 @@
+use super::story::StoryLowerRefs;
 use super::*;
 
 impl MirLower {
     pub(super) fn lower_paragraph(
         paragraph: mir::Paragraph,
-        note_references: &[NoteReference],
-        bookmarks: &[WordBookmark],
-        comments: &[WordCommentId],
-        revisions: &[WordRevision],
+        refs: StoryLowerRefs<'_>,
+        next_drawing_id: &mut u32,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Paragraph {
         let (mir_runs, range_events, properties, origin, syntax) = paragraph.into_parts();
@@ -37,8 +36,7 @@ impl MirLower {
         let mut run_boundaries = Vec::with_capacity(mir_runs.len() + 1);
         for mir_run in mir_runs {
             run_boundaries.push(runs.len());
-            if let Some(run) =
-                Self::lower_run(mir_run, note_references, bookmarks, origin, diagnostics)
+            if let Some(run) = Self::lower_run(mir_run, refs, next_drawing_id, origin, diagnostics)
             {
                 runs.push(run);
             }
@@ -50,22 +48,23 @@ impl MirLower {
             let run_boundary = run_boundaries[run_boundary];
             let marker = match kind {
                 mir::RangeEventKind::BookmarkStart(bookmark) => {
-                    RangeMarker::bookmark_start(run_boundary, bookmarks[bookmark.index()])
+                    RangeMarker::bookmark_start(run_boundary, refs.bookmarks[bookmark.index()])
                 }
                 mir::RangeEventKind::BookmarkEnd(bookmark) => {
-                    RangeMarker::bookmark_end(run_boundary, bookmarks[bookmark.index()].id())
+                    RangeMarker::bookmark_end(run_boundary, refs.bookmarks[bookmark.index()].id())
                 }
                 mir::RangeEventKind::CommentStart(comment) => {
-                    RangeMarker::comment_start(run_boundary, comments[comment.index()])
+                    RangeMarker::comment_start(run_boundary, refs.comments[comment.index()])
                 }
                 mir::RangeEventKind::CommentEnd(comment) => {
-                    RangeMarker::comment_end(run_boundary, comments[comment.index()])
+                    RangeMarker::comment_end(run_boundary, refs.comments[comment.index()])
                 }
-                mir::RangeEventKind::RevisionStart(revision) => {
-                    RangeMarker::revision_start(run_boundary, revisions[revision.index()].clone())
-                }
+                mir::RangeEventKind::RevisionStart(revision) => RangeMarker::revision_start(
+                    run_boundary,
+                    refs.revisions[revision.index()].clone(),
+                ),
                 mir::RangeEventKind::RevisionEnd(revision) => {
-                    RangeMarker::revision_end(run_boundary, revisions[revision.index()].kind())
+                    RangeMarker::revision_end(run_boundary, refs.revisions[revision.index()].kind())
                 }
                 mir::RangeEventKind::ContentControlStart(properties) => {
                     RangeMarker::content_control_start(
@@ -93,7 +92,7 @@ impl MirLower {
                             WordHyperlinkTarget::External(url)
                         }
                         mir::HyperlinkTarget::Internal(bookmark) => {
-                            WordHyperlinkTarget::Internal(bookmarks[bookmark.index()].name())
+                            WordHyperlinkTarget::Internal(refs.bookmarks[bookmark.index()].name())
                         }
                     };
                     let tooltip = match tooltip {
@@ -122,8 +121,8 @@ impl MirLower {
     }
     pub(super) fn lower_run(
         mir_run: mir::Run,
-        note_references: &[NoteReference],
-        bookmarks: &[WordBookmark],
+        refs: StoryLowerRefs<'_>,
+        next_drawing_id: &mut u32,
         paragraph_origin: SourceSpan,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Option<Run> {
@@ -148,13 +147,7 @@ impl MirLower {
                 let cached_result = cached_result.map(|runs| {
                     runs.into_iter()
                         .filter_map(|run| {
-                            Self::lower_run(
-                                run,
-                                note_references,
-                                bookmarks,
-                                field_origin,
-                                diagnostics,
-                            )
+                            Self::lower_run(run, refs, next_drawing_id, field_origin, diagnostics)
                         })
                         .collect()
                 });
@@ -178,7 +171,7 @@ impl MirLower {
                         field_origin,
                     ),
                     mir::FieldInstruction::Reference(bookmark) => WordField::reference(
-                        bookmarks[bookmark.index()].name(),
+                        refs.bookmarks[bookmark.index()].name(),
                         cached_result,
                         dirty,
                         locked,
@@ -186,13 +179,36 @@ impl MirLower {
                         field_origin,
                     ),
                     mir::FieldInstruction::PageReference(bookmark) => WordField::page_reference(
-                        bookmarks[bookmark.index()].name(),
+                        refs.bookmarks[bookmark.index()].name(),
                         cached_result,
                         dirty,
                         locked,
                         representation,
                         field_origin,
                     ),
+                    mir::FieldInstruction::StyleReference {
+                        target,
+                        include_number,
+                    } => {
+                        let (argument, quoted) = match target {
+                            mir::WordStyleRefTarget::Normal => ("Normal".to_owned(), true),
+                            mir::WordStyleRefTarget::Heading(level) => (level.to_string(), false),
+                            mir::WordStyleRefTarget::Custom(id) => (
+                                refs.paragraph_style_names[id.value() as usize].clone(),
+                                true,
+                            ),
+                        };
+                        WordField::style_reference(
+                            &argument,
+                            quoted,
+                            include_number,
+                            cached_result,
+                            dirty,
+                            locked,
+                            representation,
+                            field_origin,
+                        )
+                    }
                     mir::FieldInstruction::TableOfContents(options) => {
                         let (level_start, level_end, include_page_numbers, hyperlinks) =
                             options.into_parts();
@@ -212,7 +228,7 @@ impl MirLower {
                 Run::from_field(field, run_origin)
             }
             mir::RunContent::NoteReference(reference) => {
-                Run::from_note_reference(note_references[reference.note().index()], run_origin)
+                Run::from_note_reference(refs.note_references[reference.note().index()], run_origin)
             }
             mir::RunContent::Break(kind) => {
                 let kind = match kind {
@@ -230,6 +246,25 @@ impl MirLower {
                 Run::from_break(kind, run_origin)
             }
             mir::RunContent::Tab => Run::from_tab(run_origin),
+            mir::RunContent::Symbol(symbol) => {
+                let (font, char_code) = symbol.into_parts();
+                let (font_text, provenance, font_origin) = font.into_parts();
+                let font = Self::lower_text(
+                    font_text,
+                    provenance,
+                    font_origin,
+                    run_origin.unwrap_or(paragraph_origin),
+                    diagnostics,
+                )?;
+                Run::from_symbol(WordSymbol::new(font, char_code), run_origin)
+            }
+            mir::RunContent::Drawing(drawing) => {
+                let image = Self::lower_inline_drawing(drawing, *next_drawing_id, diagnostics)?;
+                *next_drawing_id = next_drawing_id
+                    .checked_add(1)
+                    .expect("a Vec cannot contain more than u32::MAX drawings");
+                Run::from_drawing(image, run_origin)
+            }
         };
         Some(run.with_formatting(character_style, direct))
     }

@@ -225,10 +225,16 @@ impl<'source, 'tokens> Parser<'source, 'tokens> {
                     "thead" => MarkupLine::TableHeader,
                     "row" => MarkupLine::Row,
                     "cell" => MarkupLine::Cell,
-                    "image" => MarkupLine::Image,
+                    "image" => {
+                        if self.is_standalone_image(at_pos + 1) {
+                            MarkupLine::Image
+                        } else {
+                            MarkupLine::Prose
+                        }
+                    }
                     "textbox" => MarkupLine::Textbox,
                     "span" | "bookmark" | "comment" | "ins" | "del" | "footnote" | "endnote"
-                    | "br" | "tab" | "link" => MarkupLine::Prose,
+                    | "br" | "tab" | "link" | "symbol" => MarkupLine::Prose,
                     "page_break" | "column_break" => {
                         if self.is_standalone_break(at_pos + 1) {
                             MarkupLine::Break
@@ -272,6 +278,23 @@ impl<'source, 'tokens> Parser<'source, 'tokens> {
             cursor += 1;
         }
         self.tokens.get(cursor).map(|t| t.kind()) == Some(SyntaxKind::LeftBrace)
+    }
+
+    fn is_standalone_image(&self, ident_pos: usize) -> bool {
+        let mut cursor = ident_pos + 1;
+        while self.tokens.get(cursor).map(|t| t.kind()) == Some(SyntaxKind::Whitespace) {
+            cursor += 1;
+        }
+        if self.tokens.get(cursor).map(|t| t.kind()) == Some(SyntaxKind::LeftParen) {
+            cursor = self.skip_balanced_parens(cursor);
+        }
+        while self.tokens.get(cursor).map(|t| t.kind()) == Some(SyntaxKind::Whitespace) {
+            cursor += 1;
+        }
+        matches!(
+            self.tokens.get(cursor).map(|t| t.kind()),
+            None | Some(SyntaxKind::Newline | SyntaxKind::LineComment | SyntaxKind::RightBrace)
+        )
     }
 
     fn is_standalone_break(&self, ident_pos: usize) -> bool {

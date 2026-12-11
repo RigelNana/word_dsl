@@ -725,6 +725,42 @@ impl Diagnostic {
             primary_span,
         }
     }
+
+    pub(crate) fn duplicate_settings(primary_span: SourceSpan) -> Self {
+        Self {
+            code: DiagnosticCode::DuplicateSettings,
+            message: "settings may be declared only once".to_owned(),
+            primary_span,
+        }
+    }
+
+    pub(crate) fn duplicate_settings_property(name: &str, primary_span: SourceSpan) -> Self {
+        Self {
+            code: DiagnosticCode::DuplicateSettingsProperty,
+            message: format!("settings property `{name}` may appear only once"),
+            primary_span,
+        }
+    }
+
+    pub(crate) fn invalid_settings_property(
+        name: &str,
+        expected: &str,
+        primary_span: SourceSpan,
+    ) -> Self {
+        Self {
+            code: DiagnosticCode::InvalidSettingsProperty,
+            message: format!("settings property `{name}` must be {expected}"),
+            primary_span,
+        }
+    }
+
+    pub(crate) fn unsupported_settings_property(name: &str, primary_span: SourceSpan) -> Self {
+        Self {
+            code: DiagnosticCode::UnsupportedSettingsProperty,
+            message: format!("settings property `{name}` is not supported"),
+            primary_span,
+        }
+    }
     pub(crate) fn duplicate_theme(primary_span: SourceSpan) -> Self {
         Self {
             code: DiagnosticCode::DuplicateTheme,

@@ -177,6 +177,7 @@ impl HirLower {
                                 ParagraphProperties::numbered(reference),
                                 item_origin,
                                 ParagraphSyntaxOrigin::ListItem(list_syntax),
+                                context,
                             )));
                         }
                         hir::ListItemBody::Blocks(item_blocks) => {

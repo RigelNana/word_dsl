@@ -15,7 +15,8 @@ impl DirectiveTail {
             "footnote" | "endnote" => (false, true, false, false, false),
             "cell" | "item" => (true, true, true, true, false),
             "comment" => (true, true, false, false, false),
-            "image" | "word.toc" => (false, false, false, true, false),
+            "word.toc" => (false, false, false, true, false),
+            "image" => (false, false, false, false, false),
             _ => (false, false, false, false, false),
         }
     }
@@ -115,7 +116,7 @@ impl Lexer<'_> {
             }
 
             frame.at_line_start = false;
-            if self.at_directive_trigger() {
+            if self.at_directive_trigger(false) {
                 self.frames.push(LexFrame::Markup(frame));
                 self.lex_at_trigger(true);
                 return;
@@ -162,7 +163,7 @@ impl Lexer<'_> {
             return;
         }
 
-        if self.at_directive_trigger() {
+        if self.at_directive_trigger(false) {
             self.frames.push(LexFrame::Markup(frame));
             self.lex_at_trigger(false);
             return;
@@ -173,7 +174,7 @@ impl Lexer<'_> {
             if Self::is_newline(ch)
                 || Self::inline_delimiter_kind(ch).is_some()
                 || self.at_inline_escape()
-                || self.at_directive_trigger()
+                || self.at_directive_trigger(self.cursor > start)
             {
                 break;
             }
@@ -225,7 +226,7 @@ impl Lexer<'_> {
             self.frames.push(LexFrame::Markup(frame));
             return;
         }
-        if self.at_directive_trigger() {
+        if self.at_directive_trigger(false) {
             self.frames.push(LexFrame::Markup(frame));
             self.lex_at_trigger(false);
             return;
@@ -234,7 +235,7 @@ impl Lexer<'_> {
         while let Some(ch) = self.current_character() {
             if Self::inline_delimiter_kind(ch).is_some()
                 || self.at_inline_escape()
-                || self.at_directive_trigger()
+                || self.at_directive_trigger(self.cursor > start)
             {
                 break;
             }
@@ -364,6 +365,8 @@ impl Lexer<'_> {
         let allow_ws_before_paren = allow_bracket
             || allow_brace
             || reset_parent_line_start
+            || full_path == "image"
+            || full_path == "symbol"
             || full_path.starts_with("word.");
 
         if let Some(paren_offset) = self.peek_tail_opener('(', allow_ws_before_paren, false) {
@@ -493,7 +496,7 @@ impl Lexer<'_> {
         }
     }
 
-    fn at_directive_trigger(&self) -> bool {
+    fn at_directive_trigger(&self, scanning_prose: bool) -> bool {
         let rest = &self.source[self.cursor..];
         let Some(after_at) = rest.strip_prefix('@') else {
             return false;
@@ -501,10 +504,15 @@ impl Lexer<'_> {
         if after_at.starts_with('{') {
             return true;
         }
-        let preceded_by_ascii_ident = self.source[..self.cursor]
-            .chars()
-            .next_back()
-            .is_some_and(|ch| ch.is_ascii_alphanumeric() || ch == '_');
+        let preceded_by_prose = scanning_prose
+            || self.tokens.last().is_some_and(|token| {
+                matches!(token.kind(), SyntaxKind::ProseText | SyntaxKind::Text)
+            });
+        let preceded_by_ascii_ident = preceded_by_prose
+            && self.source[..self.cursor]
+                .chars()
+                .next_back()
+                .is_some_and(|ch| ch.is_ascii_alphanumeric() || ch == '_');
         !preceded_by_ascii_ident
             && after_at
                 .chars()

@@ -5,32 +5,50 @@ use indexmap::IndexMap;
 use crate::source::{SourceSpan, TextProvenance};
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub(crate) struct PixelDimensions {
+    width: u32,
+    height: u32,
+}
+
+impl PixelDimensions {
+    pub(crate) const fn width(self) -> u32 {
+        self.width
+    }
+
+    pub(crate) const fn height(self) -> u32 {
+        self.height
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub(crate) enum ImageFormat {
     Png,
     Jpeg,
 }
 
 impl ImageFormat {
-    pub(crate) fn detect(bytes: &[u8]) -> Option<Self> {
-        if Self::is_png(bytes) {
-            Some(Self::Png)
-        } else if Self::is_jpeg(bytes) {
-            Some(Self::Jpeg)
+    pub(crate) fn detect_with_dimensions(bytes: &[u8]) -> Option<(Self, PixelDimensions)> {
+        if let Some(dimensions) = Self::png_dimensions(bytes) {
+            Some((Self::Png, dimensions))
         } else {
-            None
+            Self::jpeg_dimensions(bytes).map(|dimensions| (Self::Jpeg, dimensions))
         }
     }
 
-    fn is_png(bytes: &[u8]) -> bool {
+    fn png_dimensions(bytes: &[u8]) -> Option<PixelDimensions> {
         const SIGNATURE: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
-        bytes.len() >= 45
+        let valid = bytes.len() >= 45
             && bytes.starts_with(SIGNATURE)
             && bytes[8..12] == 13_u32.to_be_bytes()
             && &bytes[12..16] == b"IHDR"
-            && bytes[16..20] != [0; 4]
-            && bytes[20..24] != [0; 4]
             && &bytes[bytes.len() - 8..bytes.len() - 4] == b"IEND"
-            && !Self::has_png_chunk(bytes, b"acTL")
+            && !Self::has_png_chunk(bytes, b"acTL");
+        if !valid {
+            return None;
+        }
+        let width = u32::from_be_bytes([bytes[16], bytes[17], bytes[18], bytes[19]]);
+        let height = u32::from_be_bytes([bytes[20], bytes[21], bytes[22], bytes[23]]);
+        (width > 0 && height > 0).then_some(PixelDimensions { width, height })
     }
 
     fn has_png_chunk(bytes: &[u8], expected: &[u8; 4]) -> bool {
@@ -54,35 +72,31 @@ impl ImageFormat {
         false
     }
 
-    fn is_jpeg(bytes: &[u8]) -> bool {
+    fn jpeg_dimensions(bytes: &[u8]) -> Option<PixelDimensions> {
         if bytes.len() < 8 || !bytes.starts_with(&[0xff, 0xd8]) || !bytes.ends_with(&[0xff, 0xd9]) {
-            return false;
+            return None;
         }
         let mut cursor = 2;
         while cursor + 1 < bytes.len() {
             if bytes[cursor] != 0xff {
-                return false;
+                return None;
             }
             while cursor < bytes.len() && bytes[cursor] == 0xff {
                 cursor += 1;
             }
-            let Some(&marker) = bytes.get(cursor) else {
-                return false;
-            };
+            let marker = *bytes.get(cursor)?;
             cursor += 1;
             if marker == 0xd9 {
-                return false;
+                return None;
             }
             if marker == 0x01 || matches!(marker, 0xd0..=0xd8) {
                 continue;
             }
-            let Some(length_bytes) = bytes.get(cursor..cursor + 2) else {
-                return false;
-            };
+            let length_bytes = bytes.get(cursor..cursor + 2)?;
             let segment_length =
                 usize::from(u16::from_be_bytes([length_bytes[0], length_bytes[1]]));
             if segment_length < 2 || cursor + segment_length > bytes.len() {
-                return false;
+                return None;
             }
             if matches!(
                 marker,
@@ -99,16 +113,19 @@ impl ImageFormat {
                     | 0xce
                     | 0xcf
             ) {
-                return segment_length >= 7
-                    && bytes[cursor + 3..cursor + 5] != [0; 2]
-                    && bytes[cursor + 5..cursor + 7] != [0; 2];
+                if segment_length < 7 {
+                    return None;
+                }
+                let height = u32::from(u16::from_be_bytes([bytes[cursor + 3], bytes[cursor + 4]]));
+                let width = u32::from(u16::from_be_bytes([bytes[cursor + 5], bytes[cursor + 6]]));
+                return (width > 0 && height > 0).then_some(PixelDimensions { width, height });
             }
             if marker == 0xda {
-                return false;
+                return None;
             }
             cursor += segment_length;
         }
-        false
+        None
     }
 }
 
@@ -237,14 +254,21 @@ impl AlternativeText {
     }
 }
 
-pub(crate) struct DrawingParagraph {
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum WordImageAlignment {
+    Left,
+    Center,
+    Right,
+}
+
+pub(crate) struct InlineDrawing {
     resource: ImageResourceId,
     extent: EmuSize,
     alt_text: AlternativeText,
     origin: SourceSpan,
 }
 
-impl DrawingParagraph {
+impl InlineDrawing {
     pub(crate) const fn new(
         resource: ImageResourceId,
         extent: EmuSize,
@@ -261,5 +285,55 @@ impl DrawingParagraph {
 
     pub(crate) fn into_parts(self) -> (ImageResourceId, EmuSize, AlternativeText, SourceSpan) {
         (self.resource, self.extent, self.alt_text, self.origin)
+    }
+}
+
+pub(crate) struct DrawingParagraph {
+    resource: ImageResourceId,
+    extent: EmuSize,
+    alt_text: AlternativeText,
+    alignment: Option<WordImageAlignment>,
+    keep_with_next: Option<bool>,
+    origin: SourceSpan,
+}
+
+impl DrawingParagraph {
+    pub(crate) const fn new(
+        resource: ImageResourceId,
+        extent: EmuSize,
+        alt_text: AlternativeText,
+        alignment: Option<WordImageAlignment>,
+        keep_with_next: Option<bool>,
+        origin: SourceSpan,
+    ) -> Self {
+        Self {
+            resource,
+            extent,
+            alt_text,
+            alignment,
+            keep_with_next,
+            origin,
+        }
+    }
+
+    #[allow(clippy::type_complexity)]
+    pub(crate) fn into_parts(
+        self,
+    ) -> (
+        ImageResourceId,
+        EmuSize,
+        AlternativeText,
+        Option<WordImageAlignment>,
+        Option<bool>,
+        SourceSpan,
+    ) {
+        (
+            self.resource,
+            self.extent,
+            self.alt_text,
+            self.alignment,
+            self.keep_with_next,
+            self.origin,
+        )
     }
 }

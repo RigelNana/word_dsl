@@ -73,7 +73,9 @@ pub(crate) enum Inline {
     ContentControl(InlineContentControl),
     Break(InlineBreak),
     Tab(InlineTab),
+    Symbol(InlineSymbol),
     Link(Link),
+    Image(Image),
 }
 
 impl Inline {
@@ -98,7 +100,9 @@ impl Inline {
             }
             SyntaxKind::InlineBreak => Some(Self::Break(InlineBreak { syntax })),
             SyntaxKind::InlineTab => Some(Self::Tab(InlineTab { syntax })),
+            SyntaxKind::InlineSymbol => Some(Self::Symbol(InlineSymbol { syntax })),
             SyntaxKind::Link => Some(Self::Link(Link { syntax })),
+            SyntaxKind::Image => Image::cast(syntax).map(Self::Image),
             _ => None,
         }
     }
@@ -266,6 +270,24 @@ pub(crate) struct InlineTab {
 }
 
 impl InlineTab {
+    pub(crate) fn call_arguments(&self) -> impl Iterator<Item = CallArgument> + '_ {
+        self.syntax
+            .children()
+            .find(|child| child.kind() == SyntaxKind::ArgumentList)
+            .into_iter()
+            .flat_map(|arguments| arguments.children().filter_map(CallArgument::cast))
+    }
+
+    pub(crate) fn origin(&self) -> SourceSpan {
+        SourceSpan::from_range(self.syntax.text_range())
+    }
+}
+
+pub(crate) struct InlineSymbol {
+    syntax: SyntaxNode,
+}
+
+impl InlineSymbol {
     pub(crate) fn call_arguments(&self) -> impl Iterator<Item = CallArgument> + '_ {
         self.syntax
             .children()

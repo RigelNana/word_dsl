@@ -391,10 +391,12 @@ impl SurfaceDesugar {
                         origin: span.origin(),
                     }),
                 },
-                syntax::Inline::Field(field) => match Self::lower_inline_field(field) {
-                    Ok(field) => content.push(Inline::Field(field)),
-                    Err(field_diagnostics) => diagnostics.extend(field_diagnostics),
-                },
+                syntax::Inline::Field(field) => {
+                    match Self::lower_inline_field(field, style_names) {
+                        Ok(field) => content.push(Inline::Field(field)),
+                        Err(field_diagnostics) => diagnostics.extend(field_diagnostics),
+                    }
+                }
                 syntax::Inline::Span(span) => {
                     match Self::lower_span(
                         span,
@@ -509,6 +511,12 @@ impl SurfaceDesugar {
                     Ok(origin) => content.push(Inline::Tab { origin }),
                     Err(mut tab_diagnostics) => diagnostics.append(&mut tab_diagnostics),
                 },
+                syntax::Inline::Symbol(inline_symbol) => {
+                    match Self::lower_inline_symbol(inline_symbol) {
+                        Ok(symbol) => content.push(Inline::Symbol(symbol)),
+                        Err(mut symbol_diagnostics) => diagnostics.append(&mut symbol_diagnostics),
+                    }
+                }
                 syntax::Inline::Link(link) => {
                     match Self::lower_link(
                         link,
@@ -524,6 +532,10 @@ impl SurfaceDesugar {
                         Err(mut link_diagnostics) => diagnostics.append(&mut link_diagnostics),
                     }
                 }
+                syntax::Inline::Image(image) => match Self::lower_inline_image(image) {
+                    Ok(image) => content.push(Inline::Image(image)),
+                    Err(mut image_diagnostics) => diagnostics.append(&mut image_diagnostics),
+                },
             }
         }
         if diagnostics.is_empty() {
@@ -894,7 +906,8 @@ impl SurfaceDesugar {
                 syntax::Inline::Text(_)
                 | syntax::Inline::Value(_)
                 | syntax::Inline::Break(_)
-                | syntax::Inline::Tab(_) => {}
+                | syntax::Inline::Tab(_)
+                | syntax::Inline::Symbol(_) => {}
                 syntax::Inline::Strong(span)
                 | syntax::Inline::Emphasis(span)
                 | syntax::Inline::Underline(span)
@@ -930,6 +943,9 @@ impl SurfaceDesugar {
                 ),
                 syntax::Inline::Link(link) => diagnostics.push(
                     Diagnostic::unsupported_revision_content("links", link.origin()),
+                ),
+                syntax::Inline::Image(image) => diagnostics.push(
+                    Diagnostic::unsupported_revision_content("images", image.origin()),
                 ),
             }
         }
@@ -1322,6 +1338,7 @@ impl SurfaceDesugar {
 
     pub(super) fn lower_inline_field(
         field: syntax::FieldInterpolation,
+        style_names: StyleNames<'_>,
     ) -> Result<InlineFieldIntent, Vec<Diagnostic>> {
         let origin = field.origin();
         let Some(call) = field.call() else {
@@ -1370,6 +1387,9 @@ impl SurfaceDesugar {
                     )]);
                 }
                 return Ok(InlineFieldIntent::new(InlineFieldKind::PageCount, origin));
+            }
+            "word.style_ref" => {
+                return Self::lower_style_ref_field(&call, style_names, origin);
             }
             "word.ref" => false,
             "word.page_ref" => true,
@@ -1453,6 +1473,159 @@ impl SurfaceDesugar {
             InlineFieldKind::Reference(name)
         };
         Ok(InlineFieldIntent::new(kind, origin))
+    }
+
+    fn lower_style_ref_field(
+        call: &syntax::FieldCall,
+        style_names: StyleNames<'_>,
+        origin: SourceSpan,
+    ) -> Result<InlineFieldIntent, Vec<Diagnostic>> {
+        const CONSTRUCTOR: &str = "word.style_ref";
+        let mut target = None;
+        let mut style_seen = false;
+        let mut include_number = false;
+        let mut number_seen = false;
+        let mut diagnostics = Vec::new();
+
+        for argument in call.call_arguments() {
+            let argument_origin = argument.origin();
+            let Some(value) = argument.value() else {
+                diagnostics.push(Diagnostic::internal_invariant(
+                    "parsed field argument has no value",
+                    argument_origin,
+                ));
+                continue;
+            };
+            match argument.name() {
+                None => {
+                    if style_seen {
+                        diagnostics.push(Diagnostic::duplicate_field_argument(
+                            CONSTRUCTOR,
+                            "style",
+                            argument_origin,
+                        ));
+                        continue;
+                    }
+                    style_seen = true;
+                    target = Self::lower_style_ref_target(value, style_names, &mut diagnostics);
+                }
+                Some(name_token) => {
+                    let name = name_token.text();
+                    let name_span = SourceSpan::from_range(name_token.text_range());
+                    match name {
+                        "style" => {
+                            if style_seen {
+                                diagnostics.push(Diagnostic::duplicate_field_argument(
+                                    CONSTRUCTOR,
+                                    "style",
+                                    name_span,
+                                ));
+                                continue;
+                            }
+                            style_seen = true;
+                            target =
+                                Self::lower_style_ref_target(value, style_names, &mut diagnostics);
+                        }
+                        "number" => {
+                            if number_seen {
+                                diagnostics.push(Diagnostic::duplicate_field_argument(
+                                    CONSTRUCTOR,
+                                    "number",
+                                    name_span,
+                                ));
+                                continue;
+                            }
+                            number_seen = true;
+                            match Self::lower_field_boolean(CONSTRUCTOR, "number", value) {
+                                Ok(flag) => include_number = flag,
+                                Err(diagnostic) => diagnostics.push(diagnostic),
+                            }
+                        }
+                        unsupported => {
+                            diagnostics.push(Diagnostic::unsupported_field_argument(
+                                CONSTRUCTOR,
+                                unsupported,
+                                name_span,
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+
+        if !style_seen {
+            diagnostics.push(Diagnostic::missing_field_argument(
+                CONSTRUCTOR,
+                "style",
+                origin,
+            ));
+        }
+        let Some(target) = target else {
+            return Err(diagnostics);
+        };
+        if !diagnostics.is_empty() {
+            return Err(diagnostics);
+        }
+        Ok(InlineFieldIntent::new(
+            InlineFieldKind::StyleReference {
+                target,
+                include_number,
+            },
+            origin,
+        ))
+    }
+
+    fn lower_style_ref_target(
+        value: syntax::Expression,
+        style_names: StyleNames<'_>,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) -> Option<StyleRefTarget> {
+        const EXPECTED: &str = "a paragraph style reference such as `word.styles.heading1`, `word.styles.normal`, or `styles.<body>`";
+        let Some(reference) = Self::qualified_name(&value) else {
+            diagnostics.push(Diagnostic::invalid_field_argument(
+                "word.style_ref",
+                "style",
+                EXPECTED,
+                value.origin(),
+            ));
+            return None;
+        };
+        if let Some(member) = reference.strip_prefix("word.styles.") {
+            if member == "normal" {
+                return Some(StyleRefTarget::Normal);
+            }
+            if let Some(level_text) = member.strip_prefix("heading")
+                && level_text.len() == 1
+                && (b'1'..=b'9').contains(&level_text.as_bytes()[0])
+            {
+                return Some(StyleRefTarget::Heading(level_text.as_bytes()[0] - b'0'));
+            }
+            diagnostics.push(Diagnostic::unknown_style(&reference, value.origin()));
+            return None;
+        }
+        let Some(style_name) = reference.strip_prefix("styles.") else {
+            diagnostics.push(Diagnostic::invalid_field_argument(
+                "word.style_ref",
+                "style",
+                EXPECTED,
+                value.origin(),
+            ));
+            return None;
+        };
+        if let Some(id) = style_names.paragraphs.get(style_name) {
+            Some(StyleRefTarget::Custom(*id))
+        } else if style_names.characters.contains_key(style_name) {
+            diagnostics.push(Diagnostic::wrong_style_kind(
+                style_name,
+                "character",
+                "paragraph",
+                value.origin(),
+            ));
+            None
+        } else {
+            diagnostics.push(Diagnostic::unknown_style(style_name, value.origin()));
+            None
+        }
     }
 
     pub(super) fn lower_break_block(
@@ -1611,6 +1784,138 @@ impl SurfaceDesugar {
         }
         if diagnostics.is_empty() {
             Ok(origin)
+        } else {
+            Err(diagnostics)
+        }
+    }
+
+    fn lower_inline_symbol(
+        inline_symbol: syntax::InlineSymbol,
+    ) -> Result<InlineSymbol, Vec<Diagnostic>> {
+        const MAX_FONT_NAME_CHARACTERS: usize = 31;
+        const FONT_EXPECTED: &str = "a non-empty font name string of at most 31 characters";
+        const CHAR_EXPECTED: &str =
+            "a 1 to 4 hex digit codepoint string between `0001` and `FFFF` (e.g. `\"F052\"`)";
+
+        let origin = inline_symbol.origin();
+        let mut font = None;
+        let mut font_seen = false;
+        let mut char_code = None;
+        let mut char_seen = false;
+        let mut diagnostics = Vec::new();
+
+        for argument in inline_symbol.call_arguments() {
+            let argument_origin = argument.origin();
+            let Some(name_token) = argument.name() else {
+                diagnostics.push(Diagnostic::unsupported_symbol_argument(
+                    "<positional>",
+                    argument_origin,
+                ));
+                continue;
+            };
+            let name = name_token.text();
+            let name_span = SourceSpan::from_range(name_token.text_range());
+            let Some(value) = argument.value() else {
+                diagnostics.push(Diagnostic::internal_invariant(
+                    "parsed symbol argument has no value",
+                    argument_origin,
+                ));
+                continue;
+            };
+            match name {
+                "font" => {
+                    if font_seen {
+                        diagnostics.push(Diagnostic::duplicate_symbol_argument("font", name_span));
+                        continue;
+                    }
+                    font_seen = true;
+                    let Some(token) = value.scalar_token().filter(|token| {
+                        !value.is_negative() && token.kind() == syntax::SyntaxKind::StringLiteral
+                    }) else {
+                        diagnostics.push(Diagnostic::invalid_symbol_argument(
+                            "font",
+                            FONT_EXPECTED,
+                            value.origin(),
+                        ));
+                        continue;
+                    };
+                    let token_origin = SourceSpan::from_range(token.text_range());
+                    match Self::decode_string_literal(token.text(), token_origin) {
+                        Ok((decoded, provenance))
+                            if !decoded.trim().is_empty()
+                                && decoded.chars().count() <= MAX_FONT_NAME_CHARACTERS =>
+                        {
+                            font =
+                                Some(TextFragment::from_source(decoded, provenance, token_origin));
+                        }
+                        Ok(_) => diagnostics.push(Diagnostic::invalid_symbol_argument(
+                            "font",
+                            FONT_EXPECTED,
+                            value.origin(),
+                        )),
+                        Err(error) => diagnostics.push(error),
+                    }
+                }
+                "char" => {
+                    if char_seen {
+                        diagnostics.push(Diagnostic::duplicate_symbol_argument("char", name_span));
+                        continue;
+                    }
+                    char_seen = true;
+                    let Some(token) = value.scalar_token().filter(|token| {
+                        !value.is_negative() && token.kind() == syntax::SyntaxKind::StringLiteral
+                    }) else {
+                        diagnostics.push(Diagnostic::invalid_symbol_argument(
+                            "char",
+                            CHAR_EXPECTED,
+                            value.origin(),
+                        ));
+                        continue;
+                    };
+                    let token_origin = SourceSpan::from_range(token.text_range());
+                    match Self::decode_string_literal(token.text(), token_origin) {
+                        Ok((decoded, _)) => {
+                            let hex = decoded
+                                .strip_prefix("0x")
+                                .or_else(|| decoded.strip_prefix("0X"))
+                                .or_else(|| decoded.strip_prefix("U+"))
+                                .or_else(|| decoded.strip_prefix("u+"))
+                                .unwrap_or(decoded.as_str());
+                            let parsed = if (1..=4).contains(&hex.len())
+                                && hex.bytes().all(|byte| byte.is_ascii_hexdigit())
+                            {
+                                u16::from_str_radix(hex, 16).ok().filter(|code| *code != 0)
+                            } else {
+                                None
+                            };
+                            if let Some(code) = parsed {
+                                char_code = Some(code);
+                            } else {
+                                diagnostics.push(Diagnostic::invalid_symbol_argument(
+                                    "char",
+                                    CHAR_EXPECTED,
+                                    value.origin(),
+                                ));
+                            }
+                        }
+                        Err(error) => diagnostics.push(error),
+                    }
+                }
+                _ => diagnostics.push(Diagnostic::unsupported_symbol_argument(name, name_span)),
+            }
+        }
+
+        if !font_seen {
+            diagnostics.push(Diagnostic::missing_symbol_argument("font", origin));
+        }
+        if !char_seen {
+            diagnostics.push(Diagnostic::missing_symbol_argument("char", origin));
+        }
+
+        if diagnostics.is_empty()
+            && let (Some(font), Some(char_code)) = (font, char_code)
+        {
+            Ok(InlineSymbol::new(font, char_code, origin))
         } else {
             Err(diagnostics)
         }
@@ -1905,7 +2210,9 @@ impl SurfaceDesugar {
                 | syntax::Inline::Field(_)
                 | syntax::Inline::Note(_)
                 | syntax::Inline::Break(_)
-                | syntax::Inline::Tab(_) => {}
+                | syntax::Inline::Tab(_)
+                | syntax::Inline::Symbol(_)
+                | syntax::Inline::Image(_) => {}
             }
         }
     }

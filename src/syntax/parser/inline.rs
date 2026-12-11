@@ -121,7 +121,9 @@ impl<'source, 'tokens> Parser<'source, 'tokens> {
             "footnote" | "endnote" => self.parse_note(),
             "br" | "page_break" | "column_break" => self.parse_inline_break(),
             "tab" => self.parse_inline_tab(),
+            "symbol" => self.parse_inline_symbol(),
             "link" => self.parse_link(),
+            "image" => self.parse_inline_image(),
             _ => self.parse_at_value_interpolation(),
         }
     }
@@ -206,6 +208,19 @@ impl<'source, 'tokens> Parser<'source, 'tokens> {
         self.finish();
     }
 
+    fn parse_inline_image(&mut self) {
+        self.start(SyntaxKind::Image);
+        self.expect(SyntaxKind::At);
+        self.expect(SyntaxKind::Identifier);
+        self.eat_horizontal_whitespace();
+        if self.at(SyntaxKind::LeftParen) {
+            self.parse_argument_list();
+        } else {
+            self.expected(SyntaxKind::LeftParen);
+        }
+        self.finish();
+    }
+
     fn parse_inline_break(&mut self) {
         self.start(SyntaxKind::InlineBreak);
         self.expect(SyntaxKind::At);
@@ -222,6 +237,19 @@ impl<'source, 'tokens> Parser<'source, 'tokens> {
         self.expect(SyntaxKind::Identifier);
         if self.at(SyntaxKind::LeftParen) {
             self.parse_argument_list();
+        }
+        self.finish();
+    }
+
+    fn parse_inline_symbol(&mut self) {
+        self.start(SyntaxKind::InlineSymbol);
+        self.expect(SyntaxKind::At);
+        self.expect(SyntaxKind::Identifier);
+        self.eat_horizontal_whitespace();
+        if self.at(SyntaxKind::LeftParen) {
+            self.parse_argument_list();
+        } else {
+            self.expected(SyntaxKind::LeftParen);
         }
         self.finish();
     }

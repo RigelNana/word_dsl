@@ -583,3 +583,286 @@ fn lsp_completes_builtins_and_string_refs_and_navigates_callables_and_enums()
     client.shutdown()?;
     Ok(())
 }
+
+#[test]
+fn lsp_supports_v029_builtin_styles_style_ref_and_section_completions() -> Result<(), Box<dyn Error>>
+{
+    let (mut client, _) = TestClient::start()?;
+    let uri = test_uri("v029_academic.wdsl");
+    let source = concat!(
+        "---\n",
+        "style word.styles.normal: paragraph { font: { size: 12pt } }\n",
+        "style word.styles.heading1: paragraph { alignment: .center }\n",
+        "style caption: paragraph { alignment: .center }\n",
+        "---\n",
+        "@document {\n",
+        "  @section(break_type: .odd_page, page_numbering: { format: .upper_roman, start: 1 }) {\n",
+        "    @header { @p[@word.style_ref(word.styles.heading1) / @word.style_ref(word.styles.heading2)] }\n",
+        "    # 第一章\n",
+        "  }\n",
+        "}\n",
+    );
+
+    client.notify::<DidOpenTextDocument>(DidOpenTextDocumentParams {
+        text_document: TextDocumentItem {
+            uri: uri.clone(),
+            language_id: "word-dsl".to_owned(),
+            version: 1,
+            text: source.to_owned(),
+        },
+    })?;
+    let diag = client.next_diagnostics()?;
+    assert!(
+        diag.diagnostics.is_empty(),
+        "unexpected diagnostics: {:#?}",
+        diag.diagnostics
+    );
+
+    // Document symbols contain both built-in overrides and custom style.
+    let symbols_resp = client.request::<DocumentSymbolRequest>(DocumentSymbolParams {
+        text_document: TextDocumentIdentifier { uri: uri.clone() },
+        work_done_progress_params: Default::default(),
+        partial_result_params: Default::default(),
+    })?;
+    let DocumentSymbolResponse::Nested(symbols) =
+        symbols_resp.expect("document symbols should be returned")
+    else {
+        panic!("expected nested DocumentSymbolResponse");
+    };
+    let names: Vec<&str> = symbols.iter().map(|s| s.name.as_str()).collect();
+    assert!(names.contains(&"word.styles.normal"));
+    assert!(names.contains(&"word.styles.heading1"));
+    assert!(names.contains(&"caption"));
+
+    // Hover + Go-to-Definition on customized `word.styles.heading1` (line 7)
+    let line7 = source.lines().nth(7).expect("line 7");
+    let h1_col = line7.find("heading1").expect("heading1") as u32 + 2;
+    let hover = client.request::<HoverRequest>(HoverParams {
+        text_document_position_params: TextDocumentPositionParams {
+            text_document: TextDocumentIdentifier { uri: uri.clone() },
+            position: Position::new(7, h1_col),
+        },
+        work_done_progress_params: Default::default(),
+    })?;
+    let HoverContents::Markup(markup) = hover.expect("hover on word.styles.heading1").contents
+    else {
+        panic!("expected markdown hover");
+    };
+    assert!(
+        markup
+            .value
+            .contains("style word.styles.heading1: paragraph")
+    );
+
+    let def = client.request::<GotoDefinition>(GotoDefinitionParams {
+        text_document_position_params: TextDocumentPositionParams {
+            text_document: TextDocumentIdentifier { uri: uri.clone() },
+            position: Position::new(7, h1_col),
+        },
+        work_done_progress_params: Default::default(),
+        partial_result_params: Default::default(),
+    })?;
+    let GotoDefinitionResponse::Scalar(loc) =
+        def.expect("goto-definition for word.styles.heading1")
+    else {
+        panic!("expected scalar Location");
+    };
+    assert_eq!(loc.range.start.line, 2);
+
+    // Hover on uncustomized built-in `word.styles.heading2` still provides documentation.
+    let h2_col = line7.find("heading2").expect("heading2") as u32 + 2;
+    let h2_hover = client.request::<HoverRequest>(HoverParams {
+        text_document_position_params: TextDocumentPositionParams {
+            text_document: TextDocumentIdentifier { uri: uri.clone() },
+            position: Position::new(7, h2_col),
+        },
+        work_done_progress_params: Default::default(),
+    })?;
+    let HoverContents::Markup(h2_markup) =
+        h2_hover.expect("hover on word.styles.heading2").contents
+    else {
+        panic!("expected markdown hover");
+    };
+    assert!(h2_markup.value.contains("word.styles.heading2"));
+
+    // Completions for `word.`, `word.styles.`, `break_type: .`, and `styles.` isolation.
+    let comp_cases = [
+        ("@word.\n", Position::new(0, 6), "style_ref", None),
+        ("@word.\n", Position::new(0, 6), "styles", None),
+        (
+            "@p[@word.style_ref(word.styles.)]\n",
+            Position::new(0, 31),
+            "heading1",
+            None,
+        ),
+        (
+            "@section(break_type: .) { @p[x] }\n",
+            Position::new(0, 22),
+            "odd_page",
+            None,
+        ),
+        (
+            concat!(
+                "---\n",
+                "style word.styles.normal: paragraph {}\n",
+                "style body: paragraph {}\n",
+                "---\n",
+                "@p(style: styles.)[x]\n",
+            ),
+            Position::new(4, 17),
+            "body",
+            Some("word.styles.normal"),
+        ),
+    ];
+
+    for (idx, (doc_text, pos, expected, forbidden)) in comp_cases.into_iter().enumerate() {
+        let comp_uri = test_uri(&format!("v029_comp_{idx}.wdsl"));
+        client.notify::<DidOpenTextDocument>(DidOpenTextDocumentParams {
+            text_document: TextDocumentItem {
+                uri: comp_uri.clone(),
+                language_id: "word-dsl".to_owned(),
+                version: 1,
+                text: doc_text.to_owned(),
+            },
+        })?;
+        let _ = client.next_diagnostics()?;
+        let resp = client.request::<Completion>(CompletionParams {
+            text_document_position: TextDocumentPositionParams {
+                text_document: TextDocumentIdentifier { uri: comp_uri },
+                position: pos,
+            },
+            work_done_progress_params: Default::default(),
+            partial_result_params: Default::default(),
+            context: None,
+        })?;
+        let CompletionResponse::Array(items) = resp.expect("completion array") else {
+            panic!("expected CompletionResponse::Array");
+        };
+        let labels: Vec<&str> = items.iter().map(|i| i.label.as_str()).collect();
+        assert!(
+            labels.contains(&expected),
+            "v029 case {idx}: expected `{expected}`, got {labels:?}"
+        );
+        if let Some(bad) = forbidden {
+            assert!(
+                !labels.contains(&bad),
+                "v029 case {idx}: must not contain `{bad}`, got {labels:?}"
+            );
+        }
+    }
+
+    client.shutdown()?;
+    Ok(())
+}
+
+#[test]
+fn lsp_supports_v030_settings_doc_grid_and_textbox_visual_completions() -> Result<(), Box<dyn Error>>
+{
+    let (mut client, _) = TestClient::start()?;
+
+    let uri = test_uri("v030_settings.wdsl");
+    let source = concat!(
+        "---\n",
+        "settings {\n",
+        "  punctuation_compression: .compress\n",
+        "  east_asia_layout: true\n",
+        "}\n",
+        "---\n",
+        "@document {\n",
+        "  @section(doc_grid: { type: .lines, line_pitch: 15.6pt }) {\n",
+        "    @p[@span(fit_width: 48pt)[日期]]\n",
+        "  }\n",
+        "}\n",
+    );
+    client.notify::<DidOpenTextDocument>(DidOpenTextDocumentParams {
+        text_document: TextDocumentItem {
+            uri: uri.clone(),
+            language_id: "word-dsl".to_owned(),
+            version: 1,
+            text: source.to_owned(),
+        },
+    })?;
+    let diag = client.next_diagnostics()?;
+    assert!(
+        diag.diagnostics.is_empty(),
+        "unexpected v030 diagnostics: {:#?}",
+        diag.diagnostics
+    );
+
+    // Hover on `settings` keyword
+    let hover = client.request::<HoverRequest>(HoverParams {
+        text_document_position_params: TextDocumentPositionParams {
+            text_document: TextDocumentIdentifier { uri: uri.clone() },
+            position: Position::new(1, 2),
+        },
+        work_done_progress_params: Default::default(),
+    })?;
+    let HoverContents::Markup(markup) = hover.expect("hover on settings").contents else {
+        panic!("expected markdown hover");
+    };
+    assert!(markup.value.contains("punctuation_compression"));
+
+    // Completions inside `settings { ... }`, `punctuation_compression: .`, `type: .`, `text_direction: .`, `vertical_alignment: .`
+    let comp_cases = [
+        ("---\n\n---\nBody\n", Position::new(1, 0), "settings"),
+        (
+            "---\nsettings {\n  \n}\n---\nBody\n",
+            Position::new(2, 2),
+            "east_asia_layout",
+        ),
+        (
+            "---\nsettings {\n  punctuation_compression: .\n}\n---\nBody\n",
+            Position::new(2, 28),
+            "compress",
+        ),
+        (
+            "@section(doc_grid: { type: . }) { @p[x] }\n",
+            Position::new(0, 28),
+            "lines",
+        ),
+        (
+            "@textbox(width: 4cm, height: 2cm, text_direction: .) { @p[x] }\n",
+            Position::new(0, 51),
+            "vertical_rotated",
+        ),
+        (
+            "@textbox(width: 4cm, height: 2cm, vertical_alignment: .) { @p[x] }\n",
+            Position::new(0, 55),
+            "top",
+        ),
+        ("@p[@sym]\n", Position::new(0, 7), "symbol"),
+    ];
+
+    for (idx, (doc_text, pos, expected)) in comp_cases.into_iter().enumerate() {
+        let comp_uri = test_uri(&format!("v030_comp_{idx}.wdsl"));
+        client.notify::<DidOpenTextDocument>(DidOpenTextDocumentParams {
+            text_document: TextDocumentItem {
+                uri: comp_uri.clone(),
+                language_id: "word-dsl".to_owned(),
+                version: 1,
+                text: doc_text.to_owned(),
+            },
+        })?;
+        let _ = client.next_diagnostics()?;
+        let resp = client.request::<Completion>(CompletionParams {
+            text_document_position: TextDocumentPositionParams {
+                text_document: TextDocumentIdentifier { uri: comp_uri },
+                position: pos,
+            },
+            work_done_progress_params: Default::default(),
+            partial_result_params: Default::default(),
+            context: None,
+        })?;
+        let CompletionResponse::Array(items) = resp.expect("completion array") else {
+            panic!("expected CompletionResponse::Array");
+        };
+        let labels: Vec<&str> = items.iter().map(|i| i.label.as_str()).collect();
+        assert!(
+            labels.contains(&expected),
+            "v030 case {idx}: expected `{expected}`, got {labels:?}"
+        );
+    }
+
+    client.shutdown()?;
+    Ok(())
+}

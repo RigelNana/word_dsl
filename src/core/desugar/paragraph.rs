@@ -535,30 +535,48 @@ impl SurfaceDesugar {
             };
             match name {
                 "start" => {
-                    start = Self::lower_paragraph_length(value, &qualified, reporter, diagnostics);
+                    start = Self::lower_signed_absolute_length(
+                        value,
+                        &qualified,
+                        reporter,
+                        diagnostics,
+                    );
                 }
                 "start_chars" => {
                     start_chars =
                         Self::lower_character_indent(value, &qualified, reporter, diagnostics);
                 }
                 "end" => {
-                    end = Self::lower_paragraph_length(value, &qualified, reporter, diagnostics)
+                    end = Self::lower_signed_absolute_length(
+                        value,
+                        &qualified,
+                        reporter,
+                        diagnostics,
+                    );
                 }
                 "end_chars" => {
                     end_chars =
                         Self::lower_character_indent(value, &qualified, reporter, diagnostics);
                 }
                 "first_line" => {
-                    first_line =
-                        Self::lower_paragraph_length(value, &qualified, reporter, diagnostics);
+                    first_line = Self::lower_nonnegative_absolute_length(
+                        value,
+                        &qualified,
+                        reporter,
+                        diagnostics,
+                    );
                 }
                 "first_line_chars" => {
                     first_line_chars =
                         Self::lower_character_indent(value, &qualified, reporter, diagnostics);
                 }
                 "hanging" => {
-                    hanging =
-                        Self::lower_paragraph_length(value, &qualified, reporter, diagnostics);
+                    hanging = Self::lower_nonnegative_absolute_length(
+                        value,
+                        &qualified,
+                        reporter,
+                        diagnostics,
+                    );
                 }
                 "hanging_chars" => {
                     hanging_chars =
@@ -568,12 +586,12 @@ impl SurfaceDesugar {
             }
         }
         for (absolute, character) in [
-            (start, start_chars),
-            (end, end_chars),
-            (first_line, first_line_chars),
-            (hanging, hanging_chars),
+            (start.is_some(), start_chars.is_some()),
+            (end.is_some(), end_chars.is_some()),
+            (first_line.is_some(), first_line_chars.is_some()),
+            (hanging.is_some(), hanging_chars.is_some()),
         ] {
-            if absolute.is_some() && character.is_some() {
+            if absolute && character {
                 diagnostics.push(reporter.invalid(
                     "indentation",
                     "an axis may use an absolute length or its character-count form, not both",
@@ -658,13 +676,15 @@ impl SurfaceDesugar {
         let Some(record) = expression.record() else {
             diagnostics.push(reporter.invalid(
                 "spacing",
-                "`{ before: <length>, after: <length>, line: { <rule>: <value> } }` or a subset",
+                "`{ before: <length>, before_lines: <decimal>, after: <length>, after_lines: <decimal>, line: { <rule>: <value> } }` or a subset",
                 origin,
             ));
             return ParagraphSpacing::default();
         };
         let mut before = None;
+        let mut before_lines = None;
         let mut after = None;
+        let mut after_lines = None;
         let mut line = None;
         let mut seen = IndexMap::<String, ()>::new();
         for field in record.arguments() {
@@ -691,16 +711,81 @@ impl SurfaceDesugar {
             };
             match name {
                 "before" => {
-                    before = Self::lower_paragraph_length(value, &qualified, reporter, diagnostics)
+                    before = Self::lower_nonnegative_absolute_length(
+                        value,
+                        &qualified,
+                        reporter,
+                        diagnostics,
+                    );
+                }
+                "before_lines" => {
+                    before_lines =
+                        Self::lower_line_unit_spacing(value, &qualified, reporter, diagnostics);
                 }
                 "after" => {
-                    after = Self::lower_paragraph_length(value, &qualified, reporter, diagnostics)
+                    after = Self::lower_nonnegative_absolute_length(
+                        value,
+                        &qualified,
+                        reporter,
+                        diagnostics,
+                    );
+                }
+                "after_lines" => {
+                    after_lines =
+                        Self::lower_line_unit_spacing(value, &qualified, reporter, diagnostics);
                 }
                 "line" => line = Self::lower_paragraph_line_spacing(value, reporter, diagnostics),
                 _ => diagnostics.push(reporter.unsupported(&qualified, field_origin)),
             }
         }
-        ParagraphSpacing::new(before, after, line)
+        ParagraphSpacing::new(before, before_lines, after, after_lines, line)
+    }
+
+    fn lower_line_unit_spacing(
+        expression: syntax::Expression,
+        name: &str,
+        reporter: DiagnosticReporter,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) -> Option<LineUnitSpacing> {
+        let origin = expression.origin();
+        let line_units = (!expression.is_negative())
+            .then(|| expression.scalar_token())
+            .flatten()
+            .filter(|token| {
+                matches!(
+                    token.kind(),
+                    syntax::SyntaxKind::IntegerLiteral | syntax::SyntaxKind::DecimalLiteral
+                )
+            })
+            .and_then(|token| {
+                let raw = token.text();
+                let (whole, fraction) = raw.split_once('.').unwrap_or((raw, ""));
+                if fraction.len() > 2 {
+                    return None;
+                }
+                let fraction_len = fraction.len();
+                let whole = whole.parse::<i64>().ok()?;
+                let fraction = if fraction.is_empty() {
+                    0
+                } else {
+                    fraction.parse::<i64>().ok()?
+                };
+                let scale = [1_i64, 10, 100][fraction_len];
+                let hundredths = whole
+                    .checked_mul(100)?
+                    .checked_add(fraction.checked_mul(100 / scale)?)?;
+                u32::try_from(hundredths)
+                    .ok()
+                    .and_then(LineUnitSpacing::new)
+            });
+        if line_units.is_none() {
+            diagnostics.push(reporter.invalid(
+                name,
+                "a nonnegative decimal with at most two fractional digits from 0 through 316.80 lines",
+                origin,
+            ));
+        }
+        line_units
     }
 
     fn lower_paragraph_line_spacing(
@@ -866,6 +951,37 @@ impl SurfaceDesugar {
             diagnostics.push(reporter.invalid(
                 name,
                 "a positive absolute length in `pt`, `mm`, `cm`, or `in`",
+                expression.origin(),
+            ));
+        }
+        length
+    }
+
+    pub(super) fn lower_signed_absolute_length(
+        expression: syntax::Expression,
+        name: &str,
+        reporter: DiagnosticReporter,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) -> Option<SignedLength> {
+        let negative = expression.is_negative();
+        let length = expression
+            .scalar_token()
+            .filter(|token| token.kind() == syntax::SyntaxKind::LengthLiteral)
+            .and_then(|token| {
+                let (number, unit) = Self::split_absolute_length(token.text())?;
+                let (numerator, denominator) = Self::parse_nonnegative_decimal(number)?;
+                let twips = Self::length_to_nonnegative_twips(numerator, denominator, unit)?;
+                (twips <= 31_680).then(|| {
+                    SignedLength::new(
+                        negative && twips > 0,
+                        Length::new(numerator, denominator, unit),
+                    )
+                })
+            });
+        if length.is_none() {
+            diagnostics.push(reporter.invalid(
+                name,
+                "a signed absolute length in `pt`, `mm`, `cm`, or `in` from -31680 through 31680 twips",
                 expression.origin(),
             ));
         }

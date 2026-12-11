@@ -1,6 +1,6 @@
 use super::{
-    Bookmark, CharacterStyleId, CharacterStyleProperties, CommentRange, HirBookmarkId,
-    InlineContentControl, InlineFieldIntent, NoteReference, RevisionRange,
+    Bookmark, CharacterStyleId, CharacterStyleProperties, CommentRange, HirAssetId, HirBookmarkId,
+    ImageSizeSpec, InlineContentControl, InlineFieldIntent, NoteReference, RevisionRange,
 };
 use crate::source::{SourceSpan, TextProvenance};
 
@@ -63,7 +63,56 @@ pub(crate) enum Inline {
     Tab {
         origin: SourceSpan,
     },
+    Symbol(InlineSymbol),
     Link(Hyperlink),
+    Image(InlineFigure),
+}
+
+pub(crate) struct InlineSymbol {
+    font: TextFragment,
+    char_code: u16,
+    origin: SourceSpan,
+}
+
+impl InlineSymbol {
+    pub(crate) const fn new(font: TextFragment, char_code: u16, origin: SourceSpan) -> Self {
+        Self {
+            font,
+            char_code,
+            origin,
+        }
+    }
+
+    pub(crate) fn into_parts(self) -> (TextFragment, u16, SourceSpan) {
+        (self.font, self.char_code, self.origin)
+    }
+}
+
+pub(crate) struct InlineFigure {
+    asset: HirAssetId,
+    size: ImageSizeSpec,
+    alt_text: TextFragment,
+    origin: SourceSpan,
+}
+
+impl InlineFigure {
+    pub(crate) const fn new(
+        asset: HirAssetId,
+        size: ImageSizeSpec,
+        alt_text: TextFragment,
+        origin: SourceSpan,
+    ) -> Self {
+        Self {
+            asset,
+            size,
+            alt_text,
+            origin,
+        }
+    }
+
+    pub(crate) fn into_parts(self) -> (HirAssetId, ImageSizeSpec, TextFragment, SourceSpan) {
+        (self.asset, self.size, self.alt_text, self.origin)
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

@@ -1,21 +1,27 @@
 use crate::diagnostic::Diagnostic;
 use crate::lir::{
     DocumentBlock, Emu, EmuSize, HeaderFooterHandle, HeaderFooterReference, HeaderFooterSlot,
-    WordBodyMargins, WordHorizontalRelativeTo, WordTextbox, WordTextboxWrap,
+    RgbColor, WordBodyMargins, WordHorizontalRelativeTo, WordTextbox, WordTextboxBorder,
+    WordTextboxFill, WordTextboxTextDirection, WordTextboxVerticalAlignment, WordTextboxWrap,
     WordVerticalRelativeTo, WordWrapMargins,
 };
 use crate::mir;
 
 use super::MirLower;
 
+#[derive(Clone, Copy)]
+pub(super) struct StoryLowerRefs<'a> {
+    pub(super) note_references: &'a [crate::lir::NoteReference],
+    pub(super) bookmarks: &'a [crate::lir::WordBookmark],
+    pub(super) comments: &'a [crate::lir::WordCommentId],
+    pub(super) revisions: &'a [crate::lir::WordRevision],
+    pub(super) paragraph_style_names: &'a [String],
+}
+
 impl MirLower {
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn lower_story_blocks(
         blocks: Vec<mir::Block>,
-        note_references: &[crate::lir::NoteReference],
-        bookmarks: &[crate::lir::WordBookmark],
-        comments: &[crate::lir::WordCommentId],
-        revisions: &[crate::lir::WordRevision],
+        refs: StoryLowerRefs<'_>,
         stories: &mut [Option<mir::Story>],
         next_drawing_id: &mut u32,
         diagnostics: &mut Vec<Diagnostic>,
@@ -26,20 +32,15 @@ impl MirLower {
                 mir::Block::Paragraph(paragraph) => {
                     lowered.push(DocumentBlock::Paragraph(Self::lower_paragraph(
                         paragraph,
-                        note_references,
-                        bookmarks,
-                        comments,
-                        revisions,
+                        refs,
+                        next_drawing_id,
                         diagnostics,
                     )));
                 }
                 mir::Block::Table(table) => {
                     lowered.push(DocumentBlock::Table(Self::lower_table(
                         table,
-                        note_references,
-                        bookmarks,
-                        comments,
-                        revisions,
+                        refs,
                         stories,
                         next_drawing_id,
                         diagnostics,
@@ -56,16 +57,9 @@ impl MirLower {
                     }
                 }
                 mir::Block::Textbox(textbox) => {
-                    if let Some(textbox) = Self::lower_textbox(
-                        textbox,
-                        note_references,
-                        bookmarks,
-                        comments,
-                        revisions,
-                        stories,
-                        next_drawing_id,
-                        diagnostics,
-                    ) {
+                    if let Some(textbox) =
+                        Self::lower_textbox(textbox, refs, stories, next_drawing_id, diagnostics)
+                    {
                         lowered.push(DocumentBlock::Textbox(textbox));
                     }
                 }
@@ -76,10 +70,7 @@ impl MirLower {
                             Self::lower_content_control_properties(properties),
                             Self::lower_story_blocks(
                                 blocks,
-                                note_references,
-                                bookmarks,
-                                comments,
-                                revisions,
+                                refs,
                                 stories,
                                 next_drawing_id,
                                 diagnostics,
@@ -93,13 +84,9 @@ impl MirLower {
         lowered
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn lower_textbox(
         textbox: mir::Textbox,
-        note_references: &[crate::lir::NoteReference],
-        bookmarks: &[crate::lir::WordBookmark],
-        comments: &[crate::lir::WordCommentId],
-        revisions: &[crate::lir::WordRevision],
+        refs: StoryLowerRefs<'_>,
         stories: &mut [Option<mir::Story>],
         next_drawing_id: &mut u32,
         diagnostics: &mut Vec<Diagnostic>,
@@ -117,6 +104,10 @@ impl MirLower {
             wrap,
             margins,
             wrap_margins,
+            text_direction,
+            vertical_alignment,
+            fill,
+            border,
             z_index,
             allow_overlap,
             lock_anchor,
@@ -132,16 +123,7 @@ impl MirLower {
             .expect("each MIR textbox story must have exactly one owner")
             .into_parts();
         debug_assert_eq!(story_kind, mir::StoryKind::TextBox);
-        let blocks = Self::lower_story_blocks(
-            blocks,
-            note_references,
-            bookmarks,
-            comments,
-            revisions,
-            stories,
-            next_drawing_id,
-            diagnostics,
-        );
+        let blocks = Self::lower_story_blocks(blocks, refs, stories, next_drawing_id, diagnostics);
         let (width, height) = extent.into_parts();
         let lower_emu = |value: mir::Emu| Emu::from_validated(value.value());
         let name = match name {
@@ -197,6 +179,32 @@ impl MirLower {
             wrap,
             wrap_margins,
             body_margins,
+            text_direction.map(|value| match value {
+                mir::WordTextboxTextDirection::Horizontal => WordTextboxTextDirection::Horizontal,
+                mir::WordTextboxTextDirection::VerticalRotated => {
+                    WordTextboxTextDirection::VerticalRotated
+                }
+                mir::WordTextboxTextDirection::Vertical => WordTextboxTextDirection::Vertical,
+                mir::WordTextboxTextDirection::BottomToTop => WordTextboxTextDirection::BottomToTop,
+            }),
+            vertical_alignment.map(|value| match value {
+                mir::WordTextboxVerticalAlignment::Top => WordTextboxVerticalAlignment::Top,
+                mir::WordTextboxVerticalAlignment::Center => WordTextboxVerticalAlignment::Center,
+                mir::WordTextboxVerticalAlignment::Bottom => WordTextboxVerticalAlignment::Bottom,
+            }),
+            match fill {
+                mir::WordTextboxFill::None => WordTextboxFill::None,
+                mir::WordTextboxFill::Solid(color) => {
+                    WordTextboxFill::Solid(RgbColor::from_validated(color.value()))
+                }
+            },
+            match border {
+                mir::WordTextboxBorder::None => WordTextboxBorder::None,
+                mir::WordTextboxBorder::Solid { color, width } => WordTextboxBorder::Solid {
+                    color: RgbColor::from_validated(color.value()),
+                    width: lower_emu(width),
+                },
+            },
             lock_position,
             lock_size,
             blocks,

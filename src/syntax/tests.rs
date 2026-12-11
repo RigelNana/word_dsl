@@ -268,7 +268,9 @@ fn field_surface_is_lossless_and_exposes_typed_calls_and_ranges() {
             | Inline::ContentControl(_)
             | Inline::Break(_)
             | Inline::Tab(_)
-            | Inline::Link(_) => None,
+            | Inline::Symbol(_)
+            | Inline::Link(_)
+            | Inline::Image(_) => None,
         })
         .collect();
     assert_eq!(fields.len(), 2);
@@ -389,7 +391,9 @@ fn inline_note_surface_is_lossless_and_exposes_typed_kind_and_blocks() {
             | Inline::ContentControl(_)
             | Inline::Break(_)
             | Inline::Tab(_)
-            | Inline::Link(_) => None,
+            | Inline::Symbol(_)
+            | Inline::Link(_)
+            | Inline::Image(_) => None,
         })
         .expect("paragraph contains a typed note");
     assert_eq!(note.kind_token().expect("note kind").text(), "footnote");
@@ -437,7 +441,9 @@ fn inline_comment_surface_is_lossless_and_exposes_arguments_anchor_and_body() {
             | Inline::ContentControl(_)
             | Inline::Break(_)
             | Inline::Tab(_)
-            | Inline::Link(_) => None,
+            | Inline::Symbol(_)
+            | Inline::Link(_)
+            | Inline::Image(_) => None,
         })
         .expect("paragraph contains a typed comment");
     let arguments: Vec<_> = comment.arguments().collect();
@@ -1115,4 +1121,148 @@ fn numbering_declarations_nested_lists_and_block_items_are_lossless_and_typed() 
     assert_eq!(count(SyntaxKind::NumberingProperty), 2);
     assert_eq!(count(SyntaxKind::List), 5);
     assert_eq!(count(SyntaxKind::ListItem), 5);
+}
+
+#[test]
+fn consecutive_at_interpolations_do_not_suppress_while_emails_stay_literal() {
+    let source = concat!(
+        "---\n",
+        "params { a: string, b: string }\n",
+        "let x = \"X\"\n",
+        "let y = \"Y\"\n",
+        "---\n",
+        "@params.a@params.b and @x@y contact alice@example.com.\n",
+        "@p[@params.a@params.b / @x@y / bob@example.org]\n",
+    );
+    let parse = Parse::new(source);
+    assert!(parse.diagnostics().is_empty(), "{:#?}", parse.diagnostics());
+    assert_eq!(parse.syntax().text().to_string(), source);
+
+    let value_interpolations: Vec<String> = parse
+        .syntax()
+        .descendants()
+        .filter(|node| node.kind() == SyntaxKind::ValueInterpolation)
+        .map(|node| node.text().to_string())
+        .collect();
+    assert_eq!(
+        value_interpolations,
+        vec![
+            "@params.a",
+            "@params.b",
+            "@x",
+            "@y",
+            "@params.a",
+            "@params.b",
+            "@x",
+            "@y",
+        ]
+    );
+}
+
+#[test]
+fn builtin_style_declarations_and_inline_images_are_lossless_and_typed() {
+    let source = concat!(
+        "---\n",
+        "style word.styles.normal: paragraph { font: { size: 12pt } }\n",
+        "style word.styles.heading1: paragraph { alignment: .center }\n",
+        "style custom: paragraph { alignment: .left }\n",
+        "---\n",
+        "@image(source: \"fig.png\", size: { width: 10cm }, alt: \"block\", alignment: .center, keep_with_next: true)\n",
+        "Prefix @image(source: \"icon.png\", size: { height: 12pt }, alt: \"inline\") suffix.\n",
+        "@image(source: \"lead.png\", size: { width: 12pt }, alt: \"lead\") followed by prose.\n",
+        "@p[Inside @image(source: \"p.png\", size: { width: 10pt }, alt: \"in-p\") and @word.style_ref(word.styles.heading1, number: true)]\n",
+    );
+    let parse = Parse::new(source);
+    assert!(parse.diagnostics().is_empty(), "{:#?}", parse.diagnostics());
+    assert_eq!(parse.syntax().text().to_string(), source);
+
+    let styles: Vec<_> = parse.styles().collect();
+    assert_eq!(styles.len(), 3);
+    assert!(styles[0].name().is_none());
+    assert_eq!(
+        styles[0].qualified_name().map(|(name, _)| name),
+        Some("word.styles.normal".to_owned())
+    );
+    assert_eq!(
+        styles[0].kind_token().map(|tok| tok.text().to_owned()),
+        Some("paragraph".to_owned())
+    );
+    assert_eq!(
+        styles[1].qualified_name().map(|(name, _)| name),
+        Some("word.styles.heading1".to_owned())
+    );
+    assert_eq!(
+        styles[2].name().map(|tok| tok.text().to_owned()),
+        Some("custom".to_owned())
+    );
+
+    let document = parse.document().expect("valid source has document");
+    let blocks: Vec<_> = document.blocks().collect();
+    assert_eq!(blocks.len(), 3);
+    assert!(matches!(blocks[0], Block::Image(_)));
+    assert!(matches!(blocks[1], Block::Prose(_)));
+    assert!(matches!(blocks[2], Block::Paragraph(_)));
+}
+
+#[test]
+fn settings_preamble_declaration_is_lossless_and_typed() {
+    let source = concat!(
+        "---\n",
+        "settings {\n",
+        "  punctuation_compression: .compress\n",
+        "  punctuation_kerning: false\n",
+        "  east_asia_layout: true\n",
+        "  default_tab_stop: 21pt\n",
+        "  latin_language: \"en-US\"\n",
+        "  east_asia_language: \"zh-CN\"\n",
+        "}\n",
+        "---\n",
+        "Body\n",
+    );
+    let parse = Parse::new(source);
+    assert!(parse.diagnostics().is_empty(), "{:#?}", parse.diagnostics());
+    assert_eq!(parse.syntax().text().to_string(), source);
+
+    let settings: Vec<_> = parse.settings().collect();
+    assert_eq!(settings.len(), 1);
+    let names: Vec<String> = settings[0]
+        .properties()
+        .filter_map(|prop| prop.name().map(|tok| tok.text().to_owned()))
+        .collect();
+    assert_eq!(
+        names,
+        vec![
+            "punctuation_compression",
+            "punctuation_kerning",
+            "east_asia_layout",
+            "default_tab_stop",
+            "latin_language",
+            "east_asia_language",
+        ]
+    );
+}
+
+#[test]
+fn inline_symbol_is_lossless_and_typed() {
+    let source = concat!(
+        "@symbol(font: \"Wingdings 2\", char: \"F052\") Leading prose\n",
+        "\n",
+        "@p[本论文（@symbol(font: \"Wingdings 2\", char: \"F052\")在授予学位后即可）]\n",
+    );
+    let parse = Parse::new(source);
+    assert!(parse.diagnostics().is_empty(), "{:#?}", parse.diagnostics());
+    assert_eq!(parse.syntax().text().to_string(), source);
+
+    let symbol_count = parse
+        .syntax()
+        .descendants()
+        .filter(|node| node.kind() == SyntaxKind::InlineSymbol)
+        .count();
+    assert_eq!(symbol_count, 2);
+
+    let document = parse.document().expect("valid source has document");
+    let blocks: Vec<_> = document.blocks().collect();
+    assert_eq!(blocks.len(), 2);
+    assert!(matches!(blocks[0], Block::Prose(_)));
+    assert!(matches!(blocks[1], Block::Paragraph(_)));
 }

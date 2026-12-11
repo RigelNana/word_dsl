@@ -1,6 +1,13 @@
 use crate::source::SourceSpan;
 
-use super::{MirBookmarkId, Run};
+use super::{MirBookmarkId, Run, WordParagraphStyleId};
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum WordStyleRefTarget {
+    Normal,
+    Heading(u8),
+    Custom(WordParagraphStyleId),
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum FieldInstruction {
@@ -9,6 +16,10 @@ pub(crate) enum FieldInstruction {
     TableOfContents(TocOptions),
     Reference(MirBookmarkId),
     PageReference(MirBookmarkId),
+    StyleReference {
+        target: WordStyleRefTarget,
+        include_number: bool,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -86,6 +97,21 @@ impl WordFieldPlan {
     pub(crate) const fn page_reference(bookmark: MirBookmarkId, origin: SourceSpan) -> Self {
         Self::new(
             FieldInstruction::PageReference(bookmark),
+            FieldRepresentation::Simple,
+            origin,
+        )
+    }
+
+    pub(crate) const fn style_reference(
+        target: WordStyleRefTarget,
+        include_number: bool,
+        origin: SourceSpan,
+    ) -> Self {
+        Self::new(
+            FieldInstruction::StyleReference {
+                target,
+                include_number,
+            },
             FieldRepresentation::Simple,
             origin,
         )

@@ -149,7 +149,39 @@ impl CompletionEngine {
                     "word.page_ref(bookmark, hyperlink: true)",
                     Some("Page number reference to a bookmark (`PAGEREF`)."),
                 ),
+                Self::item(
+                    "style_ref",
+                    CompletionItemKind::FUNCTION,
+                    "word.style_ref(word.styles.heading1, number: false)",
+                    Some("Running header/footer style reference field (`STYLEREF`)."),
+                ),
+                Self::item(
+                    "styles",
+                    CompletionItemKind::MODULE,
+                    "word.styles.*",
+                    Some("Built-in Word paragraph styles (`normal`, `heading1`..`heading9`)."),
+                ),
             ],
+            "word.styles" => [
+                ("normal", "Built-in Normal paragraph style"),
+                ("heading1", "Built-in Heading 1 paragraph style"),
+                ("heading2", "Built-in Heading 2 paragraph style"),
+                ("heading3", "Built-in Heading 3 paragraph style"),
+                ("heading4", "Built-in Heading 4 paragraph style"),
+                ("heading5", "Built-in Heading 5 paragraph style"),
+                ("heading6", "Built-in Heading 6 paragraph style"),
+                ("heading7", "Built-in Heading 7 paragraph style"),
+                ("heading8", "Built-in Heading 8 paragraph style"),
+                ("heading9", "Built-in Heading 9 paragraph style"),
+            ]
+            .into_iter()
+            .map(|(name, desc)| {
+                let doc = index
+                    .find_builtin_style(name)
+                    .map_or_else(|| desc.to_owned(), |entry| entry.documentation.clone());
+                Self::item(name, CompletionItemKind::STRUCT, desc, Some(&doc))
+            })
+            .collect(),
             "sdt" => [
                 ("rich_text", "Rich text content control"),
                 ("plain_text", "Plain text content control"),
@@ -338,7 +370,8 @@ impl CompletionEngine {
                 "ideograph_zodiac",
                 "none",
             ],
-            Some("alignment" | "align") => &["left", "center", "right", "justify"],
+            Some("alignment" | "align") => &["left", "center", "right", "justified", "distributed"],
+            Some("break_type") => &["next_page", "continuous", "even_page", "odd_page"],
             Some("suffix") => &["tab", "space", "nothing"],
             Some("kind") => &[
                 "unordered",
@@ -365,8 +398,19 @@ impl CompletionEngine {
                 "behind",
                 "in_front",
             ],
-            Some("vertical_align") => &["top", "center", "bottom"],
-            Some("restart") => &["continuous", "each_section", "each_page"],
+            Some("vertical_align" | "vertical_alignment") => &["top", "center", "bottom"],
+            Some("restart") => &["continuous", "page", "section"],
+            Some("punctuation_compression") => &["none", "compress", "compress_and_kana"],
+            Some("type") => &["default", "lines", "lines_and_chars", "snap_to_chars"],
+            Some("text_direction") => &[
+                "horizontal",
+                "vertical_rotated",
+                "vertical",
+                "bottom_to_top",
+                "horizontal_rotated",
+                "vertical_left_to_right_rotated",
+            ],
+            Some("fill" | "border") => &["none"],
             _ => &[],
         };
 
@@ -406,9 +450,9 @@ impl CompletionEngine {
     fn complete_at_directives(index: &DocumentIndex) -> Vec<CompletionItem> {
         let mut items: Vec<CompletionItem> = [
             ("document", "Explicit document root block (`@document { ... }`)"),
-            ("section", "Page-setup section (`@section(size: .a4) { ... }`)"),
-            ("header", "Section header region (`@header(kind: .default) { ... }`)"),
-            ("footer", "Section footer region (`@footer(kind: .default) { ... }`)"),
+            ("section", "Page-setup section (`@section(page: ..., doc_grid: ..., break_type: .odd_page, page_numbering: ...) { ... }`)"),
+            ("header", "Section header region (`@header(kind: .default) { ... }`; empty `{}` clears inheritance)"),
+            ("footer", "Section footer region (`@footer(kind: .default) { ... }`; empty `{}` clears inheritance)"),
             ("p", "Explicit styled paragraph (`@p(style: styles.body)[...]`)"),
             ("heading", "Explicit heading (`@heading(1)[...]`)"),
             ("list", "Explicit list (`@list(kind: .ordered, numbering: numbering.legal) { ... }`)"),
@@ -417,14 +461,15 @@ impl CompletionEngine {
             ("thead", "Repeating table header row (`@thead { ... }`)"),
             ("row", "Table row (`@row { ... }`)"),
             ("cell", "Table cell (`@cell[...]` or `@cell { ... }`)"),
-            ("image", "Embedded image (`@image(src: \"...\", width: 8cm, alt: \"...\")`)"),
-            ("textbox", "Positioned textbox (`@textbox(...) { ... }`)"),
+            ("image", "Block or inline raster image (`@image(source: \"...\", size: { width: 8cm }, alt: \"...\")`)"),
+            ("textbox", "Positioned textbox (`@textbox(width: ..., height: ..., text_direction: .vertical_rotated, fill: #FFFFFF, border: { width: 0.75pt, color: #000000 }) { ... }`)"),
             ("page_break", "Explicit page break (`@page_break`)"),
             ("column_break", "Explicit column break (`@column_break`)"),
             ("br", "Inline line break (`@br` or `@br(clear: .all)`)"),
             ("tab", "Inline tab stop (`@tab`)"),
+            ("symbol", "Inline symbol glyph (`@symbol(font: \"Wingdings 2\", char: \"F052\")`)"),
             ("link", "External or bookmark hyperlink (`@link(url: \"...\")[...]` / `@link(bookmark: \"...\")[...]`)"),
-            ("span", "Inline character style span (`@span(style: styles.code)[...]`)"),
+            ("span", "Inline character style or direct formatting span (`@span(style: styles.code, fit_width: 48pt)[...]`)"),
             ("bookmark", "Named bookmark (`@bookmark(\"id\")[...]`)"),
             ("comment", "Word review comment (`@comment(author: \"...\")[...]{ ... }`)"),
             ("ins", "Tracked insertion (`@ins(author: \"...\")[...]`)"),
@@ -436,6 +481,7 @@ impl CompletionEngine {
             ("word.toc", "Table of contents block (`@word.toc(levels: 1..=3)`)"),
             ("word.ref", "Bookmark cross-reference (`@word.ref(\"id\")`)"),
             ("word.page_ref", "Bookmark page reference (`@word.page_ref(\"id\")`)"),
+            ("word.style_ref", "Running style reference field (`@word.style_ref(word.styles.heading1)`)"),
             ("sdt.rich_text", "Rich text content control"),
             ("sdt.plain_text", "Plain text content control"),
             ("sdt.date", "Date picker content control"),
@@ -482,6 +528,7 @@ impl CompletionEngine {
             matches!(
                 ancestor.kind(),
                 SyntaxKind::Metadata
+                    | SyntaxKind::Settings
                     | SyntaxKind::Theme
                     | SyntaxKind::Style
                     | SyntaxKind::Numbering
@@ -504,6 +551,32 @@ impl CompletionEngine {
                 ("created", "Creation timestamp (RFC 3339)"),
                 ("modified", "Modification timestamp (RFC 3339)"),
             ]),
+            Some(SyntaxKind::Settings) => Self::property_items(&[
+                (
+                    "punctuation_compression",
+                    "East Asian punctuation compression (`.none`, `.compress`, `.compress_and_kana`)",
+                ),
+                (
+                    "punctuation_kerning",
+                    "Enable or disable punctuation kerning (`true` / `false`)",
+                ),
+                (
+                    "east_asia_layout",
+                    "Enable Word East Asian typography layout & compatibility mode 15 (`true` / `false`)",
+                ),
+                (
+                    "default_tab_stop",
+                    "Document default tab stop interval (e.g. `21pt`)",
+                ),
+                (
+                    "latin_language",
+                    "Default Latin BCP 47 language tag (e.g. `\"en-US\"`)",
+                ),
+                (
+                    "east_asia_language",
+                    "Default East Asian BCP 47 language tag (e.g. `\"zh-CN\"`)",
+                ),
+            ]),
             Some(SyntaxKind::Theme) => Self::property_items(&[
                 ("primary", "Primary theme color (#RRGGBB)"),
                 ("accent", "Accent theme color (#RRGGBB)"),
@@ -523,7 +596,7 @@ impl CompletionEngine {
                 ("color", "Text color (`#RRGGBB` or `theme.primary`)"),
                 (
                     "alignment",
-                    "Paragraph alignment (`.left`, `.center`, `.right`, `.justify`)",
+                    "Paragraph alignment (`.left`, `.center`, `.right`, `.justified`, `.distributed`)",
                 ),
                 ("direction", "Paragraph bidi direction (`.ltr` / `.rtl`)"),
                 ("text_direction", "Vertical / horizontal text direction"),
@@ -534,7 +607,7 @@ impl CompletionEngine {
                 ),
                 (
                     "spacing",
-                    "Paragraph spacing record (`{ before, after, line }`)",
+                    "Paragraph spacing record (`{ before, before_lines, after, after_lines, line }`)",
                 ),
                 (
                     "keep_with_next",
@@ -577,10 +650,14 @@ impl CompletionEngine {
             _ => {
                 let mut items = Self::property_items(&[
                     ("metadata", "Document metadata block"),
+                    (
+                        "settings",
+                        "Document typography & compatibility settings block (`settings { ... }`)",
+                    ),
                     ("theme", "Theme colors and fonts block"),
                     (
                         "style",
-                        "Named paragraph or character style (`style name: paragraph { ... }`)",
+                        "Named or built-in style (`style name: paragraph { ... }` / `style word.styles.normal: paragraph { ... }`)",
                     ),
                     (
                         "numbering",

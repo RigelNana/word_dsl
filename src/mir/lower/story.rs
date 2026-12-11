@@ -5,7 +5,8 @@ use crate::hir;
 
 use super::{FlowLowerContext, HirLower};
 use crate::mir::{
-    HeaderFooterSlot, ImageResourceId, NumberingCatalog, Story, StoryArena, StoryKind,
+    HeaderFooterSlot, ImageResourceId, NumberingCatalog, PixelDimensions, Story, StoryArena,
+    StoryKind,
 };
 
 impl HirLower {
@@ -16,11 +17,12 @@ impl HirLower {
         expected_slot: hir::HeaderFooterSlot,
         regions: &mut [Option<hir::Region>],
         flows: &mut [Option<hir::Flow>],
-        resource_by_asset: &[Option<ImageResourceId>],
+        resource_by_asset: &[Option<(ImageResourceId, PixelDimensions)>],
         includes_headings: &mut bool,
         hir_numberings: &hir::NumberingCatalog,
         numbering: &mut NumberingCatalog,
         stories: &mut StoryArena,
+        next_fit_text_id: &mut u32,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Option<Story> {
         let hir::RegionBinding::Owned(region) = binding else {
@@ -45,6 +47,7 @@ impl HirLower {
             story_lists: &mut region_lists,
             flows,
             stories,
+            next_fit_text_id,
             diagnostics,
         };
         let blocks = Self::lower_flow(blocks, &mut context, None);

@@ -30,17 +30,22 @@ pub(crate) use content_control::{
 };
 pub(crate) use document::{
     Block, Document, DocumentParts, Paragraph, ParagraphProperties, Section, SectionBreakKind,
-    SectionPropertiesPlan, Twips, WordColumnPlan, WordLineNumberCountBy, WordLineNumberRestart,
-    WordLineNumberStart, WordLineNumberingPlan, WordOutlineLevel, WordPageMargins,
-    WordPageOrientation, WordPagePlan, WordPageSize,
+    SectionPropertiesPlan, Twips, WordColumnPlan, WordDocumentGrid, WordDocumentGridType,
+    WordLineNumberCountBy, WordLineNumberRestart, WordLineNumberStart, WordLineNumberingPlan,
+    WordOutlineLevel, WordPageMargins, WordPageNumberFormat, WordPageNumberStart,
+    WordPageNumberingPlan, WordPageOrientation, WordPagePlan, WordPageSize,
 };
-pub(crate) use field::{FieldInstruction, FieldRepresentation, TocOptions, WordFieldPlan};
+pub(crate) use field::{
+    FieldInstruction, FieldRepresentation, TocOptions, WordFieldPlan, WordStyleRefTarget,
+};
 pub(crate) use image::{
     AlternativeText, DrawingParagraph, Emu, EmuSize, ImageFormat, ImageResourceCatalog,
-    ImageResourceId,
+    ImageResourceId, InlineDrawing, PixelDimensions, WordImageAlignment,
 };
 pub(crate) use lower::HirLower;
-pub(crate) use metadata::{CorePropertiesPlan, LanguageTag, PropertyText};
+pub(crate) use metadata::{
+    CorePropertiesPlan, LanguageTag, PropertyText, WordDocumentSettings, WordPunctuationCompression,
+};
 pub(crate) use note::{MirNoteId, Note, NoteCatalog, NoteKind, NoteReference};
 pub(crate) use numbering::{
     HeadingNumberingBinding, NumberingCatalog, NumberingDefinitionId, NumberingInstanceId,
@@ -56,17 +61,18 @@ pub(crate) use paragraph::{
     WordTabAlignment, WordTabLeader, WordTabStop, WordTextAlignment, WordTextDirection,
 };
 pub(crate) use revision::{MirRevisionId, Revision, RevisionCatalog, RevisionKind};
-pub(crate) use run::{Run, RunContent, RunProperties, WordBreakClear, WordBreakKind};
+pub(crate) use run::{Run, RunContent, RunProperties, WordBreakClear, WordBreakKind, WordSymbol};
 pub(crate) use story::{
     HeaderFooterReferences, HeaderFooterSlot, Story, StoryArena, StoryBinding, StoryId, StoryKind,
 };
 pub(crate) use style::{
     BuiltinParagraphStyle, ParagraphStyleReference, WordBaselineOffset, WordBaselinePosition,
-    WordCharSpacing, WordCharacterStyle, WordCharacterStyleId, WordCharacterStyleProperties,
-    WordColor, WordColorIntent, WordEmphasisMark, WordFontFamilyIntent, WordFontFamilyPlan,
-    WordFontScalePercent, WordFontSize, WordHighlightColor, WordKerning, WordParagraphAlignment,
-    WordParagraphStyle, WordParagraphStyleBase, WordParagraphStyleId, WordParagraphStyleProperties,
-    WordStyleCatalog, WordStyleFont, WordTheme, WordUnderlineColor, WordUnderlineStyle,
+    WordBuiltinParagraphStyleOverride, WordCharSpacing, WordCharacterStyle, WordCharacterStyleId,
+    WordCharacterStyleProperties, WordColor, WordColorIntent, WordEmphasisMark, WordFitText,
+    WordFontFamilyIntent, WordFontFamilyPlan, WordFontScalePercent, WordFontSize,
+    WordHighlightColor, WordKerning, WordParagraphAlignment, WordParagraphStyle,
+    WordParagraphStyleBase, WordParagraphStyleId, WordParagraphStyleProperties, WordStyleCatalog,
+    WordStyleFont, WordTheme, WordUnderlineColor, WordUnderlineStyle,
 };
 pub(crate) use table::{
     CellOccupancy, PercentFiftieths, Table, TableCell, TableCellId, TableGrid, TableRow,
@@ -75,5 +81,7 @@ pub(crate) use table::{
     WordTableLayout, WordTableRowFormat, WordTableRowHeight, WordTableWidth, WordVerticalMerge,
 };
 pub(crate) use textbox::{
-    Textbox, WordHorizontalRelativeTo, WordTextboxMargins, WordTextboxWrap, WordVerticalRelativeTo,
+    Textbox, WordHorizontalRelativeTo, WordTextboxBorder, WordTextboxFill, WordTextboxMargins,
+    WordTextboxTextDirection, WordTextboxVerticalAlignment, WordTextboxWrap,
+    WordVerticalRelativeTo,
 };

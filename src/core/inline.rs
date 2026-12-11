@@ -1,6 +1,6 @@
 use super::{
     Bookmark, BookmarkName, CharacterStyleId, CharacterStyleProperties, CommentRange,
-    InlineContentControl, InlineFieldIntent, NoteReference, RevisionRange,
+    ImageSizeSpec, InlineContentControl, InlineFieldIntent, NoteReference, RevisionRange,
 };
 use crate::source::{SourceSpan, TextProvenance};
 
@@ -88,7 +88,67 @@ pub(crate) enum Inline {
     Tab {
         origin: SourceSpan,
     },
+    Symbol(InlineSymbol),
     Link(Hyperlink),
+    Image(InlineImage),
+}
+
+pub(crate) struct InlineSymbol {
+    font: TextFragment,
+    char_code: u16,
+    origin: SourceSpan,
+}
+
+impl InlineSymbol {
+    pub(crate) const fn new(font: TextFragment, char_code: u16, origin: SourceSpan) -> Self {
+        Self {
+            font,
+            char_code,
+            origin,
+        }
+    }
+
+    pub(crate) fn into_parts(self) -> (TextFragment, u16, SourceSpan) {
+        (self.font, self.char_code, self.origin)
+    }
+}
+
+pub(crate) struct InlineImage {
+    source: String,
+    source_origin: SourceSpan,
+    size: ImageSizeSpec,
+    alt_text: TextFragment,
+    origin: SourceSpan,
+}
+
+impl InlineImage {
+    pub(crate) const fn new(
+        source: String,
+        source_origin: SourceSpan,
+        size: ImageSizeSpec,
+        alt_text: TextFragment,
+        origin: SourceSpan,
+    ) -> Self {
+        Self {
+            source,
+            source_origin,
+            size,
+            alt_text,
+            origin,
+        }
+    }
+
+    pub(crate) fn into_parts(
+        self,
+    ) -> (String, SourceSpan, ImageSizeSpec, TextFragment, SourceSpan) {
+        (
+            self.source,
+            self.source_origin,
+            self.size,
+            self.alt_text,
+            self.origin,
+        )
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

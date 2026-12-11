@@ -45,6 +45,50 @@ impl MetadataProperty {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct Settings {
+    syntax: SyntaxNode,
+}
+
+impl Settings {
+    pub(crate) fn cast(syntax: SyntaxNode) -> Option<Self> {
+        (syntax.kind() == SyntaxKind::Settings).then_some(Self { syntax })
+    }
+
+    pub(crate) fn properties(&self) -> impl Iterator<Item = SettingsProperty> + '_ {
+        self.syntax.children().filter_map(SettingsProperty::cast)
+    }
+
+    pub(crate) fn origin(&self) -> SourceSpan {
+        SourceSpan::from_range(self.syntax.text_range())
+    }
+}
+
+pub(crate) struct SettingsProperty {
+    syntax: SyntaxNode,
+}
+
+impl SettingsProperty {
+    pub(crate) fn cast(syntax: SyntaxNode) -> Option<Self> {
+        (syntax.kind() == SyntaxKind::SettingsProperty).then_some(Self { syntax })
+    }
+
+    pub(crate) fn name(&self) -> Option<SyntaxToken> {
+        self.syntax
+            .children_with_tokens()
+            .filter_map(|element| element.into_token())
+            .find(|token| token.kind() == SyntaxKind::Identifier)
+    }
+
+    pub(crate) fn value(&self) -> Option<Expression> {
+        self.syntax.children().find_map(Expression::cast)
+    }
+
+    pub(crate) fn origin(&self) -> SourceSpan {
+        SourceSpan::from_range(self.syntax.text_range())
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct Theme {
     syntax: SyntaxNode,
 }
@@ -99,11 +143,41 @@ impl Style {
     }
 
     pub(crate) fn name(&self) -> Option<SyntaxToken> {
-        self.identifiers().nth(1)
+        if self.qualified_name_node().is_some() {
+            return None;
+        }
+        self.syntax
+            .children_with_tokens()
+            .filter_map(|element| element.into_token())
+            .take_while(|token| token.kind() != SyntaxKind::Colon)
+            .filter(|token| token.kind() == SyntaxKind::Identifier)
+            .nth(1)
+    }
+
+    pub(crate) fn qualified_name_node(&self) -> Option<SyntaxNode> {
+        self.syntax
+            .children()
+            .find(|child| child.kind() == SyntaxKind::QualifiedNameExpression)
+    }
+
+    pub(crate) fn qualified_name(&self) -> Option<(String, SourceSpan)> {
+        let node = self.qualified_name_node()?;
+        let parts: Vec<String> = node
+            .children_with_tokens()
+            .filter_map(|element| element.into_token())
+            .filter(|token| token.kind() == SyntaxKind::Identifier)
+            .map(|token| token.text().to_owned())
+            .collect();
+        (!parts.is_empty()).then(|| (parts.join("."), SourceSpan::from_range(node.text_range())))
     }
 
     pub(crate) fn kind_token(&self) -> Option<SyntaxToken> {
-        self.identifiers().nth(2)
+        self.syntax
+            .children_with_tokens()
+            .filter_map(|element| element.into_token())
+            .skip_while(|token| token.kind() != SyntaxKind::Colon)
+            .skip(1)
+            .find(|token| token.kind() == SyntaxKind::Identifier)
     }
 
     pub(crate) fn properties(&self) -> impl Iterator<Item = StyleProperty> + '_ {
@@ -112,13 +186,6 @@ impl Style {
 
     pub(crate) fn origin(&self) -> SourceSpan {
         SourceSpan::from_range(self.syntax.text_range())
-    }
-
-    fn identifiers(&self) -> impl Iterator<Item = SyntaxToken> + '_ {
-        self.syntax
-            .children_with_tokens()
-            .filter_map(|element| element.into_token())
-            .filter(|token| token.kind() == SyntaxKind::Identifier)
     }
 }
 

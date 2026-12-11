@@ -59,6 +59,61 @@ impl Compiler {
         self.build_with_inputs(source, &InputValues::new(), assets, output)
     }
 
+    /// Validates `source` through the entire compilation pipeline without emitting a DOCX.
+    ///
+    /// # Errors
+    ///
+    /// Returns source diagnostics in deterministic order when parsing or lowering fails.
+    pub fn check(&self, source: &str) -> Result<(), Vec<Diagnostic>> {
+        self.check_with_assets(source, &MissingAssetStore)
+    }
+
+    /// Validates `source` with supplied assets without emitting a DOCX.
+    ///
+    /// # Errors
+    ///
+    /// Returns source diagnostics in deterministic order when parsing, lowering, or asset loading
+    /// fails.
+    pub fn check_with_assets<S>(&self, source: &str, assets: &S) -> Result<(), Vec<Diagnostic>>
+    where
+        S: AssetStore + ?Sized,
+    {
+        self.check_with_inputs(source, &InputValues::new(), assets)
+    }
+
+    /// Validates `source` with host parameters and assets without emitting a DOCX.
+    ///
+    /// # Errors
+    ///
+    /// Returns source diagnostics in deterministic order when validation fails.
+    pub fn check_with_inputs<S>(
+        &self,
+        source: &str,
+        inputs: &InputValues,
+        assets: &S,
+    ) -> Result<(), Vec<Diagnostic>>
+    where
+        S: AssetStore + ?Sized,
+    {
+        let _ = self.compile_plan(source, inputs, assets, false)?;
+        Ok(())
+    }
+
+    /// Validates `source` for live IDE/LSP diagnostics without emitting a DOCX.
+    ///
+    /// Missing required `params` without defaults receive deterministic type-matched placeholders
+    /// so downstream expression, style, numbering, bookmark, table, and link diagnostics still
+    /// report while editing a template without an external parameter file.
+    pub fn check_for_editor<S>(&self, source: &str, assets: &S) -> Vec<Diagnostic>
+    where
+        S: AssetStore + ?Sized,
+    {
+        match self.compile_plan(source, &InputValues::new(), assets, true) {
+            Ok(_) => Vec::new(),
+            Err(diagnostics) => diagnostics,
+        }
+    }
+
     /// Compiles `source` with immutable host parameters and assets supplied explicitly.
     ///
     /// # Errors
@@ -76,49 +131,7 @@ impl Compiler {
         W: Write + Seek,
         S: AssetStore + ?Sized,
     {
-        let Some(source) = SourceFile::new(source) else {
-            return Err(BuildError::InvalidSource(BuildFailure::new(
-                output,
-                vec![Diagnostic::source_too_large()],
-            )));
-        };
-
-        let parse = Parse::new(source.text());
-        if !parse.diagnostics().is_empty() {
-            return Err(BuildError::InvalidSource(BuildFailure::new(
-                output,
-                parse.into_diagnostics(),
-            )));
-        }
-
-        let core = match Frontend::new(&parse, inputs).lower() {
-            Ok(core) => core,
-            Err(diagnostics) => {
-                return Err(BuildError::InvalidSource(BuildFailure::new(
-                    output,
-                    diagnostics,
-                )));
-            }
-        };
-        let hir = match CoreLower::new(core).lower() {
-            Ok(hir) => hir,
-            Err(diagnostics) => {
-                return Err(BuildError::InvalidSource(BuildFailure::new(
-                    output,
-                    diagnostics,
-                )));
-            }
-        };
-        let mir = match HirLower::new(hir).lower(assets) {
-            Ok(mir) => mir,
-            Err(diagnostics) => {
-                return Err(BuildError::InvalidSource(BuildFailure::new(
-                    output,
-                    diagnostics,
-                )));
-            }
-        };
-        let package = match MirLower::new(mir).lower() {
+        let package = match self.compile_plan(source, inputs, assets, false) {
             Ok(package) => package,
             Err(diagnostics) => {
                 return Err(BuildError::InvalidSource(BuildFailure::new(
@@ -131,6 +144,36 @@ impl Compiler {
             .emit(&package)
             .map_err(BuildError::Emit)?;
         Ok(BuildSuccess { emitted })
+    }
+
+    fn compile_plan<S>(
+        &self,
+        source: &str,
+        inputs: &InputValues,
+        assets: &S,
+        for_editor: bool,
+    ) -> Result<crate::lir::PackagePlan, Vec<Diagnostic>>
+    where
+        S: AssetStore + ?Sized,
+    {
+        let Some(source) = SourceFile::new(source) else {
+            return Err(vec![Diagnostic::source_too_large()]);
+        };
+
+        let parse = Parse::new(source.text());
+        if !parse.diagnostics().is_empty() {
+            return Err(parse.into_diagnostics());
+        }
+
+        let frontend = if for_editor {
+            Frontend::for_editor(&parse, inputs)
+        } else {
+            Frontend::new(&parse, inputs)
+        };
+        let core = frontend.lower()?;
+        let hir = CoreLower::new(core).lower()?;
+        let mir = HirLower::new(hir).lower(assets)?;
+        MirLower::new(mir).lower()
     }
 }
 

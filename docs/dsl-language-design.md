@@ -1821,17 +1821,23 @@ error[WD2201]: 找不到样式 `heading_two`
 - SARIF：长期可选，用于 CI 与安全扫描。
 - terminal 列宽用 Unicode display width；tab stop 固定；源中的 bidi control 和不可见控制字符必须可见化或转义，不能污染终端布局。
 
-当前 v0.6 CLI narrow slice 提供 `word-dsl` 二进制：
+当前 CLI 与工具链（v0.28）提供 `word-dsl` 二进制：
 
 ```text
-word-dsl [OPTIONS] <INPUT>
+word-dsl [OPTIONS] <INPUT>                          # 默认编译（向后兼容）
+word-dsl build [OPTIONS] <INPUT>                    # 编译生成 DOCX
+word-dsl check [OPTIONS] <INPUT>                    # 完整管线校验（不生成 DOCX）
+word-dsl fmt [--check|--stdout|--stdin] [FILES...]  # 无损 CST 格式化
+word-dsl lsp                                        # 启动 stdio LSP 服务端
 
--o, --output <FILE>     输出 DOCX；默认把 INPUT 的扩展名替换为 .docx
-    --asset-root <DIR>  图片资源根目录；默认使用 INPUT 所在目录
-    --color <MODE>      auto、always 或 never
+-o, --output <FILE>          输出 DOCX；默认把 INPUT 的扩展名替换为 .docx
+    --asset-root <DIR>       图片资源根目录；默认使用 INPUT 所在目录
+    --params <FILE>          JSON object 参数文件
+    --color <MODE>           auto、always 或 never
+    --format <human|json>    human 终端片段或 schema_version=1 JSON 报告（含字节/行列/UTF-16 范围）
 ```
 
-CLI 读取 UTF-8 DSL 文件，以输入文件目录解析相对图片路径，并在输出目录内先生成临时文件；只有编译和同步都成功后才替换目标 DOCX。源码诊断返回退出码 1、输出 rustc 风格 snippet，且不会截断已有目标文件；参数错误由命令行解析器返回退出码 2。CLI 仅负责 I/O 装配、终端渲染和进程退出，核心 `Compiler` 仍不读取环境变量、不打印、不退出进程。
+CLI 读取 UTF-8 DSL 文件，以输入文件目录解析相对图片路径，并在输出目录内先生成临时文件；只有编译和同步都成功后才替换目标 DOCX（`fmt` 原地格式化同样采用原子临时文件替换）。源码诊断返回退出码 1，且不会截断已有目标文件；参数错误由命令行解析器返回退出码 2。`LspServer` 直接复用真实 `Compiler::check_for_editor`（为缺失必填 `params` 合成确定性占位值）与无损 CST `Formatter`，提供实时诊断、整文件格式化、上下文补全、文档符号大纲、悬停提示与跳转定义。核心 `Compiler`、`Formatter` 与 `DiagnosticReport` 仍保持纯库 API，不读取环境变量、不打印、不退出进程。
 
 ---
 

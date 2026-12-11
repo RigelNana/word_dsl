@@ -69,7 +69,8 @@ Surface / CST
 | Word 域 | `@word.page()`、`@word.pages()`、`@word.toc(...)`、`@word.ref(...)`、`@word.page_ref(...)`；dirty field 与 `w:updateFields` |
 | 引用与协作 | `@bookmark`、交叉引用、`@footnote`、`@endnote`、`@comment`、main-story 同段 `@ins`/`@del` 修订 |
 | 表单 | inline/block/row/cell SDT（`@sdt.<kind>` 与 `sdt: { ... }`）、常见 Word 2007/2010/2012 内容控件、Custom XML data binding |
-| 工程属性 | lossless CST、UTF-8 byte span 诊断、invalid-source no-write、按需 parts、确定性 ZIP/XML |
+| 工具链与 DX | 无损 CST 格式化器（`word-dsl fmt`）、`word-dsl check`、JSON 诊断（`--format json`）、stdio LSP（`word-dsl lsp`：实时诊断、格式化、补全、符号大纲、悬停提示、跳转定义） |
+| 工程属性 | lossless CST、UTF-8 byte span 与 UTF-16 映射、invalid-source no-write、按需 parts、确定性 ZIP/XML |
 
 适合：批量报告、报价单、合同草稿、参数化模板、受控业务表单、可审计的 DOCX 构建流水线。
 
@@ -310,28 +311,48 @@ component badge(label: string) -> inline [**@label**]
 ## CLI
 
 ```text
-word-dsl [OPTIONS] <INPUT>
+word-dsl [OPTIONS] <INPUT>                   # 默认编译（向后兼容）
+word-dsl build [OPTIONS] <INPUT>             # 编译生成 DOCX
+word-dsl check [OPTIONS] <INPUT>             # 完整管线校验（不生成 DOCX）
+word-dsl fmt [--check|--stdout|--stdin] [FILES...]  # 无损 CST 格式化
+word-dsl lsp                                 # 启动 stdio LSP 服务端
 ```
 
-| 参数 | 含义 |
-|---|---|
-| `<INPUT>` | 必填，UTF-8 Word DSL 源文件 |
-| `-o, --output <FILE>` | 输出 DOCX；默认把输入扩展名替换为 `.docx` |
-| `--asset-root <DIR>` | 图片资源根；默认是输入文件所在目录 |
-| `--params <FILE>` | JSON object 参数文件 |
-| `--color <auto\|always\|never>` | 诊断颜色模式，默认 `auto` |
-| `-h, --help` | 帮助 |
-| `-V, --version` | 版本 |
+| 参数 | 适用命令 | 含义 |
+|---|---|---|
+| `<INPUT>` | 默认 / `build` / `check` | 必填，UTF-8 Word DSL 源文件 |
+| `-o, --output <FILE>` | 默认 / `build` | 输出 DOCX；默认把输入扩展名替换为 `.docx` |
+| `--asset-root <DIR>` | 默认 / `build` / `check` | 图片资源根；默认是输入文件所在目录 |
+| `--params <FILE>` | 默认 / `build` / `check` | JSON object 参数文件 |
+| `--color <auto\|always\|never>` | 默认 / `build` / `check` | 终端诊断颜色模式，默认 `auto` |
+| `--format <human\|json>` | 默认 / `build` / `check` | 诊断与结果输出格式，默认 `human`；`json` 输出稳定 schema v1（含字节、1-based 行列与 0-based UTF-16 范围） |
+| `--check` / `--stdout` / `--stdin` | `fmt` | 分别用于 CI 格式检查、打印至 stdout 不改文件、从 stdin 格式化至 stdout |
+| `-h, --help` / `-V, --version` | 全局 | 帮助与版本 |
 
 ```bash
-word-dsl invoice.wdsl \
+# 编译生成 DOCX
+word-dsl build invoice.wdsl \
   --params invoice.json \
   --asset-root ./assets \
   --output ./build/invoice.docx \
   --color always
+
+# 仅校验并输出机器可读 JSON 诊断
+word-dsl check invoice.wdsl --params invoice.json --format json
+
+# 检查或原地格式化源文件（幂等且不改变编译后的 DOCX 字节）
+word-dsl fmt --check invoice.wdsl
+word-dsl fmt invoice.wdsl
+
+# 启动编辑器 LSP 服务（stdin/stdout JSON-RPC）
+word-dsl lsp
 ```
 
-CLI 采用事务式输出：在目标目录创建临时文件，编译并同步成功后才替换目标。源码诊断不会截断已有 DOCX；输入与输出解析到同一路径时直接拒绝。
+CLI 采用事务式输出：`build` 与原地 `fmt` 均在目标目录创建临时文件，写入并同步成功后才原子替换目标。源码诊断不会截断已有 DOCX；输入与输出解析到同一路径时直接拒绝。
+
+### Neovim 集成
+
+仓库内置零依赖 Neovim 插件 [`editors/nvim/`](editors/nvim/README.md)，开箱提供 `*.wdsl` 文件类型识别、双模式语法高亮、原生 Neovim 0.11+ `vim.lsp.config` 接入、`conform.nvim` 格式化配置以及 `:WordDslBuild` / `:WordDslCheck` / `:WordDslFormat` 命令。详细配置见 [`editors/nvim/README.md`](editors/nvim/README.md)。
 
 ## 语言模型
 
@@ -1119,16 +1140,36 @@ Compiler::new()
 compiler.build(source, output)
 compiler.build_with_assets(source, assets, output)
 compiler.build_with_inputs(source, inputs, assets, output)
+
+compiler.check(source)
+compiler.check_with_assets(source, assets)
+compiler.check_with_inputs(source, inputs, assets)
+compiler.check_for_editor(source, assets)
 ```
 
 `output` 实现 `Write + Seek`，例如 `Cursor<Vec<u8>>`、`File` 或 `NamedTempFile`。
 
-- `build`：无 host params，也没有可用 asset store。
-- `build_with_assets`：提供 `AssetStore`，host params 为空。
-- `build_with_inputs`：同时提供 `InputValues` 与 `AssetStore`。
+- `build` / `build_with_assets` / `build_with_inputs`：编译并写出确定性 DOCX。
+- `check` / `check_with_assets` / `check_with_inputs`：执行完整编译管线（Syntax → Frontend → Core → HIR → MIR → LIR）而不写 ZIP。
+- `check_for_editor`：面向 IDE/LSP 的实时检查模式，为缺失必填 `params` 合成确定性类型匹配占位值，使下游样式、编号、表格、书签与超链接诊断无需 `params.json` 即可暴露。
 - 成功返回 `BuildSuccess<W>`；`manifest()` 给出稳定 ZIP entry 顺序，`into_output()` 取回 writer。
 - `BuildError::InvalidSource` 持有 diagnostics 和完全未写入的 output。
 - `BuildError::Emit` 表示 XML/ZIP writer 失败；writer 可能已有 partial archive，不能作为 DOCX 使用。
+
+### 格式化器、JSON 诊断与 LSP
+
+```rust
+use word_dsl::{DiagnosticReport, Formatter, LspServer};
+
+let formatted = Formatter::new().format(source);
+assert!(Formatter::new().check(&formatted));
+
+let report = DiagnosticReport::new(Some("doc.wdsl"), source, &diagnostics);
+println!("{}", report.to_json());
+
+// 启动 stdio LSP 或通过 LspServer::run(connection) 驱动内存传输测试
+// LspServer::stdio()?;
+```
 
 ### InputValues
 
@@ -1225,7 +1266,7 @@ Package planner 只生成实际使用的 part：无 style/theme 时没有 `word/
 ### 语言与数据
 
 - 无 import、模块、type alias、CSV/JSON data loader、dict/data-table。
-- 无 formatter、LSP、独立 linter 或机器可读 diagnostics CLI 输出。
+- 无独立 linter、跨文件 LSP workspace indexing 或 Code Action 自动修复（单文件 lossless CST formatter、stdio LSP 与 JSON 诊断已可用）。
 - 无二元 `-`、`/`、`in`、下标、半开 range、动态 range bound、通用 collection builtin。
 - 无递归、mutation、while、break/continue、泛型、重载、一等函数。
 - Metadata、style 和多数 constructor 属性仍要求静态值；动态 constructor bool 当前仅覆盖部分内容控件属性。
@@ -1269,10 +1310,13 @@ Package planner 只生成实际使用的 part：无 style/theme 时没有 `word/
 | `src/lower/` | MIR 到 schema-ready LIR/package plan |
 | `src/lir/` | OOXML-ready part、relationship、paragraph/run/table/section 模型 |
 | `src/emit/` | quick-xml + zip 的 schema-order 序列化 |
-| `src/compiler/` | 公开编译入口与阶段编排 |
-| `src/diagnostic/` | 稳定错误码、消息与 source span |
+| `src/compiler/` | 公开编译与检查入口及阶段编排 |
+| `src/diagnostic/` | 稳定错误码、消息、source span 与机器可读 JSON 诊断报告 |
+| `src/format/` | 无损 CST 格式化器（幂等、保留注释/正文、语法错误弹性） |
+| `src/lsp/` | 基于 `lsp-server` / `lsp-types` 的 stdio LSP 服务端（诊断、格式化、补全、符号、悬停、跳转） |
+| `editors/nvim/` | 官方 Neovim 插件（filetype、双模式 syntax、原生 `lsp/word_dsl.lua`、`:WordDslBuild`/`:WordDslCheck`/`:WordDslFormat`） |
 | `src/asset.rs` | 资源加载抽象和根目录约束的文件实现 |
-| `src/main.rs` | CLI I/O、临时文件提交、terminal diagnostics |
+| `src/main.rs` | CLI（`build` / `check` / `fmt` / `lsp`）、原子文件替换、终端与 JSON 诊断 |
 
 实际管线：
 

@@ -6,6 +6,7 @@ mod bookmark;
 mod code;
 mod comment;
 mod content_control;
+mod json;
 mod link;
 mod note;
 mod numbering;
@@ -13,6 +14,7 @@ mod region;
 mod revision;
 mod table;
 pub use code::DiagnosticCode;
+pub use json::{DIAGNOSTIC_JSON_SCHEMA_VERSION, DiagnosticReport};
 
 /// One error with a stable code and a primary source span.
 #[derive(Clone, Debug, Eq, PartialEq)]

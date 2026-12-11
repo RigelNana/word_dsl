@@ -112,6 +112,105 @@ impl<'source> SourceFile<'source> {
         }
         Some(LineColumn { line, column })
     }
+
+    /// Maps a UTF-8 byte offset to a zero-based LSP line and UTF-16 code unit offset.
+    ///
+    /// Returns `None` when the offset is outside the source or splits a UTF-8 character.
+    pub fn utf16_position(&self, byte_offset: u32) -> Option<Utf16Position> {
+        let byte_offset = byte_offset as usize;
+        if byte_offset > self.text.len() || !self.text.is_char_boundary(byte_offset) {
+            return None;
+        }
+
+        let mut line = 0_u32;
+        let mut character = 0_u32;
+        let mut previous_was_carriage_return = false;
+        for ch in self.text[..byte_offset].chars() {
+            match ch {
+                '\r' => {
+                    line += 1;
+                    character = 0;
+                    previous_was_carriage_return = true;
+                }
+                '\n' if previous_was_carriage_return => {
+                    previous_was_carriage_return = false;
+                }
+                '\n' => {
+                    line += 1;
+                    character = 0;
+                    previous_was_carriage_return = false;
+                }
+                _ => {
+                    character += ch.len_utf16() as u32;
+                    previous_was_carriage_return = false;
+                }
+            }
+        }
+        Some(Utf16Position { line, character })
+    }
+
+    /// Maps a zero-based LSP line and UTF-16 code unit offset to a UTF-8 byte offset.
+    ///
+    /// Positions past the end of a line clamp to the end of that line (before its line ending);
+    /// lines past EOF clamp to the end of the source.
+    pub fn byte_offset_from_utf16(&self, position: Utf16Position) -> u32 {
+        let mut current_line = 0_u32;
+        let mut current_character = 0_u32;
+        let mut iter = self.text.char_indices().peekable();
+
+        while let Some((index, ch)) = iter.next() {
+            if current_line == position.line {
+                if current_character >= position.character || ch == '\r' || ch == '\n' {
+                    return index as u32;
+                }
+                let width = ch.len_utf16() as u32;
+                if current_character + width > position.character {
+                    return index as u32;
+                }
+                current_character += width;
+                continue;
+            }
+            match ch {
+                '\r' => {
+                    if iter.peek().is_some_and(|&(_, next)| next == '\n') {
+                        iter.next();
+                    }
+                    current_line += 1;
+                    current_character = 0;
+                }
+                '\n' => {
+                    current_line += 1;
+                    current_character = 0;
+                }
+                _ => {}
+            }
+        }
+        self.text.len() as u32
+    }
+}
+
+/// A zero-based line and UTF-16 code unit position matching the LSP coordinate model.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct Utf16Position {
+    line: u32,
+    character: u32,
+}
+
+impl Utf16Position {
+    /// Creates a zero-based UTF-16 position.
+    pub const fn new(line: u32, character: u32) -> Self {
+        Self { line, character }
+    }
+
+    /// Returns the zero-based line number.
+    pub const fn line(self) -> u32 {
+        self.line
+    }
+
+    /// Returns the zero-based UTF-16 code unit offset on the line.
+    pub const fn character(self) -> u32 {
+        self.character
+    }
 }
 
 /// A one-based display position in DSL source.

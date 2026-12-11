@@ -13,6 +13,15 @@
 
 ### Added
 
+- Completed the v0.28 developer tooling & DX vertical slice (JSON diagnostics, lossless CST formatter, validation subcommand, and stdio LSP server):
+  - Added UTF-16 position conversion (`Utf16Position`, `SourceFile::utf16_position`, `SourceFile::byte_offset_from_utf16`) handling LF/CRLF, CJK, and surrogate-pair emoji accurately.
+  - Added versioned machine-readable JSON diagnostics (`DIAGNOSTIC_JSON_SCHEMA_VERSION`, `DiagnosticReport`) reporting byte ranges, 1-based line/column coordinates, and 0-based UTF-16 ranges, plus `Compiler::check*` and `Compiler::check_for_editor` (which synthesizes deterministic type-matched placeholders for missing required `params` without changing strict `build`/`check` behavior).
+  - Added the deterministic, idempotent, lossless CST formatter (`Formatter`) preserving comments, prose lines, escaped prose, inline brackets, string/XML literals, and malformed syntax nodes verbatim while guaranteeing byte-for-byte identical compiled DOCX output.
+  - Added the stdio LSP server (`LspServer`, built on `lsp-server` and `lsp-types`) reusing the real compiler pipeline and CST formatter with live diagnostics, whole-document formatting, context-aware completion (`styles.`, `numbering.`, `params.`, `word.`, `sdt.`, `theme.`, `<Enum>.`, dot variants, `@` directives, bookmark/list-id strings, preamble properties), document symbols, hover docs, and go-to-definition.
+  - Expanded the CLI while preserving backwards-compatible `word-dsl <INPUT>` invocation: added `build`, `check`, `fmt` (`--check`, `--stdout`, `--stdin`, atomic in-place write), `lsp`, and `--format human|json`.
+  - Added official zero-dependency Neovim plugin under `editors/nvim/` (`ftdetect`, dual-mode `syntax/word_dsl.vim`, `ftplugin`, native Neovim 0.11+ `lsp/word_dsl.lua`, `lua/word_dsl/init.lua`, and `:WordDslBuild` / `:WordDslCheck` / `:WordDslFormat` commands).
+  - Added unit, CLI, formatter (idempotence + byte-for-byte DOCX equivalence + error resilience), and in-memory/stdio LSP integration tests.
+
 - Completed the breaks, tabs, and hyperlinks vertical slice:
   - Added lossless block and inline `@page_break` / `@column_break`, inline `@br` (with optional `clear: .none|.left|.right|.all`), inline `@tab`, and external/internal `@link("url" | url: "..." | bookmark: "...", tooltip: "...")[...]` across Surface, Core, HIR, MIR, LIR, and OOXML emission.
   - Added strict URL scheme allowlist validation (`http://`, `https://`, `mailto:`, `tel:`), forward-resolved internal bookmark anchors (`w:anchor`), part-local deduplicated external hyperlink relationships (`TargetMode="External"` across main, header, footer, footnote, endnote, and comment stories), and schema-valid `<w:br>`, `<w:tab>`, and `<w:hyperlink>` serialization.
@@ -116,3 +125,4 @@
 - Updated the DSL language design, DSL/IR architecture, and IR model with the v0.25 table/row/cell format grammar, typed per-layer format propagation, MIR twips/continuation normalization, schema-ordered OOXML mappings, direct-format limits, and next page/section slice.
 - Updated the DSL language design, DSL/IR architecture, and IR model with the v0.26 page/section grammar, per-layer `SectionFormat` seam, page/column value domains, MIR twips/orientation normalization, schema-ordered OOXML mappings, equal-column limit, compatibility defaults, and next numbering slice.
 - Reworked the root README around an audience-first overview, capability map, verified quick starts, progressive DSL guide, compact constructor/style reference, Rust API, compiler guarantees, explicit limitations, and architecture navigation.
+- Updated `README.md`, `CHANGELOG.md`, and `docs/dsl-language-design.md` with the v0.28 CLI subcommands (`build`, `check`, `fmt`, `lsp`), JSON diagnostic schema v1, lossless CST formatter, and stdio LSP server documentation.

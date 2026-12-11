@@ -49,11 +49,24 @@ struct ParamSpec {
 pub(crate) struct Frontend<'a> {
     parse: &'a syntax::Parse,
     inputs: &'a InputValues,
+    synthesize_missing_inputs: bool,
 }
 
 impl<'a> Frontend<'a> {
     pub(crate) const fn new(parse: &'a syntax::Parse, inputs: &'a InputValues) -> Self {
-        Self { parse, inputs }
+        Self {
+            parse,
+            inputs,
+            synthesize_missing_inputs: false,
+        }
+    }
+
+    pub(crate) const fn for_editor(parse: &'a syntax::Parse, inputs: &'a InputValues) -> Self {
+        Self {
+            parse,
+            inputs,
+            synthesize_missing_inputs: true,
+        }
     }
 
     pub(crate) fn lower(self) -> Result<Document, Vec<Diagnostic>> {
@@ -215,6 +228,13 @@ impl<'a> Frontend<'a> {
                 (Some(Err(error)), _) => diagnostics.push(error.clone()),
                 (None, _) if matches!(spec.kind, InputType::Option(_)) => {
                     parameter_values.insert(spec.name.clone(), InputValue::Option(None));
+                }
+                (None, _) if self.synthesize_missing_inputs => {
+                    if let Some(placeholder) = type_catalog.placeholder_value(&spec.kind) {
+                        parameter_values.insert(spec.name.clone(), placeholder);
+                    } else {
+                        diagnostics.push(Diagnostic::missing_input(&spec.name, spec.origin));
+                    }
                 }
                 (None, _) => diagnostics.push(Diagnostic::missing_input(&spec.name, spec.origin)),
                 (Some(Ok(_)), None) => unreachable!("successful defaults are normalized above"),

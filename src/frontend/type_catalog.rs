@@ -71,6 +71,31 @@ impl TypeCatalog {
         self.enums.get(name)
     }
 
+    pub(super) fn placeholder_value(&self, kind: &InputType) -> Option<InputValue> {
+        match kind {
+            InputType::String => Some(InputValue::String("placeholder".to_owned())),
+            InputType::Bool => Some(InputValue::Bool(true)),
+            InputType::Int => Some(InputValue::Int(1)),
+            InputType::Decimal => Some(InputValue::Decimal(
+                super::DecimalValue::new(1, 0).expect("1 is a valid decimal"),
+            )),
+            InputType::Enum(name) => self
+                .enum_type(name)
+                .and_then(|enum_type| enum_type.variants().next())
+                .map(|variant| InputValue::Enum(EnumValue::new(name.clone(), variant.to_owned()))),
+            InputType::Option(_) => Some(InputValue::Option(None)),
+            InputType::List(_) => Some(InputValue::List(Vec::new())),
+            InputType::Record(fields) => {
+                let mut entries = Vec::with_capacity(fields.len());
+                for (name, field_type) in fields {
+                    entries.push((name.clone(), self.placeholder_value(field_type)?));
+                }
+                Some(InputValue::Record(entries))
+            }
+            InputType::Unknown => None,
+        }
+    }
+
     pub(super) fn resolve_type(
         &self,
         syntax: &syntax::ParamType,

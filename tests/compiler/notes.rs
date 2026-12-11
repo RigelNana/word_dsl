@@ -3,12 +3,12 @@ use super::*;
 #[test]
 fn footnotes_and_endnotes_emit_deterministic_schema_valid_parts() -> Result<(), Box<dyn Error>> {
     let source = concat!(
-        "paragraph [Alpha note(kind: footnote) {\n",
-        "  paragraph [First **footnote** with {{ word.page_number() }}.]\n",
-        "  list(kind: unordered) { item [Listed note content] }\n",
-        "  table(columns: [1in], rows: [[\"Note cell\"]])\n",
-        "} omega; note(kind: footnote) { paragraph [Second footnote.] } tail.]\n",
-        "paragraph [Beta note(kind: endnote) { paragraph [First endnote.] }.]\n",
+        "@p [Alpha @footnote {\n",
+        "  @p [First **footnote** with @word.page().]\n",
+        "  @list(.unordered) { @item [Listed note content] }\n",
+        "  @table(columns: [1in]) { @row { @cell[Note cell] } }\n",
+        "} omega; @footnote { @p [Second footnote.] } tail.]\n",
+        "@p [Beta @endnote { @p [First endnote.] }.]\n",
     );
     let compiler = Compiler::new();
     let first = compiler.build(source, Cursor::new(Vec::new()))?;
@@ -105,9 +105,9 @@ fn footnotes_and_endnotes_emit_deterministic_schema_valid_parts() -> Result<(), 
 #[test]
 fn note_images_use_note_local_relationships() -> Result<(), Box<dyn Error>> {
     let source = concat!(
-        "paragraph [Body note(kind: footnote) {\n",
-        "  image(source: \"logo.png\", size: (width: 20mm, height: 10mm), alt: \"Note image\")\n",
-        "  paragraph [Image caption.]\n",
+        "@p [Body @footnote {\n",
+        "  @image(source: \"logo.png\", size: { width: 20mm, height: 10mm }, alt: \"Note image\")\n",
+        "  @p [Image caption.]\n",
         "}]\n",
     );
     let compiled =
@@ -151,30 +151,15 @@ fn note_images_use_note_local_relationships() -> Result<(), Box<dyn Error>> {
 fn invalid_note_shapes_report_specific_diagnostics_without_writing() -> Result<(), Box<dyn Error>> {
     let cases = [
         (
-            "paragraph [x note() { paragraph [body] }]\n",
-            DiagnosticCode::MissingNoteArgument,
-        ),
-        (
-            "paragraph [x note(kind: footnote, kind: endnote) { paragraph [body] }]\n",
-            DiagnosticCode::DuplicateNoteArgument,
-        ),
-        (
-            "paragraph [x note(kind: margin) { paragraph [body] }]\n",
-            DiagnosticCode::InvalidNoteArgument,
-        ),
-        (
-            "paragraph [x note(kind: footnote, format: decimal) { paragraph [body] }]\n",
+            "@p [x @footnote(format: .decimal) { @p [body] }]\n",
             DiagnosticCode::UnsupportedNoteArgument,
         ),
-        (
-            "paragraph [x note(kind: footnote) {}]\n",
-            DiagnosticCode::EmptyNote,
-        ),
+        ("@p [x @footnote {}]\n", DiagnosticCode::EmptyNote),
         (
             concat!(
-                "section {\n",
-                "  header(kind: default) {\n",
-                "    paragraph [x note(kind: footnote) { paragraph [body] }]\n",
+                "@section {\n",
+                "  @header {\n",
+                "    @p [x @footnote { @p [body] }]\n",
                 "  }\n",
                 "}\n",
             ),
@@ -182,8 +167,8 @@ fn invalid_note_shapes_report_specific_diagnostics_without_writing() -> Result<(
         ),
         (
             concat!(
-                "paragraph [x note(kind: footnote) {\n",
-                "  paragraph [nested note(kind: endnote) { paragraph [body] }]\n",
+                "@p [x @footnote {\n",
+                "  @p [nested @endnote { @p [body] }]\n",
                 "}]\n",
             ),
             DiagnosticCode::NestedNote,

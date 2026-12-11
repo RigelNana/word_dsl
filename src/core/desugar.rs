@@ -5,7 +5,7 @@ use crate::source::{
     TextProvenance,
 };
 use crate::syntax;
-use content_control::ContentControlContext;
+use content_control::{ContentControlContext, ListNesting};
 use indexmap::IndexMap;
 
 mod content;
@@ -14,6 +14,7 @@ mod font;
 mod image;
 mod inline;
 mod metadata;
+mod numbering;
 mod paragraph;
 use paragraph::DiagnosticReporter;
 mod style;
@@ -23,26 +24,28 @@ mod theme;
 mod value;
 
 use super::{
-    BaselineOffset, BaselinePosition, Block, BlockContentControl, Bookmark, BookmarkCatalog,
-    BookmarkName, BorderSize, BorderSpace, BorderStyle, CharSpacing, CharacterIndent,
-    CharacterStyle, CharacterStyleId, CharacterStyleProperties, ChoiceItem, ColorIntent,
-    ColumnCount, ColumnLayout, Comment, CommentAuthor, CommentCatalog, CommentRange,
+    BaselineOffset, BaselinePosition, Block, BlockBreakKind, BlockContentControl, Bookmark,
+    BookmarkCatalog, BookmarkName, BorderSize, BorderSpace, BorderStyle, BreakClear, CharSpacing,
+    CharacterIndent, CharacterStyle, CharacterStyleId, CharacterStyleProperties, ChoiceItem,
+    ColorIntent, ColumnCount, ColumnLayout, Comment, CommentAuthor, CommentCatalog, CommentRange,
     ContentControlAppearance, ContentControlKind, ContentControlLock, ContentControlProperties,
     CustomXmlCatalog, CustomXmlStore, CustomXmlStoreId, DataBinding, Document, DocumentParts,
     EmphasisMark, FontFamilyIntent, FontFamilyPlan, FontProperties, FontScalePercent, FontSize,
-    HeaderFooterKind, HeaderFooterRegion, HeaderFooterSlot, Heading, HighlightColor,
-    HyphenationMode, Image, Inline, InlineContentControl, InlineFieldIntent, InlineFieldKind,
-    InlineSequence, Kerning, LanguageTag, Length, LengthUnit, LineNumberCountBy, LineNumberRestart,
-    LineNumberStart, LineNumbering, LineSpacing, ListBlock, ListItem, ListKind, ListStart,
-    Metadata, Note, NoteCatalog, NoteKind, NoteReference, OutlineLevel, PageMargins,
-    PageOrientation, PageSetup, PageSize, PageSizePreset, Paragraph, ParagraphAlignment,
-    ParagraphBorder, ParagraphBorders, ParagraphColor, ParagraphDirection, ParagraphFormat,
-    ParagraphIndentation, ParagraphLineNumbering, ParagraphOutlineLevel, ParagraphPagination,
-    ParagraphShading, ParagraphSpacing, ParagraphStyle, ParagraphStyleBase, ParagraphStyleId,
-    ParagraphStyleProperties, ParagraphTextDirection, ParagraphTypography, Revision,
-    RevisionCatalog, RevisionKind, RevisionRange, RgbColor, Section, SectionFormat, ShadingPattern,
-    SignedLength, StyleCatalog, TabAlignment, TabLeader, TabStop, Table, TableAlignment,
-    TableBorders, TableCell, TableCellBorders, TableCellFormat, TableCellMargins,
+    HeaderFooterKind, HeaderFooterRegion, HeaderFooterSlot, Heading, HighlightColor, Hyperlink,
+    HyphenationMode, Image, Inline, InlineBreakKind, InlineContentControl, InlineFieldIntent,
+    InlineFieldKind, InlineSequence, Kerning, LanguageTag, Length, LengthUnit, LineNumberCountBy,
+    LineNumberRestart, LineNumberStart, LineNumbering, LineSpacing, LinkTarget, ListBlock,
+    ListConfig, ListEntry, ListItem, ListKind, ListStart, Metadata, Note, NoteCatalog, NoteKind,
+    NoteReference, NumberingAlignment, NumberingCatalog, NumberingDefinition, NumberingFormat,
+    NumberingId, NumberingLevelParts, NumberingLevelSpec, NumberingRestart, NumberingSuffix,
+    OutlineLevel, PageMargins, PageOrientation, PageSetup, PageSize, PageSizePreset, Paragraph,
+    ParagraphAlignment, ParagraphBorder, ParagraphBorders, ParagraphColor, ParagraphDirection,
+    ParagraphFormat, ParagraphIndentation, ParagraphLineNumbering, ParagraphOutlineLevel,
+    ParagraphPagination, ParagraphShading, ParagraphSpacing, ParagraphStyle, ParagraphStyleBase,
+    ParagraphStyleId, ParagraphStyleProperties, ParagraphTextDirection, ParagraphTypography,
+    Revision, RevisionCatalog, RevisionKind, RevisionRange, RgbColor, Section, SectionFormat,
+    ShadingPattern, SignedLength, StyleCatalog, TabAlignment, TabLeader, TabStop, Table,
+    TableAlignment, TableBorders, TableCell, TableCellBorders, TableCellFormat, TableCellMargins,
     TableCellVerticalAlignment, TableDirection, TableFormat, TableLayout, TableOfContentsIntent,
     TableRow, TableRowFormat, TableRowHeight, TableWidth, TextAlignment, TextFragment, Textbox,
     TextboxHorizontalRelativeTo, TextboxMargins, TextboxVerticalRelativeTo, TextboxWrap, Theme,
@@ -57,6 +60,7 @@ use super::{
 pub(super) struct StyleNames<'a> {
     pub(super) paragraphs: &'a IndexMap<String, ParagraphStyleId>,
     pub(super) characters: &'a IndexMap<String, CharacterStyleId>,
+    pub(super) has_theme: bool,
 }
 
 /// The owned style-name namespaces produced by style declaration lowering.
@@ -71,6 +75,7 @@ pub(crate) struct SurfaceDesugar {
     themes: Vec<syntax::Theme>,
     styles: Vec<syntax::Style>,
     data_stores: Vec<syntax::DataStore>,
+    numberings: Vec<syntax::Numbering>,
     evaluation: Evaluation,
 }
 
@@ -122,6 +127,7 @@ impl SurfaceDesugar {
             themes,
             styles,
             data_stores,
+            Vec::new(),
             Evaluation::empty(),
         )
     }
@@ -132,6 +138,7 @@ impl SurfaceDesugar {
         themes: Vec<syntax::Theme>,
         styles: Vec<syntax::Style>,
         data_stores: Vec<syntax::DataStore>,
+        numberings: Vec<syntax::Numbering>,
         evaluation: Evaluation,
     ) -> Self {
         Self {
@@ -140,6 +147,7 @@ impl SurfaceDesugar {
             themes,
             styles,
             data_stores,
+            numberings,
             evaluation,
         }
     }
@@ -157,11 +165,19 @@ impl SurfaceDesugar {
         let (styles, style_names) =
             Self::lower_styles(self.styles, theme.is_some(), &mut diagnostics);
         let (custom_xml, store_names) = Self::lower_data_stores(self.data_stores, &mut diagnostics);
+        let (numberings, numbering_names) =
+            Self::lower_numberings(self.numberings, &mut diagnostics);
         let style_names = StyleNames {
             paragraphs: &style_names.paragraphs,
             characters: &style_names.characters,
+            has_theme: theme.is_some(),
         };
-        let mut content_controls = ContentControlContext::new(&store_names, &self.evaluation);
+        let mut content_controls = ContentControlContext::new(
+            &store_names,
+            &numberings,
+            &numbering_names,
+            &self.evaluation,
+        );
         let mut notes = NoteCatalog::new();
         let mut bookmarks = BookmarkCatalog::default();
         let mut comments = CommentCatalog::default();
@@ -210,6 +226,7 @@ impl SurfaceDesugar {
                 metadata,
                 theme,
                 styles,
+                numberings,
                 sections,
                 notes,
                 bookmarks,
@@ -351,7 +368,7 @@ impl SurfaceDesugar {
         let Some(record) = expression.record() else {
             diagnostics.push(Diagnostic::invalid_section_argument(
                 "line_numbering",
-                "a record `(count_by: <positive integer>, start: <nonnegative integer>, restart: continuous|page|section, distance: auto|<nonnegative length>)`",
+                "a record `{ count_by: <positive integer>, start: <nonnegative integer>, restart: .continuous|.page|.section, distance: .auto|<nonnegative length> }`",
                 origin,
             ));
             return None;
@@ -465,21 +482,18 @@ impl SurfaceDesugar {
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Option<LineNumberRestart> {
         let origin = expression.origin();
-        let identifier = (!expression.is_negative())
-            .then(|| expression.scalar_token())
-            .flatten()
-            .filter(|token| token.kind() == syntax::SyntaxKind::Identifier)
-            .map(|token| token.text().to_owned());
-        let restart = identifier.as_deref().and_then(|value| match value {
-            "continuous" => Some(LineNumberRestart::Continuous),
-            "page" => Some(LineNumberRestart::Page),
-            "section" => Some(LineNumberRestart::Section),
-            _ => None,
-        });
+        let restart = expression
+            .dot_variant()
+            .and_then(|token| match token.text() {
+                "continuous" => Some(LineNumberRestart::Continuous),
+                "page" => Some(LineNumberRestart::Page),
+                "section" => Some(LineNumberRestart::Section),
+                _ => None,
+            });
         if restart.is_none() {
             diagnostics.push(Diagnostic::invalid_section_argument(
                 name,
-                "`continuous`, `page`, or `section`",
+                "`.continuous`, `.page`, or `.section`",
                 origin,
             ));
         }
@@ -492,13 +506,16 @@ impl SurfaceDesugar {
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Option<Option<Length>> {
         let origin = expression.origin();
-        let identifier = (!expression.is_negative())
-            .then(|| expression.scalar_token())
-            .flatten()
-            .filter(|token| token.kind() == syntax::SyntaxKind::Identifier)
-            .map(|token| token.text().to_owned());
-        if identifier.as_deref() == Some("auto") {
-            return Some(None);
+        if let Some(variant) = expression.dot_variant() {
+            if variant.text() == "auto" {
+                return Some(None);
+            }
+            diagnostics.push(Diagnostic::invalid_section_argument(
+                name,
+                "`.auto` or a nonnegative absolute length in `pt`, `mm`, `cm`, or `in`",
+                origin,
+            ));
+            return None;
         }
         let length = (!expression.is_negative())
             .then(|| expression.scalar_token())
@@ -513,7 +530,7 @@ impl SurfaceDesugar {
         let Some(length) = length else {
             diagnostics.push(Diagnostic::invalid_section_argument(
                 name,
-                "`auto` or a nonnegative absolute length in `pt`, `mm`, `cm`, or `in`",
+                "`.auto` or a nonnegative absolute length in `pt`, `mm`, `cm`, or `in`",
                 origin,
             ));
             return None;
@@ -541,16 +558,31 @@ impl SurfaceDesugar {
         let constructor = kind.as_str();
         let mut slot = None;
         let mut kind_seen = false;
-        for argument in region.arguments() {
+        for argument in region.call_arguments() {
             let argument_origin = argument.origin();
-            let Some(name_token) = argument.name() else {
-                diagnostics.push(Diagnostic::internal_invariant(
-                    "parsed header/footer argument has no name",
-                    argument_origin,
+            let span = if let Some(name_token) = argument.name() {
+                let name = name_token.text();
+                if name != "kind" {
+                    diagnostics.push(Diagnostic::unsupported_header_footer_argument(
+                        constructor,
+                        name,
+                        SourceSpan::from_range(name_token.text_range()),
+                    ));
+                    continue;
+                }
+                SourceSpan::from_range(name_token.text_range())
+            } else {
+                argument_origin
+            };
+            if kind_seen {
+                diagnostics.push(Diagnostic::duplicate_header_footer_argument(
+                    constructor,
+                    "kind",
+                    span,
                 ));
                 continue;
-            };
-            let name = name_token.text();
+            }
+            kind_seen = true;
             let Some(value) = argument.value() else {
                 diagnostics.push(Diagnostic::internal_invariant(
                     "parsed header/footer argument has no value",
@@ -558,35 +590,22 @@ impl SurfaceDesugar {
                 ));
                 continue;
             };
-            if name != "kind" {
-                diagnostics.push(Diagnostic::unsupported_header_footer_argument(
-                    constructor,
-                    name,
-                    SourceSpan::from_range(name_token.text_range()),
-                ));
-                continue;
-            }
-            if kind_seen {
-                diagnostics.push(Diagnostic::duplicate_header_footer_argument(
-                    constructor,
-                    name,
-                    SourceSpan::from_range(name_token.text_range()),
-                ));
-                continue;
-            }
-            kind_seen = true;
-            let found = value.scalar_token().map_or_else(
-                || "<non-scalar>".to_owned(),
-                |token| token.text().to_owned(),
-            );
-            slot = match found.as_str() {
-                "default" => Some(HeaderFooterSlot::Default),
-                "first" => Some(HeaderFooterSlot::First),
-                "even" => Some(HeaderFooterSlot::Even),
+            slot = match value.dot_variant().as_ref().map(|token| token.text()) {
+                Some("default") => Some(HeaderFooterSlot::Default),
+                Some("first") => Some(HeaderFooterSlot::First),
+                Some("even") => Some(HeaderFooterSlot::Even),
                 _ => {
+                    let found = if let Some(variant) = value.dot_variant() {
+                        format!(".{}", variant.text())
+                    } else {
+                        value.scalar_token().map_or_else(
+                            || "<non-scalar>".to_owned(),
+                            |token| token.text().to_owned(),
+                        )
+                    };
                     diagnostics.push(Diagnostic::invalid_header_footer_argument(
                         constructor,
-                        name,
+                        "kind",
                         &found,
                         value.origin(),
                     ));
@@ -595,11 +614,7 @@ impl SurfaceDesugar {
             };
         }
         if !kind_seen {
-            diagnostics.push(Diagnostic::missing_header_footer_argument(
-                constructor,
-                "kind",
-                origin,
-            ));
+            slot = Some(HeaderFooterSlot::Default);
         }
         let blocks = Self::lower_blocks(
             region.blocks(),
@@ -743,10 +758,8 @@ impl SurfaceDesugar {
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Option<PageSize> {
         let origin = expression.origin();
-        let preset = (!expression.is_negative())
-            .then(|| expression.scalar_token())
-            .flatten()
-            .filter(|token| token.kind() == syntax::SyntaxKind::Identifier)
+        let preset = expression
+            .dot_variant()
             .and_then(|token| match token.text() {
                 "a3" => Some(PageSizePreset::A3),
                 "a4" => Some(PageSizePreset::A4),
@@ -765,7 +778,7 @@ impl SurfaceDesugar {
         else {
             diagnostics.push(Diagnostic::invalid_section_argument(
                 "page.size",
-                "`a3`, `a4`, `a5`, `letter`, `legal`, `tabloid`, or `(width: ..., height: ...)`",
+                "`.a3`, `.a4`, `.a5`, `.letter`, `.legal`, `.tabloid`, or `{ width: ..., height: ... }`",
                 origin,
             ));
             return None;
@@ -832,10 +845,8 @@ impl SurfaceDesugar {
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Option<PageOrientation> {
         let origin = expression.origin();
-        let orientation = (!expression.is_negative())
-            .then(|| expression.scalar_token())
-            .flatten()
-            .filter(|token| token.kind() == syntax::SyntaxKind::Identifier)
+        let orientation = expression
+            .dot_variant()
             .and_then(|token| match token.text() {
                 "portrait" => Some(PageOrientation::Portrait),
                 "landscape" => Some(PageOrientation::Landscape),
@@ -844,7 +855,7 @@ impl SurfaceDesugar {
         if orientation.is_none() {
             diagnostics.push(Diagnostic::invalid_section_argument(
                 name,
-                "`portrait` or `landscape`",
+                "`.portrait` or `.landscape`",
                 origin,
             ));
         }
@@ -1219,6 +1230,10 @@ impl SurfaceDesugar {
                 }
                 syntax::Block::Toc(toc) => match Self::lower_toc(toc) {
                     Ok(toc) => lowered.push(Block::TableOfContents(toc)),
+                    Err(mut errors) => diagnostics.append(&mut errors),
+                },
+                syntax::Block::Break(break_block) => match Self::lower_break_block(break_block) {
+                    Ok((kind, origin)) => lowered.push(Block::Break { kind, origin }),
                     Err(mut errors) => diagnostics.append(&mut errors),
                 },
                 syntax::Block::ContentControl(control) => {

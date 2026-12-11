@@ -90,6 +90,48 @@ impl WordDocument {
     pub(crate) fn image_handles(&self) -> impl Iterator<Item = ImageHandle> + '_ {
         block_image_handles(&self.blocks)
     }
+
+    pub(crate) fn external_hyperlinks(&self) -> Vec<Text> {
+        let mut urls = Vec::new();
+        DocumentBlock::collect_external_hyperlinks(&self.blocks, &mut urls);
+        urls
+    }
+}
+
+impl DocumentBlock {
+    pub(crate) fn collect_external_hyperlinks(blocks: &[Self], out: &mut Vec<Text>) {
+        for block in blocks {
+            match block {
+                Self::Paragraph(paragraph) => {
+                    for marker in paragraph.range_markers() {
+                        let (_, kind) = marker.parts();
+                        if let RangeMarkerKind::HyperlinkStart(link) = kind
+                            && let WordHyperlinkTarget::External(url) = link.target()
+                        {
+                            out.push(url.clone());
+                        }
+                    }
+                }
+                Self::Table(table) => {
+                    for cell in table
+                        .header()
+                        .into_iter()
+                        .chain(table.rows())
+                        .flat_map(TableRow::cells)
+                    {
+                        Self::collect_external_hyperlinks(cell.blocks(), out);
+                    }
+                }
+                Self::Textbox(textbox) => {
+                    Self::collect_external_hyperlinks(textbox.blocks(), out);
+                }
+                Self::ContentControl(control) => {
+                    Self::collect_external_hyperlinks(control.blocks(), out);
+                }
+                Self::InlineImage(_) => {}
+            }
+        }
+    }
 }
 
 pub(crate) fn blocks_require_field_update(blocks: &[DocumentBlock]) -> bool {

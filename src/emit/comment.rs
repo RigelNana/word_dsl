@@ -26,8 +26,15 @@ impl<W: Write + Seek> Emitter<W> {
             .iter()
             .flat_map(|comment| comment.blocks())
             .any(Self::block_has_textbox);
-        if has_images {
+        let has_external_hyperlinks = comments
+            .comments()
+            .iter()
+            .flat_map(|comment| comment.blocks())
+            .any(Self::block_has_external_hyperlinks);
+        if has_images || has_external_hyperlinks {
             root.push_attribute(("xmlns:r", OFFICE_DOCUMENT_RELATIONSHIPS_NAMESPACE));
+        }
+        if has_images {
             Self::write_drawing_namespaces(&mut root);
         } else if has_textboxes {
             Self::write_wordprocessing_drawing_namespaces(&mut root);

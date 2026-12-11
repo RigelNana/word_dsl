@@ -232,11 +232,15 @@ flowchart LR
 
 所有 block story 共用同一计划：section 正文、header/footer、note/endnote、comment body、textbox、block content control 与主文档不建立第二套 evaluator。table cell 的 block body 也回到这条 story-aware block lowering；table/row 两层只增加前端 grammar context，不增加文档 IR control-flow 节点。inline component 同样通过当前实例切换后进入既有 typed inline lowering，因此 bookmark、revision、note 与 style 语义不被压成字符串。当前硬边界为每个递归 host collection、generated collection item 与总循环/comprehension 步数 100,000、活动控制流展开深度 128、展开节点 50,000、scalar token expression 512 个节点、callable 1,024 个、单 callable 参数 64 个、调用图边 10,000 条、总调用 100,000 次和活动调用深度 128；越界在 Core 构造前产生稳定诊断。
 
-v0.24 的 table body 先被固化为有限 header/row/cell sequence，再由 Surface lowering 构造既有 Core `Table/TableRow/TableCell`。旧 `header:`/`rows:` 参数和新 body 互斥；header placement、空展开、span literal、row/cell content control 约束在 Core 边界闭合。后续 HIR → MIR 继续独占 occupancy/width 求解，并在分配扁平 matrix 前 checked `row_count × column_count` 且限制 1,000,000 slot。
+表格统一使用 `@table(...) { @thead / @row / @cell }` 结构化 body 语法（已移除旧 `header:`/`rows:` 参数形式），由 Pure Frontend 先固化为有限 header/row/cell sequence，再由 Surface lowering 构造既有 Core `Table/TableRow/TableCell`；row/cell 内容控件使用 `sdt: { kind: .<kind>, ... }`。header placement、空展开、span literal、row/cell 内容控件约束在 Core 边界闭合。后续 HIR → MIR 继续独占 occupancy/width 求解，并在分配扁平 matrix 前 checked `row_count × column_count` 且限制 1,000,000 slot。
+
+Surface 语法采用可选顶部 `--- ... ---` Code preamble 与 `@` 触发的 Markup body 两模式切分、统一的 `.variant` 点前缀枚举值与 `{ ... }` record；这些表面形式在 `Syntax -> Frontend -> Core` 边界完全归一化，不改变 Core/HIR/MIR/LIR 的类型模型、确定性输出或 OOXML schema 边界。
 
 v0.25 的 table/row/cell 直接格式在同一 Surface → Core 边界闭合形状和值域：table format 保存 alignment/indent/direction/cell-spacing/default-margins/borders/shading，row format 保存 typed height 与三态 allow-split，cell format 保存 margins/borders/shading/vertical-alignment/text-direction/wrap/fit-text。它们与 table/row/cell 一同跨 Core/HIR/MIR 传播，不进入通用 property map；MIR 负责把绝对长度正规化为 twips，并让纵向 continuation cell 继承起始 cell 的格式。LIR 仅保留 schema-ready enum/twips/explicit-bool；emitter 只按 `CT_TblPr`、`CT_TrPr`、`CT_TcPr` 顺序序列化，不推导或修复上游格式。
 
 v0.26 的 page/section 标准版式继续遵守同一 per-layer typed seam：Surface/Core 把 preset/custom page size、可选 orientation、uniform/four-side margins、header/footer distance、gutter、mirror-margins、equal-column count/spacing/separator 闭合为 `SectionFormat`；HIR 只保留 Word-independent length 与 semantic enum；MIR 才把长度正规化为 twips、展开纸型并在 landscape preset 上交换宽高；LIR 只保存 `PageProperties`/`SectionColumns` 的 schema-ready 值。`Optional<bool>` 保留省略、显式 true、显式 false 三态；emitter 只按 `CT_SectPr` 顺序写 `pgSz/pgMar/mirrorMargins/lnNumType/cols`，不求解页面布局。
+
+v0.27 的排版基础（`@page_break`/`@column_break`/`@br`/`@tab`/`@link`）与多级编号/列表（`numbering`、`@list`/`@item`、`id:`/`continue_from:`、`apply_to_headings`）沿同一单向分层推进：Pure Frontend 为 `@list` 新增 `ExpansionContext::List` 以便在 Core 之前有限展开列表内 `@if`/`@for`/`@match`；Core 校验 URL scheme allowlist、1–9 级深度与 `%k` 占位符；HIR 解析前向书签链接目标与 story 局部列表续编 ID；MIR 将多级编号、块级 `@item { ... }` 续段缩进、列表续编共享 `NumberingInstanceId` 以及按需 `apply_to_headings` 标题编号绑定全部正规化；LIR 仅携带按 story 局部去重的外部超链接关系与 schema-ready `AbstractNumbering`/`NumberingInstance`/`HeadingNumberingBinding`，emitter 按 `CT_Lvl`、`CT_Num`、`CT_PPr`、`w:hyperlink` 与 `.rels` 的固定顺序输出。
 
 `fn` 只返回 data，`component` 只返回 `blocks` 或 `inline`，三种调用 context 在 catalog 阶段区分。catalog 先建立声明签名供顺序 `let` 调用；binding 类型确定后再统一验证函数体、default、调用实参、context 与 DAG。`TypeCatalog` 是参数 schema、callable 和 expression lowering 共用的 nominal type seam；`TypedExprPlan` 是静态分析和运行求值之间的唯一表达式接口，实值与声明返回类型仍在执行边界复查。
 
@@ -365,7 +369,7 @@ Inline =
 
 当前 v0.16 将 Surface 的 `[[revision(kind:, author:, date:) [content]]` 降为 HIR inline `RevisionRange { revision: HirRevisionId, content, origin }`，catalog entry 保存 typed `Insert|Delete`、author、可选 RFC 3339 date 与 provenance。当前只允许 main story 中的非空同段 range；内容仅接受 text 与现有六种 inline-formatting wrapper，拒绝 field/bookmark/comment/note/nested revision 和其他 story。
 
-当前 v0.17 character-style slice 将 `style <name>: character` 注册到独立 typed catalog，并把 `span(style: styles.<name>) [content]` 降为 HIR `Inline::Span { CharacterStyleId, InlineSequence }`。MIR 把 style reference 折叠到每个 inner run 的 `RunProperties.character_style`，span 两端设置 merge barrier，嵌套时最内层 style 胜出；LIR 在 `w:rPr` 首位写 `w:rStyle`。paragraph/character style 名称可同名但按使用上下文解析，错误 kind 在 Core 阶段诊断。
+当前 executable character-format slice 将 `style <name>: character` 注册到独立 typed catalog，并把 `span(style?: ..., font?: ..., color?: ...) [content]` 降为 HIR `Inline::Span { style: Option<CharacterStyleId>, direct: CharacterStyleProperties, content }`。MIR 将可选 style reference 和逐字段合并后的 direct properties 折叠到每个 inner run；span 两端设置 merge barrier，嵌套时最内层显式 style/direct 字段胜出。LIR 在 `w:rPr` 首位写可选 `w:rStyle`，随后按 schema order 写 direct properties，因此直接格式遵循 Word 级联并覆盖命名字符样式。paragraph/character style 名称可同名但按使用上下文解析，错误 kind 在 Core 阶段诊断。
 
 ### 5.5 安全域模型
 

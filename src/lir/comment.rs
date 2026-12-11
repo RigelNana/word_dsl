@@ -82,6 +82,14 @@ impl WordComments {
         self.comments.iter().flat_map(WordComment::image_handles)
     }
 
+    pub(crate) fn external_hyperlinks(&self) -> Vec<Text> {
+        let mut urls = Vec::new();
+        for comment in &self.comments {
+            DocumentBlock::collect_external_hyperlinks(comment.blocks(), &mut urls);
+        }
+        urls
+    }
+
     pub(crate) fn requires_field_update(&self) -> bool {
         self.comments.iter().any(WordComment::requires_field_update)
     }

@@ -1,8 +1,10 @@
 use super::*;
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct Metadata {
     syntax: SyntaxNode,
 }
+
 impl Metadata {
     pub(crate) fn cast(syntax: SyntaxNode) -> Option<Self> {
         (syntax.kind() == SyntaxKind::Metadata).then_some(Self { syntax })
@@ -16,9 +18,11 @@ impl Metadata {
         SourceSpan::from_range(self.syntax.text_range())
     }
 }
+
 pub(crate) struct MetadataProperty {
     syntax: SyntaxNode,
 }
+
 impl MetadataProperty {
     pub(crate) fn cast(syntax: SyntaxNode) -> Option<Self> {
         (syntax.kind() == SyntaxKind::MetadataProperty).then_some(Self { syntax })
@@ -39,10 +43,12 @@ impl MetadataProperty {
         SourceSpan::from_range(self.syntax.text_range())
     }
 }
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct Theme {
     syntax: SyntaxNode,
 }
+
 impl Theme {
     pub(crate) fn cast(syntax: SyntaxNode) -> Option<Self> {
         (syntax.kind() == SyntaxKind::Theme).then_some(Self { syntax })
@@ -56,9 +62,11 @@ impl Theme {
         SourceSpan::from_range(self.syntax.text_range())
     }
 }
+
 pub(crate) struct ThemeProperty {
     syntax: SyntaxNode,
 }
+
 impl ThemeProperty {
     pub(crate) fn cast(syntax: SyntaxNode) -> Option<Self> {
         (syntax.kind() == SyntaxKind::ThemeProperty).then_some(Self { syntax })
@@ -79,21 +87,23 @@ impl ThemeProperty {
         SourceSpan::from_range(self.syntax.text_range())
     }
 }
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct Style {
     syntax: SyntaxNode,
 }
+
 impl Style {
     pub(crate) fn cast(syntax: SyntaxNode) -> Option<Self> {
         (syntax.kind() == SyntaxKind::Style).then_some(Self { syntax })
     }
 
     pub(crate) fn name(&self) -> Option<SyntaxToken> {
-        self.identifiers().next()
+        self.identifiers().nth(1)
     }
 
     pub(crate) fn kind_token(&self) -> Option<SyntaxToken> {
-        self.identifiers().nth(1)
+        self.identifiers().nth(2)
     }
 
     pub(crate) fn properties(&self) -> impl Iterator<Item = StyleProperty> + '_ {
@@ -111,9 +121,11 @@ impl Style {
             .filter(|token| token.kind() == SyntaxKind::Identifier)
     }
 }
+
 pub(crate) struct StyleProperty {
     syntax: SyntaxNode,
 }
+
 impl StyleProperty {
     pub(crate) fn cast(syntax: SyntaxNode) -> Option<Self> {
         (syntax.kind() == SyntaxKind::StyleProperty).then_some(Self { syntax })
@@ -134,10 +146,12 @@ impl StyleProperty {
         SourceSpan::from_range(self.syntax.text_range())
     }
 }
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct DataStore {
     syntax: SyntaxNode,
 }
+
 impl DataStore {
     pub(crate) fn cast(syntax: SyntaxNode) -> Option<Self> {
         (syntax.kind() == SyntaxKind::DataStore).then_some(Self { syntax })
@@ -147,7 +161,8 @@ impl DataStore {
         self.syntax
             .children_with_tokens()
             .filter_map(|element| element.into_token())
-            .find(|token| token.kind() == SyntaxKind::Identifier)
+            .filter(|token| token.kind() == SyntaxKind::Identifier)
+            .nth(1)
     }
 
     pub(crate) fn properties(&self) -> impl Iterator<Item = DataStoreProperty> + '_ {
@@ -158,12 +173,66 @@ impl DataStore {
         SourceSpan::from_range(self.syntax.text_range())
     }
 }
+
 pub(crate) struct DataStoreProperty {
     syntax: SyntaxNode,
 }
+
 impl DataStoreProperty {
     pub(crate) fn cast(syntax: SyntaxNode) -> Option<Self> {
         (syntax.kind() == SyntaxKind::DataStoreProperty).then_some(Self { syntax })
+    }
+
+    pub(crate) fn name(&self) -> Option<SyntaxToken> {
+        self.syntax
+            .children_with_tokens()
+            .filter_map(|element| element.into_token())
+            .find(|token| token.kind() == SyntaxKind::Identifier)
+    }
+
+    pub(crate) fn value(&self) -> Option<Expression> {
+        self.syntax.children().find_map(Expression::cast)
+    }
+
+    pub(crate) fn origin(&self) -> SourceSpan {
+        SourceSpan::from_range(self.syntax.text_range())
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct Numbering {
+    syntax: SyntaxNode,
+}
+
+impl Numbering {
+    pub(crate) fn cast(syntax: SyntaxNode) -> Option<Self> {
+        (syntax.kind() == SyntaxKind::Numbering).then_some(Self { syntax })
+    }
+
+    pub(crate) fn name(&self) -> Option<SyntaxToken> {
+        self.syntax
+            .children_with_tokens()
+            .filter_map(|element| element.into_token())
+            .filter(|token| token.kind() == SyntaxKind::Identifier)
+            .nth(1)
+    }
+
+    pub(crate) fn properties(&self) -> impl Iterator<Item = NumberingProperty> + '_ {
+        self.syntax.children().filter_map(NumberingProperty::cast)
+    }
+
+    pub(crate) fn origin(&self) -> SourceSpan {
+        SourceSpan::from_range(self.syntax.text_range())
+    }
+}
+
+pub(crate) struct NumberingProperty {
+    syntax: SyntaxNode,
+}
+
+impl NumberingProperty {
+    pub(crate) fn cast(syntax: SyntaxNode) -> Option<Self> {
+        (syntax.kind() == SyntaxKind::NumberingProperty).then_some(Self { syntax })
     }
 
     pub(crate) fn name(&self) -> Option<SyntaxToken> {
@@ -296,7 +365,8 @@ impl EnumDeclaration {
         self.syntax
             .children_with_tokens()
             .filter_map(|element| element.into_token())
-            .find(|token| token.kind() == SyntaxKind::Identifier)
+            .filter(|token| token.kind() == SyntaxKind::Identifier)
+            .nth(1)
     }
 
     pub(crate) fn variants(&self) -> impl Iterator<Item = SyntaxToken> + '_ {
@@ -330,7 +400,8 @@ impl LetDeclaration {
         self.syntax
             .children_with_tokens()
             .filter_map(|element| element.into_token())
-            .find(|token| token.kind() == SyntaxKind::Identifier)
+            .filter(|token| token.kind() == SyntaxKind::Identifier)
+            .nth(1)
     }
 
     pub(crate) fn value(&self) -> Option<Expression> {
@@ -386,7 +457,8 @@ impl FunctionDeclaration {
         self.syntax
             .children_with_tokens()
             .filter_map(|element| element.into_token())
-            .find(|token| token.kind() == SyntaxKind::Identifier)
+            .filter(|token| token.kind() == SyntaxKind::Identifier)
+            .nth(1)
     }
 
     pub(crate) fn parameters(&self) -> impl Iterator<Item = CallableParameter> + '_ {
@@ -426,7 +498,8 @@ impl ComponentDeclaration {
         self.syntax
             .children_with_tokens()
             .filter_map(|element| element.into_token())
-            .find(|token| token.kind() == SyntaxKind::Identifier)
+            .filter(|token| token.kind() == SyntaxKind::Identifier)
+            .nth(1)
     }
 
     pub(crate) fn parameters(&self) -> impl Iterator<Item = CallableParameter> + '_ {

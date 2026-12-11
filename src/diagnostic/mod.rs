@@ -6,7 +6,9 @@ mod bookmark;
 mod code;
 mod comment;
 mod content_control;
+mod link;
 mod note;
+mod numbering;
 mod region;
 mod revision;
 mod table;
@@ -67,7 +69,7 @@ impl Diagnostic {
     pub(crate) fn invalid_list_kind(found: &str, primary_span: SourceSpan) -> Self {
         Self {
             code: DiagnosticCode::InvalidListKind,
-            message: format!("list kind must be `unordered` or `ordered`, found `{found}`"),
+            message: format!("list kind must be `.unordered` or `.ordered`, found `{found}`"),
             primary_span,
         }
     }
@@ -680,7 +682,7 @@ impl Diagnostic {
         Self {
             code: DiagnosticCode::UnsupportedFieldCall,
             message: format!(
-                "unsupported field call `{found}`; expected `word.page_number()`, `word.page_count()`, `word.ref(name:)`, or `word.page_ref(name:)`"
+                "unsupported field call `{found}`; expected `@word.page()`, `@word.pages()`, `@word.ref(...)`, or `@word.page_ref(...)`"
             ),
             primary_span,
         }
@@ -823,10 +825,11 @@ impl Diagnostic {
         }
     }
 
-    pub(crate) fn missing_span_style_argument(primary_span: SourceSpan) -> Self {
+    pub(crate) fn missing_span_formatting_argument(primary_span: SourceSpan) -> Self {
         Self {
             code: DiagnosticCode::MissingSpanStyleArgument,
-            message: "span requires `style`".to_owned(),
+            message: "span requires at least one of `style`, `font`, `color`, or a font property"
+                .to_owned(),
             primary_span,
         }
     }

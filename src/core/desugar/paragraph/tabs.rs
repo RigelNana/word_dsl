@@ -18,7 +18,7 @@ impl SurfaceDesugar {
             let Some(record) = item.record() else {
                 diagnostics.push(reporter.invalid(
                     &format!("tabs[{index}]"),
-                    "`(position: <length>, alignment: <kind>, leader: <kind>)`",
+                    "`{ position: <length>, alignment: .<kind>, leader: .<kind> }`",
                     item_origin,
                 ));
                 continue;
@@ -102,8 +102,8 @@ impl SurfaceDesugar {
         reporter: DiagnosticReporter,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Option<TabAlignment> {
-        let identifier = Self::paragraph_identifier(&expression);
-        let value = identifier.as_deref().and_then(|value| match value {
+        let variant = Self::dot_variant_text(&expression);
+        let value = variant.as_deref().and_then(|value| match value {
             "start" => Some(TabAlignment::Start),
             "center" => Some(TabAlignment::Center),
             "end" => Some(TabAlignment::End),
@@ -115,7 +115,7 @@ impl SurfaceDesugar {
         if value.is_none() {
             diagnostics.push(reporter.invalid(
                 name,
-                "`start`, `center`, `end`, `decimal`, `bar`, or `clear`",
+                "`.start`, `.center`, `.end`, `.decimal`, `.bar`, or `.clear`",
                 expression.origin(),
             ));
         }
@@ -128,8 +128,8 @@ impl SurfaceDesugar {
         reporter: DiagnosticReporter,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Option<TabLeader> {
-        let identifier = Self::paragraph_identifier(&expression);
-        let value = identifier.as_deref().and_then(|value| match value {
+        let variant = Self::dot_variant_text(&expression);
+        let value = variant.as_deref().and_then(|value| match value {
             "none" => Some(TabLeader::None),
             "dot" => Some(TabLeader::Dot),
             "hyphen" => Some(TabLeader::Hyphen),
@@ -141,7 +141,7 @@ impl SurfaceDesugar {
         if value.is_none() {
             diagnostics.push(reporter.invalid(
                 name,
-                "`none`, `dot`, `hyphen`, `underscore`, `heavy`, or `middle_dot`",
+                "`.none`, `.dot`, `.hyphen`, `.underscore`, `.heavy`, or `.middle_dot`",
                 expression.origin(),
             ));
         }

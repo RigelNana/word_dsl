@@ -58,6 +58,13 @@ impl HeaderFooterPart {
     pub(crate) fn image_handles(&self) -> impl Iterator<Item = ImageHandle> + '_ {
         document::block_image_handles(&self.blocks)
     }
+
+    pub(crate) fn external_hyperlinks(&self) -> Vec<super::Text> {
+        let mut urls = Vec::new();
+        DocumentBlock::collect_external_hyperlinks(&self.blocks, &mut urls);
+        urls
+    }
+
     pub(crate) fn blocks(&self) -> &[DocumentBlock] {
         &self.blocks
     }

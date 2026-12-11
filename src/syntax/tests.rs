@@ -3,26 +3,26 @@ use crate::DiagnosticCode;
 
 #[test]
 fn cst_retains_every_source_byte() {
-    let source = "// lead\r\ndocument {\n  // body\n  paragraph [ 你好 // literal ]\n}\n";
+    let source = "// lead\r\n@document {\n  // body\n  @p [ 你好 // literal ]\n}\n";
     let parse = Parse::new(source);
 
-    assert!(parse.diagnostics().is_empty());
+    assert!(parse.diagnostics().is_empty(), "{:#?}", parse.diagnostics());
     assert_eq!(parse.syntax().text().to_string(), source);
 }
 
 #[test]
 fn explicit_sections_are_lossless_and_expose_typed_arguments_and_blocks() {
     let source = concat!(
-        "section (\n",
-        "  page : ( size : a4, margin : 25mm, ),\n",
+        "@section (\n",
+        "  page : { size : .a4, margin : 25mm, },\n",
         "  columns : 2,\n",
         ") {\n",
-        "  paragraph [Two columns]\n",
+        "  @p [Two columns]\n",
         "}\n",
     );
     let parse = Parse::new(source);
 
-    assert!(parse.diagnostics().is_empty());
+    assert!(parse.diagnostics().is_empty(), "{:#?}", parse.diagnostics());
     assert_eq!(parse.syntax().text().to_string(), source);
     let document = parse.document().expect("valid source has a document");
     assert!(document.blocks().next().is_none());
@@ -52,10 +52,11 @@ fn explicit_sections_are_lossless_and_expose_typed_arguments_and_blocks() {
 
 #[test]
 fn heading_forms_are_lossless_and_expose_typed_levels() {
-    let source = "document {\r\n  ##  标题 **粗体**\r\n  heading ( level : 9 ) [显式标题]\r\n}\r\n";
+    let source =
+        "@document {\r\n  ##  标题 **粗体**\r\n  @heading ( level : 9 ) [显式标题]\r\n}\r\n";
     let parse = Parse::new(source);
 
-    assert!(parse.diagnostics().is_empty());
+    assert!(parse.diagnostics().is_empty(), "{:#?}", parse.diagnostics());
     assert_eq!(parse.syntax().text().to_string(), source);
     let document = parse.document().expect("valid source has a document");
     let mut blocks = document.blocks();
@@ -74,7 +75,7 @@ fn heading_forms_are_lossless_and_expose_typed_levels() {
 
 #[test]
 fn empty_heading_content_reports_exact_syntax_errors_losslessly() {
-    let source = "# \nheading(level: 1) []\n";
+    let source = "# \n@heading(level: 1) []\n";
     let parse = Parse::new(source);
 
     assert_eq!(parse.syntax().text().to_string(), source);
@@ -109,10 +110,10 @@ fn non_heading_hash_lines_remain_one_prose_paragraph() {
 
 #[test]
 fn list_forms_are_lossless_grouped_and_expose_typed_markers() {
-    let source = "document {\r\n  - first\r\n  - **second**\r\n  3. third\r\n  1. fourth\r\n  paragraph [break]\r\n  list ( kind : unordered ) {\r\n    item [explicit]\r\n  }\r\n}\r\n";
+    let source = "@document {\r\n  - first\r\n  - **second**\r\n  3. third\r\n  1. fourth\r\n  @p [break]\r\n  @list ( kind : .unordered ) {\r\n    @item [explicit]\r\n  }\r\n}\r\n";
     let parse = Parse::new(source);
 
-    assert!(parse.diagnostics().is_empty());
+    assert!(parse.diagnostics().is_empty(), "{:#?}", parse.diagnostics());
     assert_eq!(parse.syntax().text().to_string(), source);
     let document = parse.document().expect("valid source has a document");
     let mut blocks = document.blocks();
@@ -144,32 +145,31 @@ fn list_forms_are_lossless_grouped_and_expose_typed_markers() {
 }
 
 #[test]
-fn table_expression_is_lossless_and_exposes_nested_lists() {
+fn table_expression_is_lossless_and_exposes_typed_rows_and_cells() {
     let source = concat!(
-        "document {\r\n",
-        "  table(\r\n",
+        "@document {\r\n",
+        "  @table(\r\n",
         "    columns: [40mm, 2.5cm, 1in,], // fixed grid\r\n",
-        "    header: [\"区域\", '金额', \"增长\",],\r\n",
-        "    rows: [[\"华东\", \"1200\", \"8%\",], [\"华南\", \"900\", \"5%\",],],\r\n",
-        "  )\r\n",
+        "  ) {\r\n",
+        "    @thead { @cell[区域] @cell[金额] @cell[增长] }\r\n",
+        "    @row { @cell[华东] @cell[1200] @cell[8%] }\r\n",
+        "    @row { @cell[华南] @cell[900] @cell[5%] }\r\n",
+        "  }\r\n",
         "}\r\n",
     );
     let parse = Parse::new(source);
 
-    assert!(parse.diagnostics().is_empty());
+    assert!(parse.diagnostics().is_empty(), "{:#?}", parse.diagnostics());
     assert_eq!(parse.syntax().text().to_string(), source);
     let document = parse.document().expect("valid source has a document");
     let Some(Block::Table(table)) = document.blocks().next() else {
         panic!("document block was not a table");
     };
     let arguments: Vec<_> = table.arguments().collect();
-    assert_eq!(arguments.len(), 3);
+    assert_eq!(arguments.len(), 1);
     assert_eq!(
-        arguments
-            .iter()
-            .map(|argument| argument.name().expect("argument name").text().to_string())
-            .collect::<Vec<_>>(),
-        ["columns", "header", "rows"]
+        arguments[0].name().expect("argument name").text(),
+        "columns"
     );
     let columns = arguments[0]
         .value()
@@ -187,28 +187,23 @@ fn table_expression_is_lossless_and_exposes_nested_lists() {
             .collect::<Vec<_>>(),
         ["40mm", "2.5cm", "1in"]
     );
-    let rows = arguments[2]
-        .value()
-        .expect("rows value")
-        .list()
-        .expect("rows list");
-    assert_eq!(rows.items().count(), 2);
+    assert_eq!(table.items().count(), 3);
 }
 
 #[test]
 fn image_expression_is_lossless_and_exposes_typed_named_arguments() {
     let source = concat!(
-        "document {\r\n",
-        "  image ( // inline resource\r\n",
+        "@document {\r\n",
+        "  @image ( // inline resource\r\n",
         "    source : \"assets/logo.png\",\r\n",
-        "    size : ( width : 40mm, height : 20mm, ),\r\n",
+        "    size : { width : 40mm, height : 20mm, },\r\n",
         "    alt : \"公司标志\",\r\n",
         "  )\r\n",
         "}\r\n",
     );
     let parse = Parse::new(source);
 
-    assert!(parse.diagnostics().is_empty());
+    assert!(parse.diagnostics().is_empty(), "{:#?}", parse.diagnostics());
     assert_eq!(parse.syntax().text().to_string(), source);
     let document = parse.document().expect("valid source has a document");
     let Some(Block::Image(image)) = document.blocks().next() else {
@@ -235,8 +230,8 @@ fn image_expression_is_lossless_and_exposes_typed_named_arguments() {
 #[test]
 fn field_surface_is_lossless_and_exposes_typed_calls_and_ranges() {
     let source = concat!(
-        "paragraph [第 {{ word.page_number() }} 页，共 {{word.page_count()}} 页]\n",
-        "word.toc(\n",
+        "@p [第 @word.page() 页，共 @word.pages() 页]\n",
+        "@word.toc(\n",
         "  levels: 1..=3,\n",
         "  include_page_numbers: true,\n",
         "  hyperlinks: true,\n",
@@ -270,7 +265,10 @@ fn field_surface_is_lossless_and_exposes_typed_calls_and_ranges() {
             | Inline::Comment(_)
             | Inline::Revision(_)
             | Inline::Note(_)
-            | Inline::ContentControl(_) => None,
+            | Inline::ContentControl(_)
+            | Inline::Break(_)
+            | Inline::Tab(_)
+            | Inline::Link(_) => None,
         })
         .collect();
     assert_eq!(fields.len(), 2);
@@ -281,7 +279,7 @@ fn field_surface_is_lossless_and_exposes_typed_calls_and_ranges() {
             .identifiers()
             .map(|token| token.text().to_owned())
             .collect::<Vec<_>>(),
-        ["word", "page_number"]
+        ["word", "page"]
     );
 
     let Some(Block::Toc(toc)) = blocks.next() else {
@@ -308,16 +306,16 @@ fn field_surface_is_lossless_and_exposes_typed_calls_and_ranges() {
 #[test]
 fn textbox_surface_is_lossless_and_exposes_typed_arguments_and_blocks() {
     let source = concat!(
-        "document {\r\n",
-        "  textbox ( // floating note\r\n",
+        "@document {\r\n",
+        "  @textbox ( // floating note\r\n",
         "    width : 100pt,\r\n",
         "    height : 50pt,\r\n",
         "    x : -10pt,\r\n",
-        "    wrap : tight,\r\n",
-        "    margins : (top: 1pt, right: 2pt, bottom: 1pt, left: 2pt,),\r\n",
+        "    wrap : .tight,\r\n",
+        "    margins : {top: 1pt, right: 2pt, bottom: 1pt, left: 2pt,},\r\n",
         "  ) {\r\n",
-        "    paragraph [Box **body**]\r\n",
-        "    table(columns: [1in], rows: [[\"Cell\"]])\r\n",
+        "    @p [Box **body**]\r\n",
+        "    @table(columns: [1in]) { @row { @cell[Cell] } }\r\n",
         "  }\r\n",
         "}\r\n",
     );
@@ -354,11 +352,11 @@ fn textbox_surface_is_lossless_and_exposes_typed_arguments_and_blocks() {
 }
 
 #[test]
-fn inline_note_surface_is_lossless_and_exposes_typed_arguments_and_blocks() {
+fn inline_note_surface_is_lossless_and_exposes_typed_kind_and_blocks() {
     let source = concat!(
-        "paragraph [Before note(kind: footnote) {\n",
-        "  paragraph [Rich **body**]\n",
-        "  list(kind: unordered) { item [one] }\n",
+        "@p [Before @footnote {\n",
+        "  @p [Rich **body**]\n",
+        "  @list(.unordered) { @item [one] }\n",
         "} after]\n",
     );
     let parse = Parse::new(source);
@@ -388,21 +386,13 @@ fn inline_note_surface_is_lossless_and_exposes_typed_arguments_and_blocks() {
             | Inline::Comment(_)
             | Inline::Revision(_)
             | Inline::Bookmark(_)
-            | Inline::ContentControl(_) => None,
+            | Inline::ContentControl(_)
+            | Inline::Break(_)
+            | Inline::Tab(_)
+            | Inline::Link(_) => None,
         })
         .expect("paragraph contains a typed note");
-    let arguments: Vec<_> = note.arguments().collect();
-    assert_eq!(arguments.len(), 1);
-    assert_eq!(arguments[0].name().expect("argument name").text(), "kind");
-    assert_eq!(
-        arguments[0]
-            .value()
-            .expect("argument value")
-            .scalar_token()
-            .expect("kind token")
-            .text(),
-        "footnote"
-    );
+    assert_eq!(note.kind_token().expect("note kind").text(), "footnote");
     let blocks: Vec<_> = note.blocks().collect();
     assert_eq!(blocks.len(), 2);
     assert!(matches!(blocks[0], Block::Paragraph(_)));
@@ -412,10 +402,10 @@ fn inline_note_surface_is_lossless_and_exposes_typed_arguments_and_blocks() {
 #[test]
 fn inline_comment_surface_is_lossless_and_exposes_arguments_anchor_and_body() {
     let source = concat!(
-        "paragraph [Before [[comment(author: \"Alice\", initials: \"AL\") [reviewed **text**] {\n",
-        "  paragraph [Please revise.]\n",
-        "  table(columns: [1in], rows: [[\"Cell\"]])\n",
-        "}] after]\n",
+        "@p [Before @comment(author: \"Alice\", initials: \"AL\")[reviewed **text**]{\n",
+        "  @p [Please revise.]\n",
+        "  @table(columns: [1in]) { @row { @cell[Cell] } }\n",
+        "} after]\n",
     );
     let parse = Parse::new(source);
 
@@ -444,7 +434,10 @@ fn inline_comment_surface_is_lossless_and_exposes_arguments_anchor_and_body() {
             | Inline::Bookmark(_)
             | Inline::Revision(_)
             | Inline::Note(_)
-            | Inline::ContentControl(_) => None,
+            | Inline::ContentControl(_)
+            | Inline::Break(_)
+            | Inline::Tab(_)
+            | Inline::Link(_) => None,
         })
         .expect("paragraph contains a typed comment");
     let arguments: Vec<_> = comment.arguments().collect();
@@ -474,10 +467,10 @@ fn inline_comment_surface_is_lossless_and_exposes_arguments_anchor_and_body() {
 }
 
 #[test]
-fn inline_bookmark_surface_is_lossless_and_exposes_named_argument_and_content() {
+fn inline_bookmark_surface_is_lossless_and_exposes_argument_and_content() {
     let source = concat!(
-        "paragraph [Before [[bookmark(name: \"gross_margin\") [**Gross** __margin__]] after]\n",
-        "paragraph [{{ word.ref(name: \"gross_margin\") }}]\n",
+        "@p [Before @bookmark(\"gross_margin\")[**Gross** __margin__] after]\n",
+        "@p [@word.ref(\"gross_margin\")]\n",
     );
     let parse = Parse::new(source);
 
@@ -501,9 +494,9 @@ fn inline_bookmark_surface_is_lossless_and_exposes_named_argument_and_content() 
             _ => None,
         })
         .expect("paragraph contains a typed bookmark");
-    let arguments: Vec<_> = bookmark.arguments().collect();
+    let arguments: Vec<_> = bookmark.call_arguments().collect();
     assert_eq!(arguments.len(), 1);
-    assert_eq!(arguments[0].name().expect("argument name").text(), "name");
+    assert!(arguments[0].name().is_none());
     let content: Vec<_> = bookmark
         .content()
         .expect("bookmark content")
@@ -523,8 +516,8 @@ fn inline_bookmark_surface_is_lossless_and_exposes_named_argument_and_content() 
 #[test]
 fn inline_span_surface_is_lossless_and_exposes_typed_style_argument_and_content() {
     let source = concat!(
-        "document {\r\n",
-        "  paragraph [Before span(style: styles.code_char) [typed **nested** content] after]\r\n",
+        "@document {\r\n",
+        "  @p [Before @span(style: styles.code_char) [typed **nested** content] after]\r\n",
         "}\r\n",
     );
     let parse = Parse::new(source);
@@ -544,7 +537,7 @@ fn inline_span_surface_is_lossless_and_exposes_typed_style_argument_and_content(
     let Inline::Span(span) = &items[1] else {
         panic!("second inline item was not a span");
     };
-    let arguments: Vec<_> = span.arguments().collect();
+    let arguments: Vec<_> = span.call_arguments().collect();
     assert_eq!(arguments.len(), 1);
     assert_eq!(arguments[0].name().expect("argument name").text(), "style");
     let style_tokens: Vec<_> = arguments[0]
@@ -567,8 +560,8 @@ fn inline_span_surface_is_lossless_and_exposes_typed_style_argument_and_content(
 #[test]
 fn inline_revision_surface_is_lossless_and_exposes_arguments_and_content() {
     let source = concat!(
-        "paragraph [Before [[revision(kind: delete, author: \"Alice\", ",
-        "date: \"2026-08-25T10:30:00Z\") [old **text**]] after]\n",
+        "@p [Before @del(author: \"Alice\", ",
+        "date: \"2026-08-25T10:30:00Z\")[old **text**] after]\n",
     );
     let parse = Parse::new(source);
 
@@ -587,11 +580,11 @@ fn inline_revision_surface_is_lossless_and_exposes_arguments_and_content() {
             _ => None,
         })
         .expect("paragraph contains a typed revision");
+    assert_eq!(revision.kind_token().expect("revision kind").text(), "del");
     let arguments: Vec<_> = revision.arguments().collect();
-    assert_eq!(arguments.len(), 3);
-    assert_eq!(arguments[0].name().expect("kind name").text(), "kind");
-    assert_eq!(arguments[1].name().expect("author name").text(), "author");
-    assert_eq!(arguments[2].name().expect("date name").text(), "date");
+    assert_eq!(arguments.len(), 2);
+    assert_eq!(arguments[0].name().expect("author name").text(), "author");
+    assert_eq!(arguments[1].name().expect("date name").text(), "date");
     let content: Vec<_> = revision
         .content()
         .expect("revision content")
@@ -604,7 +597,7 @@ fn inline_revision_surface_is_lossless_and_exposes_arguments_and_content() {
 
 #[test]
 fn empty_list_items_report_exact_syntax_errors_losslessly() {
-    let source = "- \nlist(kind: ordered) {\n  item []\n}\n";
+    let source = "- \n@list(.ordered) {\n  @item []\n}\n";
     let parse = Parse::new(source);
 
     assert_eq!(parse.syntax().text().to_string(), source);
@@ -630,7 +623,7 @@ fn incomplete_and_escaped_list_markers_remain_one_prose_paragraph() {
 
 #[test]
 fn parser_recovers_at_end_of_unclosed_paragraph_and_document() {
-    let source = "document {\n  paragraph [Hello\n}";
+    let source = "@document {\n  @p [Hello\n}";
     let parse = Parse::new(source);
 
     assert_eq!(parse.syntax().text().to_string(), source);
@@ -653,7 +646,7 @@ fn parser_recovers_at_end_of_unclosed_paragraph_and_document() {
 
 #[test]
 fn cst_retains_every_source_byte_after_recovery() {
-    let source = "document {\r\nparagraph [未闭合\r\n// 注释后还有正文";
+    let source = "@document {\r\n@p [未闭合\r\n// 注释后还有正文";
     let parse = Parse::new(source);
 
     assert!(!parse.diagnostics().is_empty());
@@ -682,7 +675,7 @@ struct UnicodeCorpus {
 }
 
 impl UnicodeCorpus {
-    const ATOMS: [&'static str; 30] = [
+    const ATOMS: [&'static str; 32] = [
         "",
         "a",
         "文",
@@ -705,9 +698,11 @@ impl UnicodeCorpus {
         "/",
         "//",
         "# ",
-        "document",
-        "paragraph",
-        "heading",
+        "---",
+        "@",
+        "@document",
+        "@p",
+        "@heading",
         "level",
         "doc",
         "para",
@@ -741,17 +736,19 @@ impl UnicodeCorpus {
 #[test]
 fn recursive_param_types_collection_literals_and_for_blocks_are_lossless_and_typed() {
     let source = concat!(
+        "---\n",
         "params {\n",
         "  rows: list<{\n",
         "    name: string,\n",
         "    cells: list<decimal>,\n",
         "  }>\n",
         "}\n",
-        "let defaults = [(name: \"fallback\", cells: [1.25])]\n",
-        "document {\n",
-        "  for row in params.rows {\n",
-        "    for cell in row.cells {\n",
-        "      paragraph [{{ row.name }}: {{ cell }}]\n",
+        "let defaults = [{ name: \"fallback\", cells: [1.25] }]\n",
+        "---\n",
+        "@document {\n",
+        "  @for row in params.rows {\n",
+        "    @for cell in row.cells {\n",
+        "      @p [@row.name: @cell]\n",
         "    }\n",
         "  }\n",
         "}\n",
@@ -808,12 +805,14 @@ fn recursive_param_types_collection_literals_and_for_blocks_are_lossless_and_typ
 fn malformed_recursive_types_and_for_heads_recover_without_losing_following_blocks() {
     let cases = [
         concat!(
+            "---\n",
             "params { rows: list<> }\n",
-            "paragraph [after malformed type]\n",
+            "---\n",
+            "@p [after malformed type]\n",
         ),
         concat!(
-            "for row in params. { paragraph [inside] }\n",
-            "paragraph [after malformed for]\n",
+            "@for row in params. { @p [inside] }\n",
+            "@p [after malformed for]\n",
         ),
     ];
 
@@ -839,14 +838,16 @@ fn malformed_recursive_types_and_for_heads_recover_without_losing_following_bloc
 #[test]
 fn callable_declarations_calls_and_expression_bodies_are_lossless_and_typed() {
     let source = concat!(
+        "---\n",
         "fn double(value: int) -> int = value * 2\n",
         "fn quadruple(value: int) -> int = double(value) + double(value)\n",
-        "component badge(label: string) -> inline [**{{ label }}**]\n",
+        "component badge(label: string) -> inline [**@label**]\n",
         "component line(label: string, amount: int = 3) -> blocks {\n",
-        "  paragraph [{{ badge(label) }} {{ quadruple(amount) }}]\n",
+        "  @p [@badge(label) @quadruple(amount)]\n",
         "}\n",
-        "document {\n",
-        "  line(label: \"Total\")\n",
+        "---\n",
+        "@document {\n",
+        "  @line(label: \"Total\")\n",
         "}\n",
     );
     let parse = Parse::new(source);
@@ -891,16 +892,18 @@ fn callable_declarations_calls_and_expression_bodies_are_lossless_and_typed() {
 #[test]
 fn list_comprehension_is_lossless_and_exposes_typed_parts() {
     let source = concat!(
+        "---\n",
         "let active = [\n",
         "  office.name\n",
         "  for office in params.offices\n",
         "  if office.active\n",
         "]\n",
-        "paragraph [x]\n",
+        "---\n",
+        "@p [x]\n",
     );
     let parse = Parse::new(source);
 
-    assert!(parse.diagnostics().is_empty());
+    assert!(parse.diagnostics().is_empty(), "{:#?}", parse.diagnostics());
     assert_eq!(parse.syntax().text().to_string(), source);
     let comprehension = parse
         .syntax()
@@ -929,17 +932,19 @@ fn list_comprehension_is_lossless_and_exposes_typed_parts() {
 #[test]
 fn enum_option_and_match_forms_are_lossless_and_typed() {
     let source = concat!(
+        "---\n",
         "enum Trend { up, flat, down }\n",
-        "params { trend: Trend, nickname: option<string> }\n",
+        "params { trend: Trend = .up, nickname: option<string> }\n",
         "let label = match params.trend {\n",
-        "  Trend.up => \"Rising\"\n",
+        "  .up => \"Rising\"\n",
         "  Trend.flat => \"Steady\"\n",
-        "  Trend.down => \"Falling\"\n",
+        "  .down => \"Falling\"\n",
         "}\n",
-        "document {\n",
-        "  match params.trend {\n",
-        "    Trend.up => { paragraph [{{ label }}] }\n",
-        "    _ => { paragraph [Other] }\n",
+        "---\n",
+        "@document {\n",
+        "  @match params.trend {\n",
+        "    .up => { @p [@label] }\n",
+        "    _ => { @p [Other] }\n",
         "  }\n",
         "}\n",
     );
@@ -969,18 +974,20 @@ fn enum_option_and_match_forms_are_lossless_and_typed() {
 #[test]
 fn dynamic_table_row_and_cell_bodies_are_lossless_and_typed() {
     let source = concat!(
+        "---\n",
         "params { show: bool, rows: list<string> }\n",
-        "table(columns: [1in, 1in]) {\n",
-        "  header {\n",
-        "    cell [Name]\n",
-        "    if params.show { cell [Value] } else { cell [Hidden] }\n",
+        "---\n",
+        "@table(columns: [1in, 1in]) {\n",
+        "  @thead {\n",
+        "    @cell [Name]\n",
+        "    @if params.show { @cell [Value] } @else { @cell [Hidden] }\n",
         "  }\n",
-        "  for item in params.rows {\n",
-        "    row(content_control: (kind: rich_text)) {\n",
-        "      cell { paragraph [{{ item }}] }\n",
-        "      match params.show {\n",
-        "        true => { cell(column_span: 1) [Shown] }\n",
-        "        false => { cell [Hidden] }\n",
+        "  @for item in params.rows {\n",
+        "    @row(sdt: { kind: .rich_text }) {\n",
+        "      @cell { @p [@item] }\n",
+        "      @match params.show {\n",
+        "        .yes => { @cell(column_span: 1) [Shown] }\n",
+        "        _ => { @cell [Hidden] }\n",
         "      }\n",
         "    }\n",
         "  }\n",
@@ -1004,4 +1011,108 @@ fn dynamic_table_row_and_cell_bodies_are_lossless_and_typed() {
     assert_eq!(count(SyntaxKind::IfBlock), 1);
     assert_eq!(count(SyntaxKind::ForBlock), 1);
     assert_eq!(count(SyntaxKind::MatchBlock), 1);
+}
+
+#[test]
+fn markup_prose_supports_all_inline_directives_balanced_brackets_and_emails() {
+    let source = concat!(
+        "# Report for @params.company @span(color: #1F4E79)[Q@{params.quarter}]\n",
+        "\n",
+        "Contact alice@example.com or see @bookmark(\"details\")[details [1]]@footnote{ Footnote with {braces} }.\n",
+        "- Item with @ins(author: \"Bob\")[added] and @del(author: \"Alice\")[old] and @sdt.plain_text(alias: \"Code\")[A-1].\n",
+        "第@word.page()页/共@word.pages()页，字面量 \\@mention 和 \\*star\\*。\n",
+    );
+    let parse = Parse::new(source);
+
+    assert!(parse.diagnostics().is_empty(), "{:#?}", parse.diagnostics());
+    assert_eq!(parse.syntax().text().to_string(), source);
+    let count = |kind| {
+        parse
+            .syntax()
+            .descendants()
+            .filter(|node| node.kind() == kind)
+            .count()
+    };
+    assert_eq!(count(SyntaxKind::Heading), 1);
+    assert_eq!(count(SyntaxKind::Span), 1);
+    assert_eq!(count(SyntaxKind::Bookmark), 1);
+    assert_eq!(count(SyntaxKind::Note), 1);
+    assert_eq!(count(SyntaxKind::Revision), 2);
+    assert_eq!(count(SyntaxKind::ContentControl), 1);
+    assert_eq!(count(SyntaxKind::FieldInterpolation), 2);
+    assert_eq!(count(SyntaxKind::ValueInterpolation), 2);
+}
+
+#[test]
+fn breaks_tabs_and_links_are_lossless_and_typed() {
+    let source = concat!(
+        "@page_break\n",
+        "@column_break()\n",
+        "Line one @br()Line two @br(clear: .all)Tab @tab()and @link(\"https://example.com\", tooltip: \"Home\")[**Example**] and @link(bookmark: \"sec1\")[Section 1].\n",
+    );
+    let parse = Parse::new(source);
+
+    assert!(parse.diagnostics().is_empty(), "{:#?}", parse.diagnostics());
+    assert_eq!(parse.syntax().text().to_string(), source);
+    let count = |kind| {
+        parse
+            .syntax()
+            .descendants()
+            .filter(|node| node.kind() == kind)
+            .count()
+    };
+    assert_eq!(count(SyntaxKind::BreakBlock), 2);
+    assert_eq!(count(SyntaxKind::InlineBreak), 2);
+    assert_eq!(count(SyntaxKind::InlineTab), 1);
+    assert_eq!(count(SyntaxKind::Link), 2);
+}
+
+#[test]
+fn numbering_declarations_nested_lists_and_block_items_are_lossless_and_typed() {
+    let source = concat!(
+        "---\n",
+        "numbering legal {\n",
+        "  apply_to_headings: true,\n",
+        "  levels: [\n",
+        "    { format: .decimal, text: \"%1.\" },\n",
+        "    { format: .lower_letter, text: \"(%2)\", restart: 1 },\n",
+        "  ]\n",
+        "}\n",
+        "---\n",
+        "- Outer\n",
+        "  - Inner\n",
+        "    1. Deep\n",
+        "@list(numbering.legal, id: \"main\") {\n",
+        "  @item {\n",
+        "    First paragraph.\n",
+        "    @list {\n",
+        "      @item [Child]\n",
+        "    }\n",
+        "  }\n",
+        "}\n",
+    );
+    let parse = Parse::new(source);
+
+    assert!(parse.diagnostics().is_empty(), "{:#?}", parse.diagnostics());
+    assert_eq!(parse.syntax().text().to_string(), source);
+    assert_eq!(parse.numberings().count(), 1);
+    assert_eq!(
+        parse
+            .numberings()
+            .next()
+            .and_then(|decl| decl.name())
+            .map(|token| token.text().to_owned()),
+        Some("legal".to_owned())
+    );
+    let count = |kind| {
+        parse
+            .syntax()
+            .descendants()
+            .filter(|node| node.kind() == kind)
+            .count()
+    };
+    assert_eq!(count(SyntaxKind::Numbering), 1);
+    assert_eq!(count(SyntaxKind::NumberingProperty), 2);
+    assert_eq!(count(SyntaxKind::List), 5);
+    assert_eq!(count(SyntaxKind::ListItem), 5);
 }

@@ -1,7 +1,9 @@
+use indexmap::IndexMap;
+
 use crate::diagnostic::Diagnostic;
 use crate::hir;
 
-use super::HirLower;
+use super::{FlowLowerContext, HirLower};
 use crate::mir::{
     HeaderFooterSlot, ImageResourceId, NumberingCatalog, Story, StoryArena, StoryKind,
 };
@@ -16,6 +18,7 @@ impl HirLower {
         flows: &mut [Option<hir::Flow>],
         resource_by_asset: &[Option<ImageResourceId>],
         includes_headings: &mut bool,
+        hir_numberings: &hir::NumberingCatalog,
         numbering: &mut NumberingCatalog,
         stories: &mut StoryArena,
         diagnostics: &mut Vec<Diagnostic>,
@@ -33,15 +36,18 @@ impl HirLower {
             .take()
             .expect("each HIR region flow must have exactly one owner")
             .into_parts();
-        let blocks = Self::lower_flow(
-            blocks,
+        let mut region_lists = IndexMap::new();
+        let mut context = FlowLowerContext {
             resource_by_asset,
             includes_headings,
+            hir_numberings,
             numbering,
+            story_lists: &mut region_lists,
             flows,
             stories,
             diagnostics,
-        );
+        };
+        let blocks = Self::lower_flow(blocks, &mut context, None);
         let slot = Self::mir_header_footer_slot(slot);
         let kind = match kind {
             hir::HeaderFooterKind::Header => StoryKind::Header(slot),

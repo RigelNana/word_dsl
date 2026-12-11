@@ -14,7 +14,8 @@ mod match_plan;
 mod type_catalog;
 
 pub(crate) use expand::{
-    Evaluation, ExpandedBlock, ExpandedInline, ExpandedTableItem, ExpandedTableRowItem, ExpansionId,
+    Evaluation, ExpandedBlock, ExpandedInline, ExpandedListEntry, ExpandedTableItem,
+    ExpandedTableRowItem, ExpansionId,
 };
 pub use input::{DecimalParseError, DecimalValue, InputJsonError, InputValue, InputValues};
 
@@ -69,6 +70,7 @@ impl<'a> Frontend<'a> {
             self.parse.themes().collect(),
             self.parse.styles().collect(),
             self.parse.data_stores().collect(),
+            self.parse.numberings().collect(),
             evaluation,
         )
         .lower()
@@ -129,7 +131,11 @@ impl<'a> Frontend<'a> {
                             locals: &[],
                             callables: None,
                         };
-                        default_engine.evaluate(&expression, &environment)
+                        default_engine.evaluate_with_expected(
+                            &expression,
+                            &environment,
+                            Some(&kind),
+                        )
                     }
                 });
                 specs.insert(

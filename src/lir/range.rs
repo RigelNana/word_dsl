@@ -1,7 +1,33 @@
 use super::{
-    WordBookmark, WordBookmarkId, WordCommentId, WordContentControlProperties, WordRevision,
-    WordRevisionKind,
+    Text, WordBookmark, WordBookmarkId, WordBookmarkName, WordCommentId,
+    WordContentControlProperties, WordRevision, WordRevisionKind,
 };
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) enum WordHyperlinkTarget {
+    External(Text),
+    Internal(WordBookmarkName),
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct WordHyperlink {
+    target: WordHyperlinkTarget,
+    tooltip: Option<Text>,
+}
+
+impl WordHyperlink {
+    pub(crate) const fn new(target: WordHyperlinkTarget, tooltip: Option<Text>) -> Self {
+        Self { target, tooltip }
+    }
+
+    pub(crate) const fn target(&self) -> &WordHyperlinkTarget {
+        &self.target
+    }
+
+    pub(crate) fn tooltip(&self) -> Option<&Text> {
+        self.tooltip.as_ref()
+    }
+}
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum RangeMarkerKind {
@@ -13,6 +39,8 @@ pub(crate) enum RangeMarkerKind {
     RevisionEnd(WordRevisionKind),
     ContentControlStart(WordContentControlProperties),
     ContentControlEnd,
+    HyperlinkStart(WordHyperlink),
+    HyperlinkEnd,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -77,6 +105,20 @@ impl RangeMarker {
         Self {
             run_boundary,
             kind: RangeMarkerKind::ContentControlEnd,
+        }
+    }
+
+    pub(crate) const fn hyperlink_start(run_boundary: usize, hyperlink: WordHyperlink) -> Self {
+        Self {
+            run_boundary,
+            kind: RangeMarkerKind::HyperlinkStart(hyperlink),
+        }
+    }
+
+    pub(crate) const fn hyperlink_end(run_boundary: usize) -> Self {
+        Self {
+            run_boundary,
+            kind: RangeMarkerKind::HyperlinkEnd,
         }
     }
 

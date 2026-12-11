@@ -1,12 +1,23 @@
 use super::*;
 
+#[derive(Clone, Copy)]
+pub(super) struct ListNesting {
+    pub(super) depth: usize,
+    pub(super) active_numbering: Option<NumberingId>,
+    pub(super) parent_is_unordered: bool,
+}
+
 /// Desugaring state shared by every content control in the document: the
-/// declared custom XML store namespace, the source-order content-control
-/// identifier allocator, and the registry of every assigned id.
+/// declared custom XML store namespace, the declared numbering definitions,
+/// the active list nesting state, the source-order content-control identifier
+/// allocator, and the registry of every assigned id.
 pub(super) struct ContentControlContext<'a> {
     stores: &'a IndexMap<String, CustomXmlStoreId>,
+    numberings: &'a NumberingCatalog,
+    numbering_names: &'a IndexMap<String, NumberingId>,
     evaluation: &'a Evaluation,
     instance: ExpansionId,
+    list_nesting: Option<ListNesting>,
     next_ordinal: u32,
     assigned: IndexMap<u32, SourceSpan>,
 }
@@ -14,22 +25,54 @@ pub(super) struct ContentControlContext<'a> {
 impl<'a> ContentControlContext<'a> {
     pub(super) fn new(
         stores: &'a IndexMap<String, CustomXmlStoreId>,
+        numberings: &'a NumberingCatalog,
+        numbering_names: &'a IndexMap<String, NumberingId>,
         evaluation: &'a Evaluation,
     ) -> Self {
         Self {
             stores,
+            numberings,
+            numbering_names,
             evaluation,
             instance: Evaluation::root_instance(),
+            list_nesting: None,
             next_ordinal: 0,
             assigned: IndexMap::new(),
         }
     }
+
+    pub(super) fn numbering_id(&self, name: &str) -> Option<NumberingId> {
+        self.numbering_names.get(name).copied()
+    }
+
+    pub(super) fn numbering_definition(&self, id: NumberingId) -> Option<&NumberingDefinition> {
+        self.numberings.get(id)
+    }
+
+    pub(super) const fn list_nesting(&self) -> Option<ListNesting> {
+        self.list_nesting
+    }
+
+    pub(super) fn replace_list_nesting(
+        &mut self,
+        nesting: Option<ListNesting>,
+    ) -> Option<ListNesting> {
+        std::mem::replace(&mut self.list_nesting, nesting)
+    }
+
     pub(super) fn replace_instance(&mut self, instance: ExpansionId) -> ExpansionId {
         std::mem::replace(&mut self.instance, instance)
     }
 
     pub(super) fn expanded_blocks(&self, origin: SourceSpan) -> Option<Vec<ExpandedBlock>> {
         self.evaluation.expanded_blocks(self.instance, origin)
+    }
+
+    pub(super) fn expanded_list_entries(
+        &self,
+        origin: SourceSpan,
+    ) -> Option<Vec<crate::frontend::ExpandedListEntry>> {
+        self.evaluation.expanded_list_entries(self.instance, origin)
     }
 
     pub(super) fn expanded_table_items(
@@ -410,12 +453,23 @@ impl SurfaceDesugar {
     /// Lowers the property list of a block, inline, row, or cell content
     /// control into typed properties, reporting every invalid property.
     pub(super) fn lower_content_control_properties(
+        implicit_kind: Option<syntax::SyntaxToken>,
         arguments: impl Iterator<Item = syntax::NamedArgument>,
         context: &mut ContentControlContext<'_>,
         origin: SourceSpan,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Option<ContentControlProperties> {
-        let mut kind = None;
+        let has_implicit_kind = implicit_kind.is_some();
+        let mut kind = implicit_kind.and_then(|token| {
+            let parsed = Self::parse_content_control_kind(token.text());
+            if parsed.is_none() {
+                diagnostics.push(Diagnostic::invalid_content_control_kind(
+                    token.text(),
+                    SourceSpan::from_range(token.text_range()),
+                ));
+            }
+            parsed
+        });
         let mut alias = None;
         let mut tag = None;
         let mut lock = None;
@@ -470,7 +524,14 @@ impl SurfaceDesugar {
             };
             match name {
                 "kind" => {
-                    kind = Self::lower_content_control_kind(value, diagnostics);
+                    if has_implicit_kind {
+                        diagnostics.push(Diagnostic::duplicate_content_control_property(
+                            "kind",
+                            argument_origin,
+                        ));
+                    } else {
+                        kind = Self::lower_content_control_kind(value, diagnostics);
+                    }
                 }
                 "alias" => alias = Self::lower_content_control_string(value, name, diagnostics),
                 "tag" => tag = Self::lower_content_control_string(value, name, diagnostics),
@@ -558,7 +619,9 @@ impl SurfaceDesugar {
         }
 
         let Some(kind) = kind else {
-            diagnostics.push(Diagnostic::missing_content_control_argument("kind", origin));
+            if !has_implicit_kind && !seen.contains_key("kind") {
+                diagnostics.push(Diagnostic::missing_content_control_argument("kind", origin));
+            }
             return None;
         };
         for property in [
@@ -736,65 +799,67 @@ impl SurfaceDesugar {
         }
     }
 
-    fn lower_content_control_kind(
-        expression: syntax::Expression,
-        diagnostics: &mut Vec<Diagnostic>,
-    ) -> Option<ContentControlKind> {
-        let origin = expression.origin();
-        let found = if expression.is_negative() {
-            None
-        } else {
-            expression
-                .scalar_token()
-                .filter(|token| token.kind() == syntax::SyntaxKind::Identifier)
-                .map(|token| token.text().to_owned())
-        };
-        let kind = match found.as_deref() {
-            Some("rich_text") => Some(ContentControlKind::RichText { multiline: false }),
-            Some("plain_text") => Some(ContentControlKind::PlainText { multiline: false }),
-            Some("combo_box") => Some(ContentControlKind::ComboBox {
+    fn parse_content_control_kind(name: &str) -> Option<ContentControlKind> {
+        match name {
+            "rich_text" => Some(ContentControlKind::RichText { multiline: false }),
+            "plain_text" => Some(ContentControlKind::PlainText { multiline: false }),
+            "combo_box" => Some(ContentControlKind::ComboBox {
                 items: Vec::new(),
                 last_value: None,
             }),
-            Some("drop_down_list") => Some(ContentControlKind::DropDownList {
+            "drop_down_list" => Some(ContentControlKind::DropDownList {
                 items: Vec::new(),
                 last_value: None,
             }),
-            Some("date") => Some(ContentControlKind::Date {
+            "date" => Some(ContentControlKind::Date {
                 full_date: None,
                 date_format: None,
                 language: None,
             }),
-            Some("picture") => Some(ContentControlKind::Picture),
-            Some("checkbox") => Some(ContentControlKind::Checkbox {
+            "picture" => Some(ContentControlKind::Picture),
+            "checkbox" => Some(ContentControlKind::Checkbox {
                 checked: None,
                 checked_symbol: None,
                 checked_font: None,
                 unchecked_symbol: None,
                 unchecked_font: None,
             }),
-            Some("group") => Some(ContentControlKind::Group),
-            Some("building_block") => Some(ContentControlKind::BuildingBlock {
+            "group" => Some(ContentControlKind::Group),
+            "building_block" => Some(ContentControlKind::BuildingBlock {
                 gallery: None,
                 category: None,
                 section_title: None,
                 allow_insert_delete: None,
             }),
-            Some("equation") => Some(ContentControlKind::Equation),
-            Some("citation") => Some(ContentControlKind::Citation),
-            Some("bibliography") => Some(ContentControlKind::Bibliography),
-            Some("repeating_section") => Some(ContentControlKind::RepeatingSection {
+            "equation" => Some(ContentControlKind::Equation),
+            "citation" => Some(ContentControlKind::Citation),
+            "bibliography" => Some(ContentControlKind::Bibliography),
+            "repeating_section" => Some(ContentControlKind::RepeatingSection {
                 section_title: None,
                 allow_insert_delete: None,
             }),
-            Some("repeating_section_item") => Some(ContentControlKind::RepeatingSectionItem),
+            "repeating_section_item" => Some(ContentControlKind::RepeatingSectionItem),
             _ => None,
-        };
+        }
+    }
+
+    fn lower_content_control_kind(
+        expression: syntax::Expression,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) -> Option<ContentControlKind> {
+        let origin = expression.origin();
+        let kind = expression
+            .dot_variant()
+            .and_then(|token| Self::parse_content_control_kind(token.text()));
         if kind.is_none() {
-            let found = expression.scalar_token().map_or_else(
-                || "<non-scalar>".to_owned(),
-                |token| token.text().to_owned(),
-            );
+            let found = if let Some(variant) = expression.dot_variant() {
+                format!(".{}", variant.text())
+            } else {
+                expression.scalar_token().map_or_else(
+                    || "<non-scalar>".to_owned(),
+                    |token| token.text().to_owned(),
+                )
+            };
             diagnostics.push(Diagnostic::invalid_content_control_kind(&found, origin));
         }
         kind
@@ -887,25 +952,19 @@ impl SurfaceDesugar {
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Option<ContentControlLock> {
         let origin = expression.origin();
-        let found = if expression.is_negative() {
-            None
-        } else {
-            expression
-                .scalar_token()
-                .filter(|token| token.kind() == syntax::SyntaxKind::Identifier)
-                .map(|token| token.text().to_owned())
-        };
-        let lock = match found.as_deref() {
-            Some("unlocked") => Some(ContentControlLock::Unlocked),
-            Some("content") => Some(ContentControlLock::Content),
-            Some("control") => Some(ContentControlLock::Control),
-            Some("both") => Some(ContentControlLock::Both),
-            _ => None,
-        };
+        let lock = expression
+            .dot_variant()
+            .and_then(|token| match token.text() {
+                "unlocked" => Some(ContentControlLock::Unlocked),
+                "content" => Some(ContentControlLock::Content),
+                "control" => Some(ContentControlLock::Control),
+                "both" => Some(ContentControlLock::Both),
+                _ => None,
+            });
         if lock.is_none() {
             diagnostics.push(Diagnostic::invalid_content_control_property(
                 "lock",
-                "`unlocked`, `content`, `control`, or `both`",
+                "`.unlocked`, `.content`, `.control`, or `.both`",
                 origin,
             ));
         }
@@ -917,24 +976,18 @@ impl SurfaceDesugar {
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Option<ContentControlAppearance> {
         let origin = expression.origin();
-        let found = if expression.is_negative() {
-            None
-        } else {
-            expression
-                .scalar_token()
-                .filter(|token| token.kind() == syntax::SyntaxKind::Identifier)
-                .map(|token| token.text().to_owned())
-        };
-        let appearance = match found.as_deref() {
-            Some("bounding_box") => Some(ContentControlAppearance::BoundingBox),
-            Some("tags") => Some(ContentControlAppearance::Tags),
-            Some("hidden") => Some(ContentControlAppearance::Hidden),
-            _ => None,
-        };
+        let appearance = expression
+            .dot_variant()
+            .and_then(|token| match token.text() {
+                "bounding_box" => Some(ContentControlAppearance::BoundingBox),
+                "tags" => Some(ContentControlAppearance::Tags),
+                "hidden" => Some(ContentControlAppearance::Hidden),
+                _ => None,
+            });
         if appearance.is_none() {
             diagnostics.push(Diagnostic::invalid_content_control_property(
                 "appearance",
-                "`bounding_box`, `tags`, or `hidden`",
+                "`.bounding_box`, `.tags`, or `.hidden`",
                 origin,
             ));
         }
@@ -1061,7 +1114,7 @@ impl SurfaceDesugar {
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Option<Vec<ChoiceItem>> {
         const EXPECTED: &str =
-            "a list of non-empty strings or `(display: <string>, value: <string>)` records";
+            "a list of non-empty strings or `{ display: <string>, value: <string> }` records";
         let origin = expression.origin();
         let Some(list) = expression.list() else {
             diagnostics.push(Diagnostic::invalid_content_control_property(
@@ -1085,7 +1138,7 @@ impl SurfaceDesugar {
         name: &str,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Option<ChoiceItem> {
-        const EXPECTED: &str = "a string or `(display: <string>, value: <string>)` record";
+        const EXPECTED: &str = "a string or `{ display: <string>, value: <string> }` record";
         let origin = expression.origin();
         if expression.record().is_none() && !expression.is_negative() {
             if let Some(token) = expression.scalar_token()
@@ -1187,11 +1240,13 @@ impl SurfaceDesugar {
         let origin = control.origin();
         let mut diagnostics = Vec::new();
         let properties = Self::lower_content_control_properties(
+            control.kind_token(),
             control.arguments(),
             content_controls,
             origin,
             &mut diagnostics,
         );
+        let previous_nesting = content_controls.replace_list_nesting(None);
         let blocks = Self::lower_blocks(
             control.blocks(),
             style_names,
@@ -1200,6 +1255,7 @@ impl SurfaceDesugar {
             story,
             &mut diagnostics,
         );
+        content_controls.replace_list_nesting(previous_nesting);
         match (properties, diagnostics.is_empty()) {
             (Some(properties), true) => Ok(BlockContentControl::new(properties, blocks, origin)),
             _ => Err(diagnostics),
@@ -1220,6 +1276,7 @@ impl SurfaceDesugar {
         let origin = control.origin();
         let mut diagnostics = Vec::new();
         let properties = Self::lower_content_control_properties(
+            control.kind_token(),
             control.arguments(),
             content_controls,
             origin,
@@ -1268,8 +1325,11 @@ mod tests {
     #[test]
     fn content_control_ids_never_collide_between_generated_and_explicit() {
         let stores = IndexMap::new();
+        let numberings = NumberingCatalog::default();
+        let numbering_names = IndexMap::new();
         let evaluation = Evaluation::empty();
-        let mut context = ContentControlContext::new(&stores, &evaluation);
+        let mut context =
+            ContentControlContext::new(&stores, &numberings, &numbering_names, &evaluation);
         let origin = SourceSpan::empty(0);
 
         // An explicit id that happens to fall inside the generated domain is

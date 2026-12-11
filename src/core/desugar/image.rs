@@ -135,7 +135,7 @@ impl SurfaceDesugar {
         let Some(record) = expression.record() else {
             return Err(vec![Diagnostic::invalid_image_argument(
                 "size",
-                "a `(width: length, height: length)` record",
+                "a `{ width: length, height: length }` record",
                 origin,
             )]);
         };

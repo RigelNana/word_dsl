@@ -4,15 +4,15 @@ use super::*;
 fn two_textboxes_emit_distinct_positions_z_order_and_deterministic_parts()
 -> Result<(), Box<dyn Error>> {
     let source = concat!(
-        "paragraph [Before]\n",
-        "textbox(width: 100pt, height: 50pt, x: -10pt, y: 5pt, wrap: square, z_index: 2) {\n",
-        "  paragraph [First box]\n",
+        "@p [Before]\n",
+        "@textbox(width: 100pt, height: 50pt, x: -10pt, y: 5pt, wrap: .square, z_index: 2) {\n",
+        "  @p [First box]\n",
         "}\n",
-        "textbox(width: 2in, height: 72pt, x: 1cm, y: -2mm, wrap: none, z_index: 7, ",
+        "@textbox(width: 2in, height: 72pt, x: 1cm, y: -2mm, wrap: .none, z_index: 7, ",
         "name: \"Side note\") {\n",
-        "  paragraph [Second box]\n",
+        "  @p [Second box]\n",
         "}\n",
-        "paragraph [After]\n",
+        "@p [After]\n",
     );
     let compiler = Compiler::new();
     let first = compiler.build(source, Cursor::new(Vec::new()))?;
@@ -119,13 +119,13 @@ fn two_textboxes_emit_distinct_positions_z_order_and_deterministic_parts()
 #[test]
 fn every_wrap_family_maps_to_the_correct_anchor_wrap_element() -> Result<(), Box<dyn Error>> {
     let source = concat!(
-        "textbox(width: 20pt, height: 10pt, wrap: none) { paragraph [none] }\n",
-        "textbox(width: 20pt, height: 10pt, wrap: square) { paragraph [square] }\n",
-        "textbox(width: 20pt, height: 10pt, wrap: tight) { paragraph [tight] }\n",
-        "textbox(width: 20pt, height: 10pt, wrap: through) { paragraph [through] }\n",
-        "textbox(width: 20pt, height: 10pt, wrap: top_and_bottom) { paragraph [top] }\n",
-        "textbox(width: 20pt, height: 10pt, wrap: behind_text) { paragraph [behind] }\n",
-        "textbox(width: 20pt, height: 10pt, wrap: in_front_of_text) { paragraph [front] }\n",
+        "@textbox(width: 20pt, height: 10pt, wrap: .none) { @p [none] }\n",
+        "@textbox(width: 20pt, height: 10pt, wrap: .square) { @p [square] }\n",
+        "@textbox(width: 20pt, height: 10pt, wrap: .tight) { @p [tight] }\n",
+        "@textbox(width: 20pt, height: 10pt, wrap: .through) { @p [through] }\n",
+        "@textbox(width: 20pt, height: 10pt, wrap: .top_and_bottom) { @p [top] }\n",
+        "@textbox(width: 20pt, height: 10pt, wrap: .behind_text) { @p [behind] }\n",
+        "@textbox(width: 20pt, height: 10pt, wrap: .in_front_of_text) { @p [front] }\n",
     );
     let compiled = CompiledDocx::compile(source)?;
     let document_xml = compiled.main_document_xml();
@@ -194,18 +194,18 @@ fn every_wrap_family_maps_to_the_correct_anchor_wrap_element() -> Result<(), Box
 fn internal_margins_wrap_margins_locks_and_visibility_survive_to_ooxml()
 -> Result<(), Box<dyn Error>> {
     let source = concat!(
-        "textbox(",
+        "@textbox(",
         "width: 50pt, height: 20pt,",
-        "margins: (top: 1pt, right: 2pt, bottom: 3pt, left: 4pt),",
-        "wrap_margins: (top: 5pt, right: 6pt),",
+        "margins: { top: 1pt, right: 2pt, bottom: 3pt, left: 4pt },",
+        "wrap_margins: { top: 5pt, right: 6pt },",
         "z_index: 9, allow_overlap: false,",
         "lock_anchor: true, lock_position: true, lock_size: true,",
         "visible: false, name: \"Locked\"",
         ") {\n",
-        "  paragraph [hidden box]\n",
+        "  @p [hidden box]\n",
         "}\n",
-        "textbox(width: 50pt, height: 20pt, margin: 0.5pt) {\n",
-        "  paragraph [uniform]\n",
+        "@textbox(width: 50pt, height: 20pt, margin: 0.5pt) {\n",
+        "  @p [uniform]\n",
         "}\n",
     );
     let compiled = CompiledDocx::compile(source)?;
@@ -244,16 +244,15 @@ fn internal_margins_wrap_margins_locks_and_visibility_survive_to_ooxml()
 fn nested_rich_paragraphs_table_and_image_behave_like_ordinary_content()
 -> Result<(), Box<dyn Error>> {
     let source = concat!(
-        "textbox(width: 150pt, height: 100pt, name: \"Rich\") {\n",
-        "  paragraph [**bold** and *italic*]\n",
-        "  table(\n",
-        "    columns: [20mm, 20mm],\n",
-        "    header: [\"A\", \"B\"],\n",
-        "    rows: [[\"1\", \"2\"]],\n",
-        "  )\n",
-        "  image(source: \"logo.png\", size: (width: 10mm, height: 5mm), alt: \"Nested\")\n",
+        "@textbox(width: 150pt, height: 100pt, name: \"Rich\") {\n",
+        "  @p [**bold** and *italic*]\n",
+        "  @table(columns: [20mm, 20mm]) {\n",
+        "    @thead { @cell[A] @cell[B] }\n",
+        "    @row { @cell[1] @cell[2] }\n",
+        "  }\n",
+        "  @image(source: \"logo.png\", size: { width: 10mm, height: 5mm }, alt: \"Nested\")\n",
         "}\n",
-        "paragraph [outside]\n",
+        "@p [outside]\n",
     );
     let compiler = Compiler::new();
     let first = compiler.build_with_assets(source, &TextboxAssets, Cursor::new(Vec::new()))?;
@@ -313,8 +312,8 @@ fn nested_rich_paragraphs_table_and_image_behave_like_ordinary_content()
 #[test]
 fn nested_fields_participate_in_field_update_traversal() -> Result<(), Box<dyn Error>> {
     let source = concat!(
-        "textbox(width: 50pt, height: 30pt) {\n",
-        "  word.toc(levels: 1..=2, include_page_numbers: true, hyperlinks: true)\n",
+        "@textbox(width: 50pt, height: 30pt) {\n",
+        "  @word.toc(levels: 1..=2, include_page_numbers: true, hyperlinks: true)\n",
         "}\n",
     );
     let compiled = CompiledDocx::compile(source)?;
@@ -331,95 +330,91 @@ fn invalid_textbox_arguments_report_specific_diagnostics_without_writing()
 -> Result<(), Box<dyn Error>> {
     let cases = [
         (
-            "textbox(width: 10pt) { paragraph [x] }\n",
+            "@textbox(width: 10pt) { @p [x] }\n",
             DiagnosticCode::MissingTextboxArgument,
         ),
         (
-            "textbox(height: 10pt) { paragraph [x] }\n",
+            "@textbox(height: 10pt) { @p [x] }\n",
             DiagnosticCode::MissingTextboxArgument,
         ),
         (
-            "textbox(width: 10pt, height: 10pt) {}\n",
+            "@textbox(width: 10pt, height: 10pt) {}\n",
             DiagnosticCode::EmptyTextboxBody,
         ),
         (
-            "textbox(width: 10pt, height: 10pt) {}\n",
-            DiagnosticCode::EmptyTextboxBody,
-        ),
-        (
-            "textbox(width: 10pt, width: 20pt, height: 10pt) { paragraph [x] }\n",
+            "@textbox(width: 10pt, width: 20pt, height: 10pt) { @p [x] }\n",
             DiagnosticCode::DuplicateTextboxArgument,
         ),
         (
-            "textbox(width: 10pt, height: 10pt, margin: 1pt, margins: (top: 1pt, right: 1pt, bottom: 1pt, left: 1pt)) { paragraph [x] }\n",
+            "@textbox(width: 10pt, height: 10pt, margin: 1pt, margins: { top: 1pt, right: 1pt, bottom: 1pt, left: 1pt }) { @p [x] }\n",
             DiagnosticCode::DuplicateTextboxArgument,
         ),
         (
-            "textbox(width: 10pt, height: 10pt, borders: none) { paragraph [x] }\n",
+            "@textbox(width: 10pt, height: 10pt, borders: .none) { @p [x] }\n",
             DiagnosticCode::UnsupportedTextboxArgument,
         ),
         (
-            "textbox(width: 0pt, height: 10pt) { paragraph [x] }\n",
+            "@textbox(width: 0pt, height: 10pt) { @p [x] }\n",
             DiagnosticCode::InvalidTextboxArgument,
         ),
         (
-            "textbox(width: -10pt, height: 10pt) { paragraph [x] }\n",
+            "@textbox(width: -10pt, height: 10pt) { @p [x] }\n",
             DiagnosticCode::InvalidTextboxArgument,
         ),
         (
-            "textbox(width: 4000000000pt, height: 10pt) { paragraph [x] }\n",
+            "@textbox(width: 4000000000pt, height: 10pt) { @p [x] }\n",
             DiagnosticCode::InvalidTextboxArgument,
         ),
         (
-            "textbox(width: 10pt, height: 10pt, z_index: -1) { paragraph [x] }\n",
+            "@textbox(width: 10pt, height: 10pt, z_index: -1) { @p [x] }\n",
             DiagnosticCode::InvalidTextboxArgument,
         ),
         (
-            "textbox(width: 10pt, height: 10pt, z_index: 4294967296) { paragraph [x] }\n",
+            "@textbox(width: 10pt, height: 10pt, z_index: 4294967296) { @p [x] }\n",
             DiagnosticCode::InvalidTextboxArgument,
         ),
         (
-            "textbox(width: 10pt, height: 10pt, wrap: diagonal) { paragraph [x] }\n",
+            "@textbox(width: 10pt, height: 10pt, wrap: .diagonal) { @p [x] }\n",
             DiagnosticCode::InvalidTextboxArgument,
         ),
         (
-            "textbox(width: 10pt, height: 10pt, horizontal_relative_to: line) { paragraph [x] }\n",
+            "@textbox(width: 10pt, height: 10pt, horizontal_relative_to: .line) { @p [x] }\n",
             DiagnosticCode::InvalidTextboxArgument,
         ),
         (
-            "textbox(width: 10pt, height: 10pt, visible: maybe) { paragraph [x] }\n",
+            "@textbox(width: 10pt, height: 10pt, visible: maybe) { @p [x] }\n",
             DiagnosticCode::InvalidTextboxArgument,
         ),
         (
-            "textbox(width: 10pt, height: 10pt, name: \"\") { paragraph [x] }\n",
+            "@textbox(width: 10pt, height: 10pt, name: \"\") { @p [x] }\n",
             DiagnosticCode::InvalidTextboxArgument,
         ),
         (
-            "textbox(width: 10pt, height: 10pt, margin: -1pt) { paragraph [x] }\n",
+            "@textbox(width: 10pt, height: 10pt, margin: -1pt) { @p [x] }\n",
             DiagnosticCode::InvalidTextboxArgument,
         ),
         (
-            "textbox(width: 10pt, height: 10pt, margins: (top: 1pt, right: 1pt, bottom: 1pt)) { paragraph [x] }\n",
+            "@textbox(width: 10pt, height: 10pt, margins: { top: 1pt, right: 1pt, bottom: 1pt }) { @p [x] }\n",
             DiagnosticCode::MissingTextboxArgument,
         ),
         (
-            "textbox(width: 10pt, height: 10pt, margins: (top: 1pt, top: 2pt, right: 1pt, bottom: 1pt, left: 1pt)) { paragraph [x] }\n",
+            "@textbox(width: 10pt, height: 10pt, margins: { top: 1pt, top: 2pt, right: 1pt, bottom: 1pt, left: 1pt }) { @p [x] }\n",
             DiagnosticCode::DuplicateTextboxArgument,
         ),
         (
-            "textbox(width: 10pt, height: 10pt, margins: (middle: 1pt)) { paragraph [x] }\n",
+            "@textbox(width: 10pt, height: 10pt, margins: { middle: 1pt }) { @p [x] }\n",
             DiagnosticCode::UnsupportedTextboxArgument,
         ),
         (
-            "textbox(width: 10pt, height: 10pt, wrap_margins: (top: -1pt)) { paragraph [x] }\n",
+            "@textbox(width: 10pt, height: 10pt, wrap_margins: { top: -1pt }) { @p [x] }\n",
             DiagnosticCode::InvalidTextboxArgument,
         ),
         (
-            "textbox(width: 10pt, height: 10pt, wrap_margins: 1pt) { paragraph [x] }\n",
+            "@textbox(width: 10pt, height: 10pt, wrap_margins: 1pt) { @p [x] }\n",
             DiagnosticCode::InvalidTextboxArgument,
         ),
         (
-            "textbox(width: 10pt, height: 10pt) {\n  paragraph [outer]\n  textbox(width: 5pt, height: 5pt) { paragraph [inner] }\n}\n",
+            "@textbox(width: 10pt, height: 10pt) {\n  @p [outer]\n  @textbox(width: 5pt, height: 5pt) { @p [inner] }\n}\n",
             DiagnosticCode::NestedTextbox,
         ),
     ];
@@ -452,11 +447,11 @@ fn invalid_textbox_arguments_report_specific_diagnostics_without_writing()
 #[test]
 fn textbox_body_accepts_headings_lists_and_explicit_paragraphs() -> Result<(), Box<dyn Error>> {
     let source = concat!(
-        "textbox(width: 80pt, height: 60pt) {\n",
+        "@textbox(width: 80pt, height: 60pt) {\n",
         "  ## Nested heading\n",
         "  - first\n",
         "  - second\n",
-        "  paragraph(alignment: center) [centered]\n",
+        "  @p(alignment: .center) [centered]\n",
         "}\n",
     );
     let compiled = CompiledDocx::compile(source)?;

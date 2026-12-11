@@ -1,7 +1,9 @@
 use super::*;
+
 pub(crate) struct ProseParagraph {
     pub(super) syntax: SyntaxNode,
 }
+
 impl ProseParagraph {
     pub(crate) fn lines(&self) -> impl Iterator<Item = ProseLine> + '_ {
         self.syntax.children().filter_map(ProseLine::cast)
@@ -11,9 +13,11 @@ impl ProseParagraph {
         SourceSpan::from_range(self.syntax.text_range())
     }
 }
+
 pub(crate) struct ProseLine {
     syntax: SyntaxNode,
 }
+
 impl ProseLine {
     pub(crate) fn cast(syntax: SyntaxNode) -> Option<Self> {
         matches!(
@@ -31,10 +35,12 @@ impl ProseLine {
         self.syntax.children().find_map(InlineSequence::cast)
     }
 }
+
 #[derive(Clone)]
 pub(crate) struct InlineSequence {
     syntax: SyntaxNode,
 }
+
 impl InlineSequence {
     pub(crate) fn cast(syntax: SyntaxNode) -> Option<Self> {
         (syntax.kind() == SyntaxKind::InlineSequence).then_some(Self { syntax })
@@ -48,6 +54,7 @@ impl InlineSequence {
         &self.syntax
     }
 }
+
 pub(crate) enum Inline {
     Text(InlineText),
     Strong(InlineSpan),
@@ -64,7 +71,11 @@ pub(crate) enum Inline {
     Strikethrough(InlineSpan),
     Span(Span),
     ContentControl(InlineContentControl),
+    Break(InlineBreak),
+    Tab(InlineTab),
+    Link(Link),
 }
+
 impl Inline {
     pub(crate) fn cast(syntax: SyntaxNode) -> Option<Self> {
         match syntax.kind() {
@@ -85,14 +96,27 @@ impl Inline {
             SyntaxKind::ContentControl => {
                 Some(Self::ContentControl(InlineContentControl { syntax }))
             }
+            SyntaxKind::InlineBreak => Some(Self::Break(InlineBreak { syntax })),
+            SyntaxKind::InlineTab => Some(Self::Tab(InlineTab { syntax })),
+            SyntaxKind::Link => Some(Self::Link(Link { syntax })),
             _ => None,
         }
     }
 }
+
 pub(crate) struct InlineContentControl {
     syntax: SyntaxNode,
 }
+
 impl InlineContentControl {
+    pub(crate) fn kind_token(&self) -> Option<SyntaxToken> {
+        self.syntax
+            .children_with_tokens()
+            .filter_map(|element| element.into_token())
+            .filter(|token| token.kind() == SyntaxKind::Identifier)
+            .nth(1)
+    }
+
     pub(crate) fn arguments(&self) -> impl Iterator<Item = NamedArgument> + '_ {
         self.syntax
             .children()
@@ -109,9 +133,11 @@ impl InlineContentControl {
         SourceSpan::from_range(self.syntax.text_range())
     }
 }
+
 pub(crate) struct InlineText {
     syntax: SyntaxNode,
 }
+
 impl InlineText {
     pub(crate) fn tokens(&self) -> impl Iterator<Item = SyntaxToken> + '_ {
         self.syntax
@@ -123,9 +149,11 @@ impl InlineText {
         SourceSpan::from_range(self.syntax.text_range())
     }
 }
+
 pub(crate) struct FieldInterpolation {
     syntax: SyntaxNode,
 }
+
 impl FieldInterpolation {
     pub(crate) fn call(&self) -> Option<FieldCall> {
         self.syntax.children().find_map(FieldCall::cast)
@@ -153,9 +181,11 @@ impl ValueInterpolation {
         SourceSpan::from_range(self.syntax.text_range())
     }
 }
+
 pub(crate) struct FieldCall {
     syntax: SyntaxNode,
 }
+
 impl FieldCall {
     pub(crate) fn cast(syntax: SyntaxNode) -> Option<Self> {
         (syntax.kind() == SyntaxKind::FieldCall).then_some(Self { syntax })
@@ -168,19 +198,27 @@ impl FieldCall {
             .filter(|token| token.kind() == SyntaxKind::Identifier)
     }
 
-    pub(crate) fn arguments(&self) -> impl Iterator<Item = NamedArgument> + '_ {
+    pub(crate) fn call_arguments(&self) -> impl Iterator<Item = CallArgument> + '_ {
         self.syntax
             .children()
             .find(|child| child.kind() == SyntaxKind::ArgumentList)
             .into_iter()
-            .flat_map(|arguments| arguments.children().filter_map(NamedArgument::cast))
+            .flat_map(|arguments| arguments.children().filter_map(CallArgument::cast))
     }
 }
+
 pub(crate) struct Note {
     syntax: SyntaxNode,
 }
 
 impl Note {
+    pub(crate) fn kind_token(&self) -> Option<SyntaxToken> {
+        self.syntax
+            .children_with_tokens()
+            .filter_map(|element| element.into_token())
+            .find(|token| token.kind() == SyntaxKind::Identifier)
+    }
+
     pub(crate) fn arguments(&self) -> impl Iterator<Item = NamedArgument> + '_ {
         self.syntax
             .children()
@@ -197,17 +235,61 @@ impl Note {
         SourceSpan::from_range(self.syntax.text_range())
     }
 }
-pub(crate) struct Bookmark {
+
+pub(crate) struct InlineBreak {
     syntax: SyntaxNode,
 }
 
-impl Bookmark {
-    pub(crate) fn arguments(&self) -> impl Iterator<Item = NamedArgument> + '_ {
+impl InlineBreak {
+    pub(crate) fn kind_token(&self) -> Option<SyntaxToken> {
+        self.syntax
+            .children_with_tokens()
+            .filter_map(|element| element.into_token())
+            .find(|token| token.kind() == SyntaxKind::Identifier)
+    }
+
+    pub(crate) fn call_arguments(&self) -> impl Iterator<Item = CallArgument> + '_ {
         self.syntax
             .children()
             .find(|child| child.kind() == SyntaxKind::ArgumentList)
             .into_iter()
-            .flat_map(|arguments| arguments.children().filter_map(NamedArgument::cast))
+            .flat_map(|arguments| arguments.children().filter_map(CallArgument::cast))
+    }
+
+    pub(crate) fn origin(&self) -> SourceSpan {
+        SourceSpan::from_range(self.syntax.text_range())
+    }
+}
+
+pub(crate) struct InlineTab {
+    syntax: SyntaxNode,
+}
+
+impl InlineTab {
+    pub(crate) fn call_arguments(&self) -> impl Iterator<Item = CallArgument> + '_ {
+        self.syntax
+            .children()
+            .find(|child| child.kind() == SyntaxKind::ArgumentList)
+            .into_iter()
+            .flat_map(|arguments| arguments.children().filter_map(CallArgument::cast))
+    }
+
+    pub(crate) fn origin(&self) -> SourceSpan {
+        SourceSpan::from_range(self.syntax.text_range())
+    }
+}
+
+pub(crate) struct Link {
+    syntax: SyntaxNode,
+}
+
+impl Link {
+    pub(crate) fn call_arguments(&self) -> impl Iterator<Item = CallArgument> + '_ {
+        self.syntax
+            .children()
+            .find(|child| child.kind() == SyntaxKind::ArgumentList)
+            .into_iter()
+            .flat_map(|arguments| arguments.children().filter_map(CallArgument::cast))
     }
 
     pub(crate) fn content(&self) -> Option<InlineSequence> {
@@ -218,6 +300,29 @@ impl Bookmark {
         SourceSpan::from_range(self.syntax.text_range())
     }
 }
+
+pub(crate) struct Bookmark {
+    syntax: SyntaxNode,
+}
+
+impl Bookmark {
+    pub(crate) fn call_arguments(&self) -> impl Iterator<Item = CallArgument> + '_ {
+        self.syntax
+            .children()
+            .find(|child| child.kind() == SyntaxKind::ArgumentList)
+            .into_iter()
+            .flat_map(|arguments| arguments.children().filter_map(CallArgument::cast))
+    }
+
+    pub(crate) fn content(&self) -> Option<InlineSequence> {
+        self.syntax.children().find_map(InlineSequence::cast)
+    }
+
+    pub(crate) fn origin(&self) -> SourceSpan {
+        SourceSpan::from_range(self.syntax.text_range())
+    }
+}
+
 pub(crate) struct Comment {
     syntax: SyntaxNode,
 }
@@ -247,6 +352,7 @@ impl Comment {
 pub(crate) struct InlineSpan {
     syntax: SyntaxNode,
 }
+
 impl InlineSpan {
     pub(crate) fn content(&self) -> Option<InlineSequence> {
         self.syntax.children().find_map(InlineSequence::cast)
@@ -256,11 +362,19 @@ impl InlineSpan {
         SourceSpan::from_range(self.syntax.text_range())
     }
 }
+
 pub(crate) struct Revision {
     syntax: SyntaxNode,
 }
 
 impl Revision {
+    pub(crate) fn kind_token(&self) -> Option<SyntaxToken> {
+        self.syntax
+            .children_with_tokens()
+            .filter_map(|element| element.into_token())
+            .find(|token| token.kind() == SyntaxKind::Identifier)
+    }
+
     pub(crate) fn arguments(&self) -> impl Iterator<Item = NamedArgument> + '_ {
         self.syntax
             .children()
@@ -278,17 +392,17 @@ impl Revision {
     }
 }
 
-/// A `span(style: styles.<name>) [content]` character-style range.
 pub(crate) struct Span {
     syntax: SyntaxNode,
 }
+
 impl Span {
-    pub(crate) fn arguments(&self) -> impl Iterator<Item = NamedArgument> + '_ {
+    pub(crate) fn call_arguments(&self) -> impl Iterator<Item = CallArgument> + '_ {
         self.syntax
             .children()
             .find(|child| child.kind() == SyntaxKind::ArgumentList)
             .into_iter()
-            .flat_map(|arguments| arguments.children().filter_map(NamedArgument::cast))
+            .flat_map(|arguments| arguments.children().filter_map(CallArgument::cast))
     }
 
     pub(crate) fn content(&self) -> Option<InlineSequence> {

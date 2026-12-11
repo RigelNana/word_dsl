@@ -92,7 +92,7 @@ impl<W: Write + Seek> Emitter<W> {
                 if marker_boundary != run_boundary {
                     break;
                 }
-                Self::write_range_marker(xml, package, kind)?;
+                Self::write_range_marker(xml, package, source, kind)?;
                 match kind {
                     RangeMarkerKind::RevisionStart(revision) => {
                         debug_assert!(active_revision.is_none());
@@ -107,7 +107,9 @@ impl<W: Write + Seek> Emitter<W> {
                     | RangeMarkerKind::CommentStart(_)
                     | RangeMarkerKind::CommentEnd(_)
                     | RangeMarkerKind::ContentControlStart(_)
-                    | RangeMarkerKind::ContentControlEnd => {}
+                    | RangeMarkerKind::ContentControlEnd
+                    | RangeMarkerKind::HyperlinkStart(_)
+                    | RangeMarkerKind::HyperlinkEnd => {}
                 }
                 marker_index += 1;
             }
@@ -128,6 +130,7 @@ impl<W: Write + Seek> Emitter<W> {
     fn write_range_marker<T: Write>(
         xml: &mut Writer<T>,
         package: &PackagePlan,
+        source: PartId,
         kind: &RangeMarkerKind,
     ) -> io::Result<()> {
         match kind {
@@ -191,6 +194,27 @@ impl<W: Write + Seek> Emitter<W> {
             RangeMarkerKind::ContentControlEnd => {
                 xml.write_event(Event::End(BytesEnd::new("w:sdtContent")))?;
                 xml.write_event(Event::End(BytesEnd::new("w:sdt")))
+            }
+            RangeMarkerKind::HyperlinkStart(link) => {
+                let mut element = BytesStart::new("w:hyperlink");
+                if let Some(tooltip) = link.tooltip() {
+                    element.push_attribute(("w:tooltip", tooltip.as_str()));
+                }
+                match link.target() {
+                    WordHyperlinkTarget::External(url) => {
+                        let relationship_id =
+                            format!("rId{}", package.hyperlink_relationship_id(source, url));
+                        element.push_attribute(("r:id", relationship_id.as_str()));
+                    }
+                    WordHyperlinkTarget::Internal(bookmark) => {
+                        let anchor = bookmark.to_ooxml();
+                        element.push_attribute(("w:anchor", anchor.as_str()));
+                    }
+                }
+                xml.write_event(Event::Start(element))
+            }
+            RangeMarkerKind::HyperlinkEnd => {
+                xml.write_event(Event::End(BytesEnd::new("w:hyperlink")))
             }
         }
     }
@@ -357,11 +381,30 @@ impl<W: Write + Seek> Emitter<W> {
         let style = match border.style() {
             WordBorderStyle::None => "none",
             WordBorderStyle::Single => "single",
+            WordBorderStyle::Thick => "thick",
             WordBorderStyle::Double => "double",
             WordBorderStyle::Dotted => "dotted",
             WordBorderStyle::Dashed => "dashed",
-            WordBorderStyle::Thick => "thick",
+            WordBorderStyle::DotDash => "dotDash",
+            WordBorderStyle::DotDotDash => "dotDotDash",
+            WordBorderStyle::Triple => "triple",
+            WordBorderStyle::ThinThickSmallGap => "thinThickSmallGap",
+            WordBorderStyle::ThickThinSmallGap => "thickThinSmallGap",
+            WordBorderStyle::ThinThickThinSmallGap => "thinThickThinSmallGap",
+            WordBorderStyle::ThinThickMediumGap => "thinThickMediumGap",
+            WordBorderStyle::ThickThinMediumGap => "thickThinMediumGap",
+            WordBorderStyle::ThinThickThinMediumGap => "thinThickThinMediumGap",
+            WordBorderStyle::ThinThickLargeGap => "thinThickLargeGap",
+            WordBorderStyle::ThickThinLargeGap => "thickThinLargeGap",
+            WordBorderStyle::ThinThickThinLargeGap => "thinThickThinLargeGap",
             WordBorderStyle::Wave => "wave",
+            WordBorderStyle::DoubleWave => "doubleWave",
+            WordBorderStyle::DashSmallGap => "dashSmallGap",
+            WordBorderStyle::DashDotStroked => "dashDotStroked",
+            WordBorderStyle::ThreeDEmboss => "threeDEmboss",
+            WordBorderStyle::ThreeDEngrave => "threeDEngrave",
+            WordBorderStyle::Outset => "outset",
+            WordBorderStyle::Inset => "inset",
         };
         let size = border.size().map(|value| value.value().to_string());
         let space = border.space().map(|value| value.value().to_string());

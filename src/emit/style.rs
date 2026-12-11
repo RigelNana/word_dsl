@@ -51,6 +51,15 @@ impl<W: Write + Seek> Emitter<W> {
                 xml.write_event(Event::Start(BytesStart::new("w:pPr")))?;
                 xml.write_event(Event::Empty(BytesStart::new("w:keepNext")))?;
                 xml.write_event(Event::Empty(BytesStart::new("w:keepLines")))?;
+                if let Some(binding) = styles.heading_numbering()
+                    && (index as u8) < binding.level_count()
+                {
+                    let number_id = binding.number_id().value().to_string();
+                    xml.write_event(Event::Start(BytesStart::new("w:numPr")))?;
+                    Self::write_empty_value(&mut xml, "w:ilvl", outline_level.as_str())?;
+                    Self::write_empty_value(&mut xml, "w:numId", number_id.as_str())?;
+                    xml.write_event(Event::End(BytesEnd::new("w:numPr")))?;
+                }
                 Self::write_empty_value(&mut xml, "w:outlineLvl", outline_level.as_str())?;
                 xml.write_event(Event::End(BytesEnd::new("w:pPr")))?;
 
@@ -87,7 +96,7 @@ impl<W: Write + Seek> Emitter<W> {
         xml.write_event(Event::Empty(BytesStart::new("w:qFormat")))?;
 
         let properties = style.properties();
-        Self::write_style_run_properties(xml, properties.font(), properties.color())?;
+        Self::write_style_run_properties(xml, properties.font(), properties.color(), None)?;
         xml.write_event(Event::End(BytesEnd::new("w:style")))?;
         Ok(())
     }
@@ -126,7 +135,7 @@ impl<W: Write + Seek> Emitter<W> {
             xml.write_event(Event::End(BytesEnd::new("w:pPr")))?;
         }
 
-        Self::write_style_run_properties(xml, properties.font(), properties.color())?;
+        Self::write_style_run_properties(xml, properties.font(), properties.color(), None)?;
         xml.write_event(Event::End(BytesEnd::new("w:style")))?;
         Ok(())
     }
@@ -134,6 +143,7 @@ impl<W: Write + Seek> Emitter<W> {
         xml: &mut Writer<T>,
         font: &WordStyleFont,
         color: Option<WordColorIntent>,
+        character_style: Option<&str>,
     ) -> io::Result<()> {
         if font.family().is_some()
             || font.size().is_some()
@@ -158,8 +168,12 @@ impl<W: Write + Seek> Emitter<W> {
             || font.underline_color().is_some()
             || font.highlight().is_some()
             || color.is_some()
+            || character_style.is_some()
         {
             xml.write_event(Event::Start(BytesStart::new("w:rPr")))?;
+            if let Some(character_style) = character_style {
+                Self::write_empty_value(xml, "w:rStyle", character_style)?;
+            }
             if let Some(family) = font.family() {
                 Self::write_font_family(xml, family)?;
             }

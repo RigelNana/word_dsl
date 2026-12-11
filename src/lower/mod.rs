@@ -2,24 +2,27 @@ use crate::diagnostic::Diagnostic;
 use crate::lir::{
     AbstractNumberId, AbstractNumbering, BuiltinParagraphStyle, CoreProperties, DocumentBlock, Emu,
     EmuSize, FieldRepresentation, HeaderFooterHandle, HeaderFooterKind, HeaderFooterPart,
-    HeaderFooterReference, ImageFormat, ImageHandle, InlineImage, LanguageTag as LirLanguageTag,
-    LineNumberRestart, LineNumbering, NoteReference, NumberId, NumberingInstance, NumberingKind,
-    NumberingLevel, NumberingReference, PackagePlan, PageMargins, PageOrientation, PageProperties,
-    PageSize, Paragraph, ParagraphProperties, ParagraphStyleReference, PercentFiftieths,
-    RangeMarker, RgbColor, Run, SectionBreakKind as LirSectionBreakKind, SectionColumns,
-    SectionProperties, SourcePackageParts, Table, TableCell, TableGrid, TableRow, Text, Twips,
-    WordBaselineOffset, WordBaselinePosition, WordBookmark, WordBorderSize, WordBorderSpace,
-    WordBorderStyle, WordCharSpacing, WordCharacterStyle, WordCharacterStyleId,
-    WordCharacterStyleProperties, WordChoiceItem, WordColorIntent, WordComment, WordCommentId,
-    WordComments, WordContentControlAppearance, WordContentControlKind, WordContentControlLock,
+    HeaderFooterReference, HeadingNumberingBinding, ImageFormat, ImageHandle, InlineImage,
+    LanguageTag as LirLanguageTag, LineNumberRestart, LineNumbering, NoteReference, NumberId,
+    NumberingInstance, NumberingLevel, NumberingLevelOverride, NumberingReference, PackagePlan,
+    PageMargins, PageOrientation, PageProperties, PageSize, Paragraph, ParagraphProperties,
+    ParagraphStyleReference, PercentFiftieths, RangeMarker, RgbColor, Run,
+    SectionBreakKind as LirSectionBreakKind, SectionColumns, SectionProperties, SourcePackageParts,
+    Table, TableCell, TableGrid, TableRow, Text, Twips, WordBaselineOffset, WordBaselinePosition,
+    WordBookmark, WordBorderSize, WordBorderSpace, WordBorderStyle, WordBreak, WordBreakClear,
+    WordCharSpacing, WordCharacterStyle, WordCharacterStyleId, WordCharacterStyleProperties,
+    WordChoiceItem, WordColorIntent, WordComment, WordCommentId, WordComments,
+    WordContentControlAppearance, WordContentControlKind, WordContentControlLock,
     WordContentControlProperties, WordCustomXmlStore, WordCustomXmlStoreHandle, WordDataBinding,
     WordDocument, WordEmphasisMark, WordField, WordFontFamilyIntent, WordFontFamilyPlan,
-    WordFontScalePercent, WordFontSize, WordHighlightColor, WordHyphenation, WordImage,
-    WordKerning, WordLineNumbering, WordLineSpacing, WordNote, WordNoteId, WordNoteKind, WordNotes,
-    WordNumbering, WordOutlineLevel, WordParagraphAlignment, WordParagraphBorder,
-    WordParagraphBorders, WordParagraphColor, WordParagraphDirection, WordParagraphFormat,
-    WordParagraphIndentation, WordParagraphPagination, WordParagraphShading, WordParagraphSpacing,
-    WordParagraphStyle, WordParagraphStyleId, WordParagraphStyleProperties,
+    WordFontScalePercent, WordFontSize, WordHighlightColor, WordHyperlink, WordHyperlinkTarget,
+    WordHyphenation, WordImage, WordKerning, WordLineNumbering, WordLineSpacing, WordNote,
+    WordNoteId, WordNoteKind, WordNotes, WordNumbering, WordNumberingAlignment,
+    WordNumberingFormat, WordNumberingIndentation, WordNumberingLevel, WordNumberingLevelParts,
+    WordNumberingRestart, WordNumberingSuffix, WordOutlineLevel, WordParagraphAlignment,
+    WordParagraphBorder, WordParagraphBorders, WordParagraphColor, WordParagraphDirection,
+    WordParagraphFormat, WordParagraphIndentation, WordParagraphPagination, WordParagraphShading,
+    WordParagraphSpacing, WordParagraphStyle, WordParagraphStyleId, WordParagraphStyleProperties,
     WordParagraphTypography, WordRevision, WordRevisionId, WordRevisionKind, WordSettings,
     WordShadingPattern, WordStyleFont, WordStyles, WordTabAlignment, WordTabLeader, WordTabStop,
     WordTableAlignment, WordTableBorders, WordTableCellBorders, WordTableCellFormat,
@@ -63,8 +66,15 @@ impl MirLower {
         let mut diagnostics = Vec::new();
         let core_properties = core_properties
             .and_then(|properties| Self::lower_core_properties(properties, &mut diagnostics));
-        let (includes_headings, theme, paragraph_styles, character_styles) =
+        let (includes_headings, heading_numbering, theme, paragraph_styles, character_styles) =
             style_catalog.into_parts();
+        let heading_numbering = heading_numbering.map(|binding| {
+            let (instance, level_count) = binding.into_parts();
+            HeadingNumberingBinding::new(
+                NumberId::from_instance_index(instance.index()),
+                level_count,
+            )
+        });
         let theme = theme.and_then(|theme| Self::lower_theme(theme, &mut diagnostics));
         let paragraph_styles = paragraph_styles
             .into_iter()
@@ -76,7 +86,14 @@ impl MirLower {
             .collect::<Vec<_>>();
         let styles =
             (includes_headings || !paragraph_styles.is_empty() || !character_styles.is_empty())
-                .then(|| WordStyles::new(includes_headings, paragraph_styles, character_styles));
+                .then(|| {
+                    WordStyles::new(
+                        includes_headings,
+                        heading_numbering,
+                        paragraph_styles,
+                        character_styles,
+                    )
+                });
 
         let bookmarks: Vec<_> = bookmark_catalog
             .into_bookmarks()
@@ -323,22 +340,119 @@ impl MirLower {
             let definitions = definitions
                 .into_iter()
                 .map(|definition| {
-                    let (id, kind) = definition.into_parts();
-                    let kind = match kind {
-                        mir::NumberingKind::Bullet => NumberingKind::Bullet,
-                        mir::NumberingKind::Decimal => NumberingKind::Decimal,
-                    };
-                    AbstractNumbering::new(AbstractNumberId::from_index(id.index()), kind)
+                    let (id, multilevel, levels) = definition.into_parts();
+                    let levels = levels
+                        .into_iter()
+                        .map(|level| {
+                            let mir::WordNumberingLevelParts {
+                                level,
+                                start,
+                                format,
+                                restart,
+                                paragraph_style,
+                                suffix,
+                                text,
+                                alignment,
+                                indentation,
+                            } = level.into_parts();
+                            WordNumberingLevel::new(WordNumberingLevelParts {
+                                level,
+                                start,
+                                format: match format {
+                                    mir::WordNumberingFormat::Bullet => WordNumberingFormat::Bullet,
+                                    mir::WordNumberingFormat::Decimal => {
+                                        WordNumberingFormat::Decimal
+                                    }
+                                    mir::WordNumberingFormat::DecimalZero => {
+                                        WordNumberingFormat::DecimalZero
+                                    }
+                                    mir::WordNumberingFormat::LowerRoman => {
+                                        WordNumberingFormat::LowerRoman
+                                    }
+                                    mir::WordNumberingFormat::UpperRoman => {
+                                        WordNumberingFormat::UpperRoman
+                                    }
+                                    mir::WordNumberingFormat::LowerLetter => {
+                                        WordNumberingFormat::LowerLetter
+                                    }
+                                    mir::WordNumberingFormat::UpperLetter => {
+                                        WordNumberingFormat::UpperLetter
+                                    }
+                                    mir::WordNumberingFormat::ChineseCounting => {
+                                        WordNumberingFormat::ChineseCounting
+                                    }
+                                    mir::WordNumberingFormat::ChineseCountingThousand => {
+                                        WordNumberingFormat::ChineseCountingThousand
+                                    }
+                                    mir::WordNumberingFormat::ChineseLegalSimplified => {
+                                        WordNumberingFormat::ChineseLegalSimplified
+                                    }
+                                    mir::WordNumberingFormat::IdeographTraditional => {
+                                        WordNumberingFormat::IdeographTraditional
+                                    }
+                                    mir::WordNumberingFormat::IdeographEnclosedCircle => {
+                                        WordNumberingFormat::IdeographEnclosedCircle
+                                    }
+                                    mir::WordNumberingFormat::None => WordNumberingFormat::None,
+                                },
+                                restart: restart.map(|restart| match restart {
+                                    mir::WordNumberingRestart::Never => WordNumberingRestart::Never,
+                                    mir::WordNumberingRestart::AfterLevel(target) => {
+                                        WordNumberingRestart::AfterLevel(target)
+                                    }
+                                }),
+                                paragraph_style,
+                                suffix: suffix.map(|suffix| match suffix {
+                                    mir::WordNumberingSuffix::Tab => WordNumberingSuffix::Tab,
+                                    mir::WordNumberingSuffix::Space => WordNumberingSuffix::Space,
+                                    mir::WordNumberingSuffix::Nothing => {
+                                        WordNumberingSuffix::Nothing
+                                    }
+                                }),
+                                text,
+                                alignment: match alignment {
+                                    mir::WordNumberingAlignment::Left => {
+                                        WordNumberingAlignment::Left
+                                    }
+                                    mir::WordNumberingAlignment::Center => {
+                                        WordNumberingAlignment::Center
+                                    }
+                                    mir::WordNumberingAlignment::Right => {
+                                        WordNumberingAlignment::Right
+                                    }
+                                },
+                                indentation: indentation.map(|indentation| {
+                                    let (left, hanging) = indentation.into_parts();
+                                    WordNumberingIndentation::new(
+                                        Twips::from_validated(left.value()),
+                                        Twips::from_validated(hanging.value()),
+                                    )
+                                }),
+                            })
+                        })
+                        .collect();
+                    AbstractNumbering::new(
+                        AbstractNumberId::from_index(id.index()),
+                        multilevel,
+                        levels,
+                    )
                 })
                 .collect();
             let instances = instances
                 .into_iter()
                 .map(|instance| {
-                    let (id, definition, start_override) = instance.into_parts();
+                    let (id, definition, level_overrides) = instance.into_parts();
+                    let level_overrides = level_overrides
+                        .into_iter()
+                        .map(|level_override| {
+                            let (level, start) = level_override.into_parts();
+                            NumberingLevelOverride::new(level, start)
+                        })
+                        .collect();
                     NumberingInstance::new(
                         NumberId::from_instance_index(id.index()),
                         AbstractNumberId::from_index(definition.index()),
-                        start_override,
+                        level_overrides,
                     )
                 })
                 .collect();

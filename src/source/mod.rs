@@ -162,6 +162,7 @@ pub(crate) enum ParagraphSyntaxOrigin {
     ListItem(ListSyntaxOrigin),
     TableCell,
     TableOfContents,
+    Break,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

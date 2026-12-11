@@ -15,6 +15,10 @@ impl<W: Write + Seek> Emitter<W> {
         let mce = blocks_mce_namespaces(document.blocks());
         let has_images = document.blocks().iter().any(Self::block_has_images);
         let has_textboxes = document.blocks().iter().any(Self::block_has_textbox);
+        let has_external_hyperlinks = document
+            .blocks()
+            .iter()
+            .any(Self::block_has_external_hyperlinks);
         let has_header_footer_references = document
             .final_section()
             .is_some_and(Self::section_has_header_footer_references)
@@ -28,7 +32,7 @@ impl<W: Write + Seek> Emitter<W> {
                 | DocumentBlock::Textbox(_)
                 | DocumentBlock::ContentControl(_) => false,
             });
-        if has_images || has_header_footer_references {
+        if has_images || has_header_footer_references || has_external_hyperlinks {
             root.push_attribute(("xmlns:r", OFFICE_DOCUMENT_RELATIONSHIPS_NAMESPACE));
         }
         if has_images {
@@ -71,8 +75,14 @@ impl<W: Write + Seek> Emitter<W> {
         let mce = blocks_mce_namespaces(part.blocks());
         let has_images = part.blocks().iter().any(Self::block_has_images);
         let has_textboxes = part.blocks().iter().any(Self::block_has_textbox);
-        if has_images {
+        let has_external_hyperlinks = part
+            .blocks()
+            .iter()
+            .any(Self::block_has_external_hyperlinks);
+        if has_images || has_external_hyperlinks {
             root.push_attribute(("xmlns:r", OFFICE_DOCUMENT_RELATIONSHIPS_NAMESPACE));
+        }
+        if has_images {
             Self::write_drawing_namespaces(&mut root);
         } else if has_textboxes {
             Self::write_wordprocessing_drawing_namespaces(&mut root);
@@ -157,6 +167,34 @@ impl<W: Write + Seek> Emitter<W> {
                 control.blocks().iter().any(Self::block_has_textbox)
             }
             DocumentBlock::Paragraph(_) | DocumentBlock::InlineImage(_) => false,
+        }
+    }
+
+    pub(super) fn block_has_external_hyperlinks(block: &DocumentBlock) -> bool {
+        match block {
+            DocumentBlock::Paragraph(paragraph) => paragraph.range_markers().iter().any(|marker| {
+                matches!(
+                    marker.parts().1,
+                    RangeMarkerKind::HyperlinkStart(link)
+                        if matches!(link.target(), WordHyperlinkTarget::External(_))
+                )
+            }),
+            DocumentBlock::Table(table) => table
+                .header()
+                .into_iter()
+                .chain(table.rows())
+                .flat_map(TableRow::cells)
+                .flat_map(TableCell::blocks)
+                .any(Self::block_has_external_hyperlinks),
+            DocumentBlock::Textbox(textbox) => textbox
+                .blocks()
+                .iter()
+                .any(Self::block_has_external_hyperlinks),
+            DocumentBlock::ContentControl(control) => control
+                .blocks()
+                .iter()
+                .any(Self::block_has_external_hyperlinks),
+            DocumentBlock::InlineImage(_) => false,
         }
     }
     fn section_has_header_footer_references(properties: SectionProperties) -> bool {
@@ -286,6 +324,38 @@ impl<W: Write + Seek> Emitter<W> {
         if let Some(reference) = run.note_reference() {
             return Self::write_note_reference_run(xml, reference, run);
         }
+        if let Some(line_break) = run.line_break() {
+            xml.write_event(Event::Start(BytesStart::new("w:r")))?;
+            Self::write_run_properties(xml, run)?;
+            let mut element = BytesStart::new("w:br");
+            match line_break {
+                WordBreak::Page => element.push_attribute(("w:type", "page")),
+                WordBreak::Column => element.push_attribute(("w:type", "column")),
+                WordBreak::TextWrapping(None) => {}
+                WordBreak::TextWrapping(Some(clear)) => {
+                    element.push_attribute(("w:type", "textWrapping"));
+                    element.push_attribute((
+                        "w:clear",
+                        match clear {
+                            WordBreakClear::None => "none",
+                            WordBreakClear::Left => "left",
+                            WordBreakClear::Right => "right",
+                            WordBreakClear::All => "all",
+                        },
+                    ));
+                }
+            }
+            xml.write_event(Event::Empty(element))?;
+            xml.write_event(Event::End(BytesEnd::new("w:r")))?;
+            return Ok(());
+        }
+        if run.is_tab() {
+            xml.write_event(Event::Start(BytesStart::new("w:r")))?;
+            Self::write_run_properties(xml, run)?;
+            xml.write_event(Event::Empty(BytesStart::new("w:tab")))?;
+            xml.write_event(Event::End(BytesEnd::new("w:r")))?;
+            return Ok(());
+        }
         xml.write_event(Event::Start(BytesStart::new("w:r")))?;
         Self::write_run_properties(xml, run)?;
         let mut text = BytesStart::new(text_element);
@@ -302,38 +372,16 @@ impl<W: Write + Seek> Emitter<W> {
         xml: &mut Writer<T>,
         run: &Run,
     ) -> Result<(), EmitError> {
-        if run.character_style().is_some()
-            || run.is_bold()
-            || run.is_italic()
-            || run.is_underlined()
-            || run.is_superscript()
-            || run.is_subscript()
-            || run.is_strikethrough()
-        {
-            xml.write_event(Event::Start(BytesStart::new("w:rPr")))?;
-            if let Some(style) = run.character_style() {
-                let style_id = Self::custom_character_style_id(style.value());
-                Self::write_empty_value(xml, "w:rStyle", style_id.as_str())?;
-            }
-            if run.is_bold() {
-                xml.write_event(Event::Empty(BytesStart::new("w:b")))?;
-            }
-            if run.is_italic() {
-                xml.write_event(Event::Empty(BytesStart::new("w:i")))?;
-            }
-            if run.is_strikethrough() {
-                xml.write_event(Event::Empty(BytesStart::new("w:strike")))?;
-            }
-            if run.is_underlined() {
-                Self::write_empty_value(xml, "w:u", "single")?;
-            }
-            if run.is_superscript() {
-                Self::write_empty_value(xml, "w:vertAlign", "superscript")?;
-            } else if run.is_subscript() {
-                Self::write_empty_value(xml, "w:vertAlign", "subscript")?;
-            }
-            xml.write_event(Event::End(BytesEnd::new("w:rPr")))?;
-        }
+        let character_style = run
+            .character_style()
+            .map(|style| Self::custom_character_style_id(style.value()));
+        let direct = run.direct_properties();
+        Self::write_style_run_properties(
+            xml,
+            direct.font(),
+            direct.color(),
+            character_style.as_deref(),
+        )?;
         Ok(())
     }
     pub(super) fn write_field<T: Write>(

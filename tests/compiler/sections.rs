@@ -3,11 +3,11 @@ use super::*;
 fn explicit_sections_emit_deterministic_schema_valid_word_boundaries() -> Result<(), Box<dyn Error>>
 {
     let source = concat!(
-        "section(page: (size: a4, margin: 25mm), columns: 1) {\n",
-        "  paragraph [First section]\n",
+        "@section(page: { size: .a4, margin: 25mm }, columns: 1) {\n",
+        "  @p [First section]\n",
         "}\n",
-        "section(page: (size: a4, margin: 20mm), columns: 2) {\n",
-        "  paragraph [Second section]\n",
+        "@section(page: { size: .a4, margin: 20mm }, columns: 2) {\n",
+        "  @p [Second section]\n",
         "}\n",
     );
     let compiler = Compiler::new();
@@ -52,10 +52,10 @@ fn explicit_sections_emit_deterministic_schema_valid_word_boundaries() -> Result
 fn table_ended_and_empty_sections_receive_legal_boundary_paragraphs() -> Result<(), Box<dyn Error>>
 {
     let source = concat!(
-        "section {\n",
-        "  table(columns: [1in], rows: [[\"cell\"]])\n",
+        "@section {\n",
+        "  @table(columns: [1in]) { @row { @cell [cell] } }\n",
         "}\n",
-        "section {}\n",
+        "@section {}\n",
     );
     let compiled = CompiledDocx::compile(source)?;
     let xml = compiled.main_document_xml();
@@ -79,17 +79,17 @@ fn table_ended_and_empty_sections_receive_legal_boundary_paragraphs() -> Result<
 fn header_footer_kinds_emit_deterministic_inheritable_schema_valid_parts()
 -> Result<(), Box<dyn Error>> {
     let source = concat!(
-        "section {\n",
-        "  header(kind: default) { paragraph [Default header] }\n",
-        "  header(kind: first) { paragraph [First {{ word.page_number() }}] }\n",
-        "  header(kind: even) { paragraph [Even header] }\n",
-        "  footer(kind: default) {\n",
-        "    paragraph [Page {{ word.page_number() }} / {{ word.page_count() }}]\n",
+        "@section {\n",
+        "  @header { @p [Default header] }\n",
+        "  @header(.first) { @p [First @word.page()] }\n",
+        "  @header(kind: .even) { @p [Even header] }\n",
+        "  @footer {\n",
+        "    @p [Page @word.page() / @word.pages()]\n",
         "  }\n",
-        "  paragraph [First section]\n",
+        "  @p [First section]\n",
         "}\n",
-        "section {\n",
-        "  paragraph [Second section]\n",
+        "@section {\n",
+        "  @p [Second section]\n",
         "}\n",
     );
     let compiler = Compiler::new();
@@ -172,13 +172,13 @@ fn header_footer_kinds_emit_deterministic_inheritable_schema_valid_parts()
 fn header_story_supports_paragraph_table_and_image_with_part_local_relationships()
 -> Result<(), Box<dyn Error>> {
     let source = concat!(
-        "section {\n",
-        "  header(kind: default) {\n",
-        "    paragraph [Header]\n",
-        "    table(columns: [1in], rows: [[\"Cell\"]])\n",
-        "    image(source: \"logo.png\", size: (width: 1in, height: 1in), alt: \"Pixel\")\n",
+        "@section {\n",
+        "  @header(kind: .default) {\n",
+        "    @p [Header]\n",
+        "    @table(columns: [1in]) { @row { @cell [Cell] } }\n",
+        "    @image(source: \"logo.png\", size: { width: 1in, height: 1in }, alt: \"Pixel\")\n",
         "  }\n",
-        "  paragraph [Body]\n",
+        "  @p [Body]\n",
         "}\n",
     );
     let compiled =
@@ -241,36 +241,32 @@ fn invalid_header_footer_shapes_report_stable_diagnostics_without_writing()
 -> Result<(), Box<dyn Error>> {
     let cases = [
         (
-            "header(kind: default) { paragraph [outside] }\n",
+            "@header(kind: .default) { @p [outside] }\n",
             DiagnosticCode::UnexpectedSyntax,
         ),
         (
-            "section { header() { paragraph [missing] } }\n",
-            DiagnosticCode::MissingHeaderFooterArgument,
-        ),
-        (
-            "section { header(kind: odd) { paragraph [invalid] } }\n",
+            "@section { @header(kind: .odd) { @p [invalid] } }\n",
             DiagnosticCode::InvalidHeaderFooterArgument,
         ),
         (
-            "section { header(kind: default, kind: first) { paragraph [duplicate] } }\n",
+            "@section { @header(kind: .default, kind: .first) { @p [duplicate] } }\n",
             DiagnosticCode::DuplicateHeaderFooterArgument,
         ),
         (
             concat!(
-                "section {\n",
-                "  header(kind: default) { paragraph [one] }\n",
-                "  header(kind: default) { paragraph [two] }\n",
+                "@section {\n",
+                "  @header { @p [one] }\n",
+                "  @header(kind: .default) { @p [two] }\n",
                 "}\n",
             ),
             DiagnosticCode::DuplicateHeaderFooter,
         ),
         (
-            "section { footer(kind: even) {} }\n",
+            "@section { @footer(kind: .even) {} }\n",
             DiagnosticCode::EmptyHeaderFooter,
         ),
         (
-            "section { footer(kind: default, link: previous) { paragraph [x] } }\n",
+            "@section { @footer(kind: .default, link: .previous) { @p [x] } }\n",
             DiagnosticCode::UnsupportedHeaderFooterArgument,
         ),
     ];
@@ -312,15 +308,15 @@ impl AssetStore for HeaderAssets {
 fn section_line_numbering_emits_deterministic_schema_valid_ln_num_type()
 -> Result<(), Box<dyn Error>> {
     let source = concat!(
-        "section(\n",
-        "  page: (size: a4, margin: 25mm),\n",
+        "@section(\n",
+        "  page: { size: .a4, margin: 25mm },\n",
         "  columns: 2,\n",
-        "  line_numbering: (count_by: 5, start: 10, restart: page, distance: 18pt),\n",
+        "  line_numbering: { count_by: 5, start: 10, restart: .page, distance: 18pt },\n",
         ") {\n",
-        "  paragraph [Numbered section]\n",
+        "  @p [Numbered section]\n",
         "}\n",
-        "section(line_numbering: ()) {\n",
-        "  paragraph [Default numbering]\n",
+        "@section(line_numbering: {}) {\n",
+        "  @p [Default numbering]\n",
         "}\n",
     );
     let compiler = Compiler::new();
@@ -360,35 +356,35 @@ fn invalid_section_line_numbering_reports_stable_diagnostics_without_writing()
 -> Result<(), Box<dyn Error>> {
     let cases = [
         (
-            "section(line_numbering: 5) { paragraph [x] }\n",
+            "@section(line_numbering: 5) { @p [x] }\n",
             DiagnosticCode::InvalidSectionArgument,
         ),
         (
-            "section(line_numbering: (count_by: 0)) { paragraph [x] }\n",
+            "@section(line_numbering: { count_by: 0 }) { @p [x] }\n",
             DiagnosticCode::InvalidSectionArgument,
         ),
         (
-            "section(line_numbering: (count_by: 101)) { paragraph [x] }\n",
+            "@section(line_numbering: { count_by: 101 }) { @p [x] }\n",
             DiagnosticCode::InvalidSectionArgument,
         ),
         (
-            "section(line_numbering: (start: 32768)) { paragraph [x] }\n",
+            "@section(line_numbering: { start: 32768 }) { @p [x] }\n",
             DiagnosticCode::InvalidSectionArgument,
         ),
         (
-            "section(line_numbering: (restart: weird)) { paragraph [x] }\n",
+            "@section(line_numbering: { restart: .weird }) { @p [x] }\n",
             DiagnosticCode::InvalidSectionArgument,
         ),
         (
-            "section(line_numbering: (distance: -1pt)) { paragraph [x] }\n",
+            "@section(line_numbering: { distance: -1pt }) { @p [x] }\n",
             DiagnosticCode::InvalidSectionArgument,
         ),
         (
-            "section(line_numbering: (count_by: 5, count_by: 5)) { paragraph [x] }\n",
+            "@section(line_numbering: { count_by: 5, count_by: 5 }) { @p [x] }\n",
             DiagnosticCode::DuplicateSectionArgument,
         ),
         (
-            "section(line_numbering: (bogus: 5)) { paragraph [x] }\n",
+            "@section(line_numbering: { bogus: 5 }) { @p [x] }\n",
             DiagnosticCode::UnsupportedSectionArgument,
         ),
     ];
@@ -421,27 +417,27 @@ fn invalid_section_line_numbering_reports_stable_diagnostics_without_writing()
 fn page_and_column_records_emit_deterministic_schema_valid_section_properties()
 -> Result<(), Box<dyn Error>> {
     let source = concat!(
-        "section(\n",
-        "  page: (\n",
-        "    size: a4,\n",
-        "    orientation: landscape,\n",
-        "    margin: (top: 20mm, right: 21mm, bottom: 22mm, left: 23mm),\n",
+        "@section(\n",
+        "  page: {\n",
+        "    size: .a4,\n",
+        "    orientation: .landscape,\n",
+        "    margin: { top: 20mm, right: 21mm, bottom: 22mm, left: 23mm },\n",
         "    header_distance: 12mm,\n",
         "    footer_distance: 13mm,\n",
         "    gutter: 5mm,\n",
         "    mirror_margins: false,\n",
-        "  ),\n",
-        "  columns: (count: 3, spacing: 12mm, separator: false),\n",
-        ") { paragraph [Landscape preset] }\n",
-        "section(\n",
-        "  page: (\n",
-        "    size: (width: 8in, height: 10in),\n",
-        "    orientation: portrait,\n",
+        "  },\n",
+        "  columns: { count: 3, spacing: 12mm, separator: false },\n",
+        ") { @p [Landscape preset] }\n",
+        "@section(\n",
+        "  page: {\n",
+        "    size: { width: 8in, height: 10in },\n",
+        "    orientation: .portrait,\n",
         "    margin: 25mm,\n",
         "    mirror_margins: true,\n",
-        "  ),\n",
-        "  columns: (count: 45, separator: true),\n",
-        ") { paragraph [Custom portrait] }\n",
+        "  },\n",
+        "  columns: { count: 45, separator: true },\n",
+        ") { @p [Custom portrait] }\n",
     );
     let compiler = Compiler::new();
     let first_bytes = compiler
@@ -487,103 +483,103 @@ fn page_and_column_records_emit_deterministic_schema_valid_section_properties()
 fn invalid_page_and_column_records_report_once_without_writing() -> Result<(), Box<dyn Error>> {
     let cases = [
         (
-            "section(page: (size: b4, margin: 1in)) { paragraph [x] }\n",
+            "@section(page: { size: .b4, margin: 1in }) { @p [x] }\n",
             DiagnosticCode::InvalidSectionArgument,
         ),
         (
-            "section(page: -(size: a4, margin: 1in)) { paragraph [x] }\n",
+            "@section(page: -{ size: .a4, margin: 1in }) { @p [x] }\n",
             DiagnosticCode::InvalidSectionArgument,
         ),
         (
-            "section(page: (size: -(width: 8in, height: 10in), margin: 1in)) { paragraph [x] }\n",
+            "@section(page: { size: -{ width: 8in, height: 10in }, margin: 1in }) { @p [x] }\n",
             DiagnosticCode::InvalidSectionArgument,
         ),
         (
-            "section(page: (size: a4, margin: -(top: 1in, right: 1in, bottom: 1in, left: 1in))) { paragraph [x] }\n",
+            "@section(page: { size: .a4, margin: -{ top: 1in, right: 1in, bottom: 1in, left: 1in } }) { @p [x] }\n",
             DiagnosticCode::InvalidSectionArgument,
         ),
         (
-            "section(columns: -(count: 2, spacing: 1in)) { paragraph [x] }\n",
+            "@section(columns: -{ count: 2, spacing: 1in }) { @p [x] }\n",
             DiagnosticCode::InvalidSectionArgument,
         ),
         (
-            "section(page: (size: (width: 8in), margin: 1in)) { paragraph [x] }\n",
+            "@section(page: { size: { width: 8in }, margin: 1in }) { @p [x] }\n",
             DiagnosticCode::InvalidSectionArgument,
         ),
         (
-            "section(page: (size: (width: 0in, height: 10in), margin: 1in)) { paragraph [x] }\n",
+            "@section(page: { size: { width: 0in, height: 10in }, margin: 1in }) { @p [x] }\n",
             DiagnosticCode::InvalidSectionArgument,
         ),
         (
-            "section(page: (size: (width: 23in, height: 10in), margin: 1in)) { paragraph [x] }\n",
+            "@section(page: { size: { width: 23in, height: 10in }, margin: 1in }) { @p [x] }\n",
             DiagnosticCode::InvalidSectionArgument,
         ),
         (
-            "section(page: (size: a4, orientation: sideways, margin: 1in)) { paragraph [x] }\n",
+            "@section(page: { size: .a4, orientation: .sideways, margin: 1in }) { @p [x] }\n",
             DiagnosticCode::InvalidSectionArgument,
         ),
         (
-            "section(page: (size: (width: 8in, height: 10in), orientation: landscape, margin: 1in)) { paragraph [x] }\n",
+            "@section(page: { size: { width: 8in, height: 10in }, orientation: .landscape, margin: 1in }) { @p [x] }\n",
             DiagnosticCode::InvalidSectionArgument,
         ),
         (
-            "section(page: (size: a4, margin: -1pt)) { paragraph [x] }\n",
+            "@section(page: { size: .a4, margin: -1pt }) { @p [x] }\n",
             DiagnosticCode::InvalidSectionArgument,
         ),
         (
-            "section(page: (size: a4, margin: (top: 1in, right: 1in, bottom: 1in))) { paragraph [x] }\n",
+            "@section(page: { size: .a4, margin: { top: 1in, right: 1in, bottom: 1in } }) { @p [x] }\n",
             DiagnosticCode::InvalidSectionArgument,
         ),
         (
-            "section(page: (size: a4, margin: 1in, header_distance: -1pt)) { paragraph [x] }\n",
+            "@section(page: { size: .a4, margin: 1in, header_distance: -1pt }) { @p [x] }\n",
             DiagnosticCode::InvalidSectionArgument,
         ),
         (
-            "section(page: (size: a4, margin: 1in, gutter: 23in)) { paragraph [x] }\n",
+            "@section(page: { size: .a4, margin: 1in, gutter: 23in }) { @p [x] }\n",
             DiagnosticCode::InvalidSectionArgument,
         ),
         (
-            "section(page: (size: a4, margin: 1in, mirror_margins: yes)) { paragraph [x] }\n",
+            "@section(page: { size: .a4, margin: 1in, mirror_margins: yes }) { @p [x] }\n",
             DiagnosticCode::InvalidSectionArgument,
         ),
         (
-            "section(columns: 46) { paragraph [x] }\n",
+            "@section(columns: 46) { @p [x] }\n",
             DiagnosticCode::InvalidSectionArgument,
         ),
         (
-            "section(columns: (spacing: 1in)) { paragraph [x] }\n",
+            "@section(columns: { spacing: 1in }) { @p [x] }\n",
             DiagnosticCode::InvalidSectionArgument,
         ),
         (
-            "section(columns: (count: 2, spacing: -1pt)) { paragraph [x] }\n",
+            "@section(columns: { count: 2, spacing: -1pt }) { @p [x] }\n",
             DiagnosticCode::InvalidSectionArgument,
         ),
         (
-            "section(columns: (count: 2, separator: yes)) { paragraph [x] }\n",
+            "@section(columns: { count: 2, separator: yes }) { @p [x] }\n",
             DiagnosticCode::InvalidSectionArgument,
         ),
         (
-            "section(columns: (count: 2, separator: -true)) { paragraph [x] }\n",
+            "@section(columns: { count: 2, separator: -true }) { @p [x] }\n",
             DiagnosticCode::InvalidSectionArgument,
         ),
         (
-            "section(page: (size: a4, margin: 1in, mirror_margins: -false)) { paragraph [x] }\n",
+            "@section(page: { size: .a4, margin: 1in, mirror_margins: -false }) { @p [x] }\n",
             DiagnosticCode::InvalidSectionArgument,
         ),
         (
-            "section(page: (size: a4, size: a5, margin: 1in)) { paragraph [x] }\n",
+            "@section(page: { size: .a4, size: .a5, margin: 1in }) { @p [x] }\n",
             DiagnosticCode::DuplicateSectionArgument,
         ),
         (
-            "section(columns: (count: 2, count: 3)) { paragraph [x] }\n",
+            "@section(columns: { count: 2, count: 3 }) { @p [x] }\n",
             DiagnosticCode::DuplicateSectionArgument,
         ),
         (
-            "section(page: (size: a4, margin: 1in, paper: a4)) { paragraph [x] }\n",
+            "@section(page: { size: .a4, margin: 1in, paper: .a4 }) { @p [x] }\n",
             DiagnosticCode::UnsupportedSectionArgument,
         ),
         (
-            "section(columns: (count: 2, equal_width: true)) { paragraph [x] }\n",
+            "@section(columns: { count: 2, equal_width: true }) { @p [x] }\n",
             DiagnosticCode::UnsupportedSectionArgument,
         ),
     ];
@@ -623,7 +619,7 @@ fn preset_page_sizes_map_to_canonical_schema_valid_twips() -> Result<(), Box<dyn
         ("tabloid", 15_840, 24_480),
     ];
     for (preset, width, height) in cases {
-        let source = format!("section(page: (size: {preset}, margin: 1in)) {{ paragraph [x] }}\n");
+        let source = format!("@section(page: {{ size: .{preset}, margin: 1in }}) {{ @p [x] }}\n");
         let bytes = Compiler::new()
             .build(&source, Cursor::new(Vec::new()))?
             .into_output()

@@ -118,6 +118,16 @@ impl WordNotes {
         })
     }
 
+    pub(crate) fn external_hyperlinks(&self) -> Vec<super::Text> {
+        let mut urls = Vec::new();
+        for entry in &self.entries {
+            if let WordNoteBody::Content(blocks) = entry.body() {
+                DocumentBlock::collect_external_hyperlinks(blocks, &mut urls);
+            }
+        }
+        urls
+    }
+
     pub(crate) fn requires_field_update(&self) -> bool {
         self.entries.iter().any(|entry| match entry.body() {
             WordNoteBody::Content(blocks) => document::blocks_require_field_update(blocks),

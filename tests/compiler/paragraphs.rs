@@ -3,25 +3,27 @@ use super::*;
 #[test]
 fn direct_paragraph_format_emits_deterministic_schema_valid_word_properties()
 -> Result<(), Box<dyn Error>> {
-    let source = r#"style body: paragraph {
+    let source = r#"---
+style body: paragraph {
   keep_with_next: true
   keep_together: false
 }
+---
 
-document {
-  paragraph(
+@document {
+  @p(
     style: styles.body,
-    alignment: justified,
-    indentation: (start: 24pt, end: 12pt, first_line: 18pt),
-    spacing: (before: 6pt, after: 9pt, line: (multiple: 1.5)),
+    alignment: .justified,
+    indentation: { start: 24pt, end: 12pt, first_line: 18pt },
+    spacing: { before: 6pt, after: 9pt, line: { multiple: 1.5 } },
     keep_with_next: false,
     keep_together: true,
     widow_control: false,
     page_break_before: true,
     tabs: [
-      (position: 1in),
-      (position: 2in, alignment: center, leader: dot),
-      (position: 3in, alignment: decimal, leader: middle_dot)
+      { position: 1in },
+      { position: 2in, alignment: .center, leader: .dot },
+      { position: 3in, alignment: .decimal, leader: .middle_dot }
     ]
   ) [Formatted paragraph]
 }
@@ -66,19 +68,19 @@ document {
 #[test]
 fn paragraph_line_rules_hanging_indents_and_tab_variants_map_to_word_values()
 -> Result<(), Box<dyn Error>> {
-    let source = r#"document {
-  paragraph(
-    alignment: left,
-    indentation: (hanging: 12pt),
-    spacing: (line: (exact: 14pt)),
+    let source = r#"@document {
+  @p(
+    alignment: .left,
+    indentation: { hanging: 12pt },
+    spacing: { line: { exact: 14pt } },
     tabs: [
-      (position: 1in, alignment: end, leader: hyphen),
-      (position: 2in, alignment: bar, leader: underscore),
-      (position: 3in, alignment: clear, leader: heavy)
+      { position: 1in, alignment: .end, leader: .hyphen },
+      { position: 2in, alignment: .bar, leader: .underscore },
+      { position: 3in, alignment: .clear, leader: .heavy }
     ]
   ) [Exact]
-  paragraph(alignment: center, spacing: (line: (at_least: 15pt))) [At least]
-  paragraph(alignment: right) [Right]
+  @p(alignment: .center, spacing: { line: { at_least: 15pt } }) [At least]
+  @p(alignment: .right) [Right]
 }
 "#;
     let compiled = CompiledDocx::compile(source)?;
@@ -110,127 +112,127 @@ fn invalid_paragraph_format_reports_stable_diagnostics_without_writing()
 -> Result<(), Box<dyn Error>> {
     let cases = [
         (
-            "paragraph(alignment: left, alignment: right) [duplicate]\n",
+            "@p(alignment: .left, alignment: .right) [duplicate]\n",
             DiagnosticCode::DuplicateParagraphArgument,
         ),
         (
-            "paragraph(border: none) [unsupported]\n",
+            "@p(border: .none) [unsupported]\n",
             DiagnosticCode::UnsupportedParagraphArgument,
         ),
         (
-            "paragraph(alignment: middle) [invalid]\n",
+            "@p(alignment: .middle) [invalid]\n",
             DiagnosticCode::InvalidParagraphArgument,
         ),
         (
-            "paragraph(indentation: (first_line: 12pt, hanging: 12pt)) [invalid]\n",
+            "@p(indentation: { first_line: 12pt, hanging: 12pt }) [invalid]\n",
             DiagnosticCode::InvalidParagraphArgument,
         ),
         (
-            "paragraph(spacing: (line: (exact: 12pt, at_least: 10pt))) [invalid]\n",
+            "@p(spacing: { line: { exact: 12pt, at_least: 10pt } }) [invalid]\n",
             DiagnosticCode::InvalidParagraphArgument,
         ),
         (
-            "paragraph(tabs: (position: 1in)) [invalid]\n",
+            "@p(tabs: { position: 1in }) [invalid]\n",
             DiagnosticCode::InvalidParagraphArgument,
         ),
         (
-            "paragraph(tabs: [(alignment: center)]) [invalid]\n",
+            "@p(tabs: [{ alignment: .center }]) [invalid]\n",
             DiagnosticCode::InvalidParagraphArgument,
         ),
         (
-            "paragraph(tabs: [(position: 0pt)]) [invalid]\n",
+            "@p(tabs: [{ position: 0pt }]) [invalid]\n",
             DiagnosticCode::InvalidParagraphArgument,
         ),
         (
-            "paragraph(tabs: [(position: 1in), (position: 25.4mm)]) [invalid]\n",
+            "@p(tabs: [{ position: 1in }, { position: 25.4mm }]) [invalid]\n",
             DiagnosticCode::InvalidParagraphArgument,
         ),
         (
-            "paragraph(widow_control: yes) [invalid]\n",
+            "@p(widow_control: yes) [invalid]\n",
             DiagnosticCode::InvalidParagraphArgument,
         ),
         (
-            "paragraph(style: body) [invalid]\n",
+            "@p(style: body) [invalid]\n",
             DiagnosticCode::InvalidParagraphArgument,
         ),
         (
-            "paragraph(direction: sideways) [invalid]\n",
+            "@p(direction: .sideways) [invalid]\n",
             DiagnosticCode::InvalidParagraphArgument,
         ),
         (
-            "paragraph(outline_level: 10) [invalid]\n",
+            "@p(outline_level: 10) [invalid]\n",
             DiagnosticCode::InvalidParagraphArgument,
         ),
         (
-            "paragraph(outline_level: body, outline_level: body) [duplicate]\n",
+            "@p(outline_level: .body, outline_level: .body) [duplicate]\n",
             DiagnosticCode::DuplicateParagraphArgument,
         ),
         (
-            "paragraph(line_numbering: maybe) [invalid]\n",
+            "@p(line_numbering: .maybe) [invalid]\n",
             DiagnosticCode::InvalidParagraphArgument,
         ),
         (
-            "paragraph(hyphenation: always) [invalid]\n",
+            "@p(hyphenation: .always) [invalid]\n",
             DiagnosticCode::InvalidParagraphArgument,
         ),
         (
-            "paragraph(snap_to_grid: maybe) [invalid]\n",
+            "@p(snap_to_grid: maybe) [invalid]\n",
             DiagnosticCode::InvalidParagraphArgument,
         ),
         (
-            "paragraph(text_alignment: middle) [invalid]\n",
+            "@p(text_alignment: .middle) [invalid]\n",
             DiagnosticCode::InvalidParagraphArgument,
         ),
         (
-            "paragraph(borders: (middle: (style: single))) [unsupported]\n",
+            "@p(borders: { middle: { style: .single } }) [unsupported]\n",
             DiagnosticCode::UnsupportedParagraphArgument,
         ),
         (
-            "paragraph(borders: (top: (style: waving))) [malformed]\n",
+            "@p(borders: { top: { style: .waving } }) [malformed]\n",
             DiagnosticCode::InvalidParagraphArgument,
         ),
         (
-            "paragraph(borders: (top: (style: single, style: double))) [duplicate]\n",
+            "@p(borders: { top: { style: .single, style: .double } }) [duplicate]\n",
             DiagnosticCode::DuplicateParagraphArgument,
         ),
         (
-            "paragraph(borders: ()) [empty]\n",
+            "@p(borders: {}) [empty]\n",
             DiagnosticCode::InvalidParagraphArgument,
         ),
         (
-            "paragraph(borders: (top: (size: 0.1pt))) [missing style]\n",
+            "@p(borders: { top: { size: 0.1pt } }) [missing style]\n",
             DiagnosticCode::InvalidParagraphArgument,
         ),
         (
-            "paragraph(borders: (top: (style: single, size: 0.1pt))) [size too small]\n",
+            "@p(borders: { top: { style: .single, size: 0.1pt } }) [size too small]\n",
             DiagnosticCode::InvalidParagraphArgument,
         ),
         (
-            "paragraph(borders: (top: (style: single, size: 13pt))) [size too large]\n",
+            "@p(borders: { top: { style: .single, size: 13pt } }) [size too large]\n",
             DiagnosticCode::InvalidParagraphArgument,
         ),
         (
-            "paragraph(borders: (top: (style: single, space: 32pt))) [space too large]\n",
+            "@p(borders: { top: { style: .single, space: 32pt } }) [space too large]\n",
             DiagnosticCode::InvalidParagraphArgument,
         ),
         (
-            "paragraph(borders: (top: (style: single, color: #12345))) [bad color]\n",
+            "@p(borders: { top: { style: .single, color: #12345 } }) [bad color]\n",
             DiagnosticCode::InvalidParagraphArgument,
         ),
         (
-            "paragraph(shading: (pattern: clear, pattern: solid)) [duplicate]\n",
+            "@p(shading: { pattern: .clear, pattern: .solid }) [duplicate]\n",
             DiagnosticCode::DuplicateParagraphArgument,
         ),
         (
-            "paragraph(shading: (pattern: stripes)) [malformed]\n",
+            "@p(shading: { pattern: .stripes }) [malformed]\n",
             DiagnosticCode::InvalidParagraphArgument,
         ),
         (
-            "paragraph(shading: (fill: #FF0000)) [missing pattern]\n",
+            "@p(shading: { fill: #FF0000 }) [missing pattern]\n",
             DiagnosticCode::InvalidParagraphArgument,
         ),
         (
-            "paragraph(shading: (pattern: clear, bogus: 1)) [unsupported]\n",
+            "@p(shading: { pattern: .clear, bogus: 1 }) [unsupported]\n",
             DiagnosticCode::UnsupportedParagraphArgument,
         ),
     ];
@@ -261,20 +263,20 @@ fn invalid_paragraph_format_reports_stable_diagnostics_without_writing()
 
 #[test]
 fn extended_paragraph_format_emits_schema_ordered_word_properties() -> Result<(), Box<dyn Error>> {
-    let source = r#"document {
-  paragraph(
-    alignment: distributed,
-    direction: rtl,
+    let source = r#"@document {
+  @p(
+    alignment: .distributed,
+    direction: .rtl,
     outline_level: 3,
-    indentation: (first_line: 12pt),
-    spacing: (before: 6pt),
+    indentation: { first_line: 12pt },
+    spacing: { before: 6pt },
     keep_with_next: true,
     keep_together: false,
     widow_control: true,
     page_break_before: false,
     snap_to_grid: false,
-    line_numbering: suppress,
-    hyphenation: none,
+    line_numbering: .suppress,
+    hyphenation: .none,
     auto_space_latin_asian: true,
     auto_space_asian_numbers: false,
     kinsoku: true,
@@ -283,14 +285,14 @@ fn extended_paragraph_format_emits_schema_ordered_word_properties() -> Result<()
     word_wrap: false,
     adjust_right_indent: true,
     contextual_spacing: false,
-    text_alignment: center,
-    borders: (
-      top: (style: single, size: 0.5pt, space: 4pt, color: #FF0000),
-      bottom: (style: none),
-      between: (style: double, size: 6pt, space: 1pt, color: auto)
-    ),
-    shading: (fill: #FFFF00, color: auto, pattern: percent_10),
-    tabs: [(position: 1in)]
+    text_alignment: .center,
+    borders: {
+      top: { style: .single, size: 0.5pt, space: 4pt, color: #FF0000 },
+      bottom: { style: .none },
+      between: { style: .double, size: 6pt, space: 1pt, color: .auto }
+    },
+    shading: { fill: #FFFF00, color: .auto, pattern: .percent_10 },
+    tabs: [{ position: 1in }]
   ) [Formatted]
 }
 "#;
@@ -334,11 +336,75 @@ fn extended_paragraph_format_emits_schema_ordered_word_properties() -> Result<()
 }
 
 #[test]
+fn standard_compound_border_styles_emit_canonical_schema_valid_word_values()
+-> Result<(), Box<dyn Error>> {
+    const STYLES: [(&str, &str); 19] = [
+        ("dot_dash", "dotDash"),
+        ("dot_dot_dash", "dotDotDash"),
+        ("triple", "triple"),
+        ("thin_thick_small_gap", "thinThickSmallGap"),
+        ("thick_thin_small_gap", "thickThinSmallGap"),
+        ("thin_thick_thin_small_gap", "thinThickThinSmallGap"),
+        ("thin_thick_medium_gap", "thinThickMediumGap"),
+        ("thick_thin_medium_gap", "thickThinMediumGap"),
+        ("thin_thick_thin_medium_gap", "thinThickThinMediumGap"),
+        ("thin_thick_large_gap", "thinThickLargeGap"),
+        ("thick_thin_large_gap", "thickThinLargeGap"),
+        ("thin_thick_thin_large_gap", "thinThickThinLargeGap"),
+        ("double_wave", "doubleWave"),
+        ("dash_small_gap", "dashSmallGap"),
+        ("dash_dot_stroked", "dashDotStroked"),
+        ("three_d_emboss", "threeDEmboss"),
+        ("three_d_engrave", "threeDEngrave"),
+        ("outset", "outset"),
+        ("inset", "inset"),
+    ];
+
+    let mut source = String::from("@document {\n");
+    for (index, (dsl_value, _)) in STYLES.into_iter().enumerate() {
+        writeln!(
+            source,
+            "  @p(borders: {{ top: {{ style: .{dsl_value}, size: 1pt }} }}) [border {index}]"
+        )?;
+    }
+    source.push_str("}\n");
+
+    let compiler = Compiler::new();
+    let first_bytes = compiler
+        .build(&source, Cursor::new(Vec::new()))?
+        .into_output()
+        .into_inner();
+    let repeated_bytes = compiler
+        .build(&source, Cursor::new(Vec::new()))?
+        .into_output()
+        .into_inner();
+    assert_eq!(first_bytes, repeated_bytes);
+
+    let document_xml = zip_entry_text(&first_bytes, "word/document.xml")?;
+    for (_, word_value) in STYLES {
+        let element = format!("<w:top w:val=\"{word_value}\" w:sz=\"8\"/>");
+        assert_eq!(
+            document_xml.matches(&element).count(),
+            1,
+            "missing or duplicate compound border value {word_value}"
+        );
+    }
+
+    let mut document = WordprocessingDocument::new(Cursor::new(first_bytes))?;
+    let validation_errors = document.validate()?;
+    assert!(
+        validation_errors.is_empty(),
+        "OOXML validation errors: {validation_errors:#?}"
+    );
+    Ok(())
+}
+
+#[test]
 fn paragraph_direction_and_grid_clearing_emit_explicit_false_values() -> Result<(), Box<dyn Error>>
 {
-    let source = r#"document {
-  paragraph(direction: ltr, line_numbering: include, hyphenation: auto) [Cleared]
-  paragraph(outline_level: body, text_alignment: auto, snap_to_grid: true) [Body]
+    let source = r#"@document {
+  @p(direction: .ltr, line_numbering: .include, hyphenation: .auto) [Cleared]
+  @p(outline_level: .body, text_alignment: .auto, snap_to_grid: true) [Body]
 }
 "#;
     let compiled = CompiledDocx::compile(source)?;
@@ -362,11 +428,11 @@ fn paragraph_direction_and_grid_clearing_emit_explicit_false_values() -> Result<
 #[test]
 fn character_unit_indentation_emits_canonical_schema_valid_ind_attributes()
 -> Result<(), Box<dyn Error>> {
-    let source = r#"document {
-  paragraph(
-    indentation: (start_chars: 1.5, end_chars: 2, hanging_chars: 3.25)
+    let source = r#"@document {
+  @p(
+    indentation: { start_chars: 1.5, end_chars: 2, hanging_chars: 3.25 }
   ) [Character indents]
-  paragraph(indentation: (start_chars: 0, first_line_chars: 0.5)) [Zero and half]
+  @p(indentation: { start_chars: 0, first_line_chars: 0.5 }) [Zero and half]
 }
 "#;
     let compiler = Compiler::new();
@@ -403,47 +469,47 @@ fn character_unit_indentation_reports_stable_diagnostics_without_writing()
 -> Result<(), Box<dyn Error>> {
     let cases = [
         (
-            "paragraph(indentation: (start_chars: -1)) [negative]\n",
+            "@p(indentation: { start_chars: -1 }) [negative]\n",
             DiagnosticCode::InvalidParagraphArgument,
         ),
         (
-            "paragraph(indentation: (start_chars: 1.234)) [three decimals]\n",
+            "@p(indentation: { start_chars: 1.234 }) [three decimals]\n",
             DiagnosticCode::InvalidParagraphArgument,
         ),
         (
-            "paragraph(indentation: (end_chars: 21474836.48)) [overflow]\n",
+            "@p(indentation: { end_chars: 21474836.48 }) [overflow]\n",
             DiagnosticCode::InvalidParagraphArgument,
         ),
         (
-            "paragraph(indentation: (start: 12pt, start_chars: 1)) [axis conflict]\n",
+            "@p(indentation: { start: 12pt, start_chars: 1 }) [axis conflict]\n",
             DiagnosticCode::InvalidParagraphArgument,
         ),
         (
-            "paragraph(indentation: (end: 12pt, end_chars: 1)) [axis conflict]\n",
+            "@p(indentation: { end: 12pt, end_chars: 1 }) [axis conflict]\n",
             DiagnosticCode::InvalidParagraphArgument,
         ),
         (
-            "paragraph(indentation: (first_line: 12pt, first_line_chars: 1)) [axis conflict]\n",
+            "@p(indentation: { first_line: 12pt, first_line_chars: 1 }) [axis conflict]\n",
             DiagnosticCode::InvalidParagraphArgument,
         ),
         (
-            "paragraph(indentation: (hanging: 12pt, hanging_chars: 1)) [axis conflict]\n",
+            "@p(indentation: { hanging: 12pt, hanging_chars: 1 }) [axis conflict]\n",
             DiagnosticCode::InvalidParagraphArgument,
         ),
         (
-            "paragraph(indentation: (hanging: 12pt, first_line_chars: 1)) [form conflict]\n",
+            "@p(indentation: { hanging: 12pt, first_line_chars: 1 }) [form conflict]\n",
             DiagnosticCode::InvalidParagraphArgument,
         ),
         (
-            "paragraph(indentation: (first_line: 12pt, hanging_chars: 1)) [form conflict]\n",
+            "@p(indentation: { first_line: 12pt, hanging_chars: 1 }) [form conflict]\n",
             DiagnosticCode::InvalidParagraphArgument,
         ),
         (
-            "paragraph(indentation: (start_chars: 1, start_chars: 2)) [duplicate]\n",
+            "@p(indentation: { start_chars: 1, start_chars: 2 }) [duplicate]\n",
             DiagnosticCode::DuplicateParagraphArgument,
         ),
         (
-            "paragraph(indentation: (bogus_chars: 1)) [unsupported]\n",
+            "@p(indentation: { bogus_chars: 1 }) [unsupported]\n",
             DiagnosticCode::UnsupportedParagraphArgument,
         ),
     ];
@@ -473,13 +539,13 @@ fn character_unit_indentation_reports_stable_diagnostics_without_writing()
 }
 #[test]
 fn paragraph_text_direction_maps_all_six_tokens_in_schema_order() -> Result<(), Box<dyn Error>> {
-    let source = r#"document {
-  paragraph(text_direction: horizontal) [H]
-  paragraph(text_direction: vertical) [V]
-  paragraph(text_direction: bottom_to_top) [B]
-  paragraph(text_direction: horizontal_rotated) [HR]
-  paragraph(text_direction: vertical_rotated) [VR]
-  paragraph(text_direction: vertical_left_to_right_rotated) [VLR]
+    let source = r#"@document {
+  @p(text_direction: .horizontal) [H]
+  @p(text_direction: .vertical) [V]
+  @p(text_direction: .bottom_to_top) [B]
+  @p(text_direction: .horizontal_rotated) [HR]
+  @p(text_direction: .vertical_rotated) [VR]
+  @p(text_direction: .vertical_left_to_right_rotated) [VLR]
 }
 "#;
     let compiler = Compiler::new();
@@ -517,11 +583,11 @@ fn paragraph_text_direction_maps_all_six_tokens_in_schema_order() -> Result<(), 
 
 #[test]
 fn paragraph_text_direction_sits_between_jc_and_text_alignment() -> Result<(), Box<dyn Error>> {
-    let source = r#"document {
-  paragraph(
-    alignment: right,
-    text_direction: vertical_rotated,
-    text_alignment: center
+    let source = r#"@document {
+  @p(
+    alignment: .right,
+    text_direction: .vertical_rotated,
+    text_alignment: .center
   ) [Ordered]
 }
 "#;
@@ -547,11 +613,11 @@ fn invalid_paragraph_text_direction_reports_stable_diagnostics_without_writing()
 -> Result<(), Box<dyn Error>> {
     let cases = [
         (
-            "paragraph(text_direction: sideways) [invalid]\n",
+            "@p(text_direction: .sideways) [invalid]\n",
             DiagnosticCode::InvalidParagraphArgument,
         ),
         (
-            "paragraph(text_direction: horizontal, text_direction: vertical) [duplicate]\n",
+            "@p(text_direction: .horizontal, text_direction: .vertical) [duplicate]\n",
             DiagnosticCode::DuplicateParagraphArgument,
         ),
     ];

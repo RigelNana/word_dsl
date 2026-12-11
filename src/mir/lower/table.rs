@@ -20,21 +20,15 @@ struct PendingCell {
 }
 
 impl HirLower {
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn lower_table(
         table: hir::Table,
-        resource_by_asset: &[Option<ImageResourceId>],
-        includes_headings: &mut bool,
-        numbering: &mut NumberingCatalog,
-        flows: &mut [Option<hir::Flow>],
-        stories: &mut StoryArena,
-        diagnostics: &mut Vec<Diagnostic>,
+        context: &mut FlowLowerContext<'_>,
     ) -> Option<Table> {
         let (layout, width, columns, format, header, rows, origin) = table.into_parts();
-        let conversion_start = diagnostics.len();
+        let conversion_start = context.diagnostics.len();
         let columns: Vec<_> = columns
             .into_iter()
-            .filter_map(|column| Self::lower_table_width(column, origin, diagnostics))
+            .filter_map(|column| Self::lower_table_width(column, origin, context.diagnostics))
             .collect();
         let layout = layout
             .map(|layout| match layout {
@@ -52,7 +46,7 @@ impl HirLower {
                 }
             });
         let width = match width {
-            Some(width) => Self::lower_table_width(width, origin, diagnostics),
+            Some(width) => Self::lower_table_width(width, origin, context.diagnostics),
             None if columns
                 .iter()
                 .all(|column| matches!(column, WordTableWidth::Twips(_))) =>
@@ -61,17 +55,19 @@ impl HirLower {
                     Ok(Some(width)) => Some(width),
                     Ok(None) => unreachable!("all absolute columns have a combined width"),
                     Err(()) => {
-                        diagnostics.push(Diagnostic::invalid_table_width_combination(
-                            "combined column widths overflow the Word table width",
-                            origin,
-                        ));
+                        context
+                            .diagnostics
+                            .push(Diagnostic::invalid_table_width_combination(
+                                "combined column widths overflow the Word table width",
+                                origin,
+                            ));
                         None
                     }
                 }
             }
             None => Some(WordTableWidth::Auto),
         };
-        if diagnostics.len() != conversion_start {
+        if context.diagnostics.len() != conversion_start {
             return None;
         }
         let width = width.expect("successful width conversion produces a table width");
@@ -83,7 +79,7 @@ impl HirLower {
         }
         semantic_rows.extend(rows);
         if semantic_rows.is_empty() {
-            diagnostics.push(Diagnostic::invalid_table_argument(
+            context.diagnostics.push(Diagnostic::invalid_table_argument(
                 "rows",
                 "non-empty when no header is present",
                 origin,
@@ -96,7 +92,7 @@ impl HirLower {
         let slot_count = match row_count.checked_mul(column_count) {
             Some(value) => value,
             None => {
-                diagnostics.push(Diagnostic::invalid_table_span(
+                context.diagnostics.push(Diagnostic::invalid_table_span(
                     "the table occupancy grid is too large",
                     origin,
                 ));
@@ -104,7 +100,7 @@ impl HirLower {
             }
         };
         if slot_count > MAX_TABLE_OCCUPANCY_SLOTS {
-            diagnostics.push(Diagnostic::invalid_table_span(
+            context.diagnostics.push(Diagnostic::invalid_table_span(
                 "the table occupancy grid exceeds 1,000,000 slots",
                 origin,
             ));
@@ -115,7 +111,7 @@ impl HirLower {
         let mut row_origins = Vec::with_capacity(row_count);
         let mut row_controls = Vec::with_capacity(row_count);
         let mut row_formats = Vec::with_capacity(row_count);
-        let grid_diagnostic_start = diagnostics.len();
+        let grid_diagnostic_start = context.diagnostics.len();
 
         for (row_index, row) in semantic_rows.into_iter().enumerate() {
             let (cells, row_format, row_control, row_origin) = row.into_parts();
@@ -133,7 +129,7 @@ impl HirLower {
                 let Some(grid_start) =
                     (cursor..column_count).find(|column| occupancy[row_offset + column].is_none())
                 else {
-                    diagnostics.push(Diagnostic::table_column_mismatch(
+                    context.diagnostics.push(Diagnostic::table_column_mismatch(
                         if row_index == 0 && has_header {
                             "header"
                         } else {
@@ -148,7 +144,7 @@ impl HirLower {
                 };
 
                 let Some(row_end) = row_index.checked_add(row_span.get()) else {
-                    diagnostics.push(Diagnostic::invalid_table_span(
+                    context.diagnostics.push(Diagnostic::invalid_table_span(
                         "row_span overflows the table row index",
                         cell_origin,
                     ));
@@ -156,7 +152,7 @@ impl HirLower {
                     continue;
                 };
                 let Some(column_end) = grid_start.checked_add(column_span.get()) else {
-                    diagnostics.push(Diagnostic::invalid_table_span(
+                    context.diagnostics.push(Diagnostic::invalid_table_span(
                         "column_span overflows the table column index",
                         cell_origin,
                     ));
@@ -164,7 +160,7 @@ impl HirLower {
                     continue;
                 };
                 if row_end > row_count {
-                    diagnostics.push(Diagnostic::invalid_table_span(
+                    context.diagnostics.push(Diagnostic::invalid_table_span(
                         "row_span extends past the final table row",
                         cell_origin,
                     ));
@@ -172,7 +168,7 @@ impl HirLower {
                     continue;
                 }
                 if column_end > column_count {
-                    diagnostics.push(Diagnostic::invalid_table_span(
+                    context.diagnostics.push(Diagnostic::invalid_table_span(
                         "column_span extends past the final table column",
                         cell_origin,
                     ));
@@ -183,7 +179,7 @@ impl HirLower {
                     (grid_start..column_end)
                         .any(|column| occupancy[row * column_count + column].is_some())
                 }) {
-                    diagnostics.push(Diagnostic::invalid_table_span(
+                    context.diagnostics.push(Diagnostic::invalid_table_span(
                         "the requested rectangle intersects another cell",
                         cell_origin,
                     ));
@@ -192,7 +188,7 @@ impl HirLower {
                 }
 
                 let Some(raw_id) = u32::try_from(pending.len()).ok() else {
-                    diagnostics.push(Diagnostic::invalid_table_span(
+                    context.diagnostics.push(Diagnostic::invalid_table_span(
                         "the table contains too many cells",
                         cell_origin,
                     ));
@@ -229,7 +225,7 @@ impl HirLower {
                     .filter(|slot| slot.is_some())
                     .count();
                 if occupied != column_count {
-                    diagnostics.push(Diagnostic::table_column_mismatch(
+                    context.diagnostics.push(Diagnostic::table_column_mismatch(
                         if row_index == 0 && has_header {
                             "header"
                         } else {
@@ -243,7 +239,7 @@ impl HirLower {
             }
         }
 
-        if diagnostics.len() != grid_diagnostic_start {
+        if context.diagnostics.len() != grid_diagnostic_start {
             return None;
         }
         let occupancy: Vec<_> = occupancy
@@ -258,12 +254,7 @@ impl HirLower {
             row_controls,
             row_formats,
             &mut pending,
-            resource_by_asset,
-            includes_headings,
-            numbering,
-            flows,
-            stories,
-            diagnostics,
+            context,
         )?;
         let mut normalized_rows = normalized_rows.into_iter();
         let header = has_header.then(|| {
@@ -470,12 +461,7 @@ impl HirLower {
         row_controls: Vec<Option<hir::ContentControlProperties>>,
         row_formats: Vec<WordTableRowFormat>,
         pending: &mut [PendingCell],
-        resource_by_asset: &[Option<ImageResourceId>],
-        includes_headings: &mut bool,
-        numbering: &mut NumberingCatalog,
-        flows: &mut [Option<hir::Flow>],
-        stories: &mut StoryArena,
-        diagnostics: &mut Vec<Diagnostic>,
+        context: &mut FlowLowerContext<'_>,
     ) -> Option<Vec<TableRow>> {
         let mut rows = Vec::with_capacity(row_origins.len());
         for (row_index, ((row_origin, row_format), row_control)) in row_origins
@@ -519,22 +505,16 @@ impl HirLower {
                 let width = match Self::combine_widths(&columns[column..column + grid_span.get()]) {
                     Ok(width) => width,
                     Err(()) => {
-                        diagnostics.push(Diagnostic::invalid_table_width_combination(
-                            "combined merged-cell widths overflow the Word table width",
-                            cell.origin,
-                        ));
+                        context
+                            .diagnostics
+                            .push(Diagnostic::invalid_table_width_combination(
+                                "combined merged-cell widths overflow the Word table width",
+                                cell.origin,
+                            ));
                         return None;
                     }
                 };
-                let mut blocks = Self::lower_flow(
-                    source_blocks,
-                    resource_by_asset,
-                    includes_headings,
-                    numbering,
-                    flows,
-                    stories,
-                    diagnostics,
-                );
+                let mut blocks = Self::lower_flow(source_blocks, context, None);
                 if !matches!(blocks.last(), Some(Block::Paragraph(_))) {
                     blocks.push(Block::Paragraph(Self::lower_paragraph(
                         hir::InlineSequence::new(Vec::new()),

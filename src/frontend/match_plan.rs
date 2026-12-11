@@ -233,9 +233,7 @@ impl ResolvedMatchPlan {
                 ResolvedPattern::Fallback => "fallback".to_owned(),
             };
             if !seen.insert(key) {
-                let text = pattern
-                    .token()
-                    .map_or_else(|| "<pattern>".to_owned(), |token| token.text().to_owned());
+                let text = pattern_text(pattern);
                 diagnostics.push(Diagnostic::duplicate_match_pattern(&text, pattern.origin()));
                 continue;
             }
@@ -303,35 +301,42 @@ impl ResolvedMatchPlan {
 
         match scrutinee {
             InputType::Enum(enum_name) => {
-                let identifiers = pattern.identifiers();
-                if identifiers.len() != 2 || identifiers[0].text() != enum_name {
+                let variant = if let Some(variant) = pattern.dot_variant() {
+                    variant
+                } else if let Some((prefix, variant)) = pattern.qualified_variant()
+                    && prefix.text() == enum_name
+                {
+                    variant
+                } else {
                     diagnostics.push(Diagnostic::invalid_match_pattern(
-                        &format!("a qualified `{enum_name}.variant` pattern or `_`"),
+                        &format!("`.variant`, `{enum_name}.variant`, or `_`"),
                         &pattern_text(pattern),
                         pattern.origin(),
                     ));
                     return None;
-                }
-                let variant = identifiers[1].text();
+                };
                 let enum_type = types
                     .enum_type(enum_name)
                     .expect("resolved enum type must remain in its catalog");
-                if !enum_type.contains(variant) {
+                if !enum_type.contains(variant.text()) {
                     diagnostics.push(Diagnostic::unknown_match_variant(
                         enum_name,
-                        variant,
+                        variant.text(),
                         pattern.origin(),
                     ));
                     return None;
                 }
-                Some(ResolvedPattern::EnumVariant(variant.to_owned()))
+                Some(ResolvedPattern::EnumVariant(variant.text().to_owned()))
             }
             InputType::Option(_) if token.kind() == SyntaxKind::NoneKeyword => {
                 Some(ResolvedPattern::None)
             }
             InputType::Option(_) => {
                 let identifiers = pattern.identifiers();
-                if identifiers.len() == 1 {
+                if pattern.dot_variant().is_none()
+                    && pattern.qualified_variant().is_none()
+                    && identifiers.len() == 1
+                {
                     Some(ResolvedPattern::Present {
                         binding: identifiers[0].text().to_owned(),
                     })
@@ -385,9 +390,10 @@ impl ResolvedMatchPlan {
 }
 
 fn pattern_text(pattern: &syntax::MatchPattern) -> String {
-    let identifiers = pattern.identifiers();
-    if identifiers.len() == 2 {
-        format!("{}.{}", identifiers[0].text(), identifiers[1].text())
+    if let Some(variant) = pattern.dot_variant() {
+        format!(".{}", variant.text())
+    } else if let Some((prefix, variant)) = pattern.qualified_variant() {
+        format!("{}.{}", prefix.text(), variant.text())
     } else {
         pattern
             .token()

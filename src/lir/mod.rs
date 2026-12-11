@@ -41,8 +41,10 @@ pub use image::{Emu, EmuSize, InlineImage};
 pub(crate) use image::{ImageFormat, ImageHandle, WordImage};
 pub(crate) use note::{NoteReference, WordNote, WordNoteBody, WordNoteId, WordNoteKind, WordNotes};
 pub(crate) use numbering::{
-    AbstractNumberId, AbstractNumbering, NumberId, NumberingInstance, NumberingKind,
-    NumberingLevel, NumberingReference, WordNumbering,
+    AbstractNumberId, AbstractNumbering, HeadingNumberingBinding, NumberId, NumberingInstance,
+    NumberingLevel, NumberingLevelOverride, NumberingReference, WordNumbering,
+    WordNumberingAlignment, WordNumberingFormat, WordNumberingIndentation, WordNumberingLevel,
+    WordNumberingLevelParts, WordNumberingRestart, WordNumberingSuffix,
 };
 pub use package::PackagePlan;
 pub(crate) use package::{
@@ -56,10 +58,10 @@ pub(crate) use paragraph::{
     WordParagraphShading, WordParagraphSpacing, WordParagraphTypography, WordShadingPattern,
     WordTabAlignment, WordTabLeader, WordTabStop, WordTextAlignment, WordTextDirection,
 };
-pub(crate) use range::{RangeMarker, RangeMarkerKind};
+pub(crate) use range::{RangeMarker, RangeMarkerKind, WordHyperlink, WordHyperlinkTarget};
 pub(crate) use revision::{WordRevision, WordRevisionId, WordRevisionKind};
 pub use run::{Paragraph, Run};
-pub(crate) use run::{ParagraphProperties, WordOutlineLevel};
+pub(crate) use run::{ParagraphProperties, WordBreak, WordBreakClear, WordOutlineLevel};
 pub(crate) use sdt::{MceNamespaces, WordContentControlAppearance, WordContentControlLock};
 pub use sdt::{
     WordChoiceItem, WordContentControl, WordContentControlKind, WordContentControlProperties,

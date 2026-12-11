@@ -20,6 +20,7 @@ pub(crate) type ExpansionId = u32;
 #[derive(Clone, Copy)]
 enum ExpansionContext {
     Blocks,
+    List,
     Table,
     TableRow,
 }
@@ -28,6 +29,7 @@ impl ExpansionContext {
     fn accepts(self, node: syntax::SyntaxNode) -> bool {
         match self {
             Self::Blocks => syntax::Block::cast(node).is_some(),
+            Self::List => syntax::ListEntry::cast(node).is_some(),
             Self::Table => syntax::TableItem::cast(node).is_some(),
             Self::TableRow => syntax::TableRowItem::cast(node).is_some(),
         }
@@ -73,6 +75,18 @@ pub(crate) struct ExpandedTableRowItem {
 impl ExpandedTableRowItem {
     pub(crate) fn into_parts(self) -> (syntax::TableRowItem, ExpansionId) {
         (self.item, self.instance)
+    }
+}
+
+#[derive(Clone)]
+pub(crate) struct ExpandedListEntry {
+    entry: syntax::ListEntry,
+    instance: ExpansionId,
+}
+
+impl ExpandedListEntry {
+    pub(crate) fn into_parts(self) -> (syntax::ListEntry, ExpansionId) {
+        (self.entry, self.instance)
     }
 }
 
@@ -146,6 +160,23 @@ impl Evaluation {
                 .map(|expanded| ExpandedTableRowItem {
                     item: syntax::TableRowItem::cast(expanded.node.clone())
                         .expect("table-row expansion only contains table-row-item syntax"),
+                    instance: expanded.instance,
+                })
+                .collect()
+        })
+    }
+
+    pub(crate) fn expanded_list_entries(
+        &self,
+        instance: ExpansionId,
+        origin: SourceSpan,
+    ) -> Option<Vec<ExpandedListEntry>> {
+        self.expansions.get(&(instance, origin)).map(|expanded| {
+            expanded
+                .iter()
+                .map(|expanded| ExpandedListEntry {
+                    entry: syntax::ListEntry::cast(expanded.node.clone())
+                        .expect("list expansion only contains list-entry syntax"),
                     instance: expanded.instance,
                 })
                 .collect()
@@ -280,7 +311,9 @@ impl<'a> ExpansionPlanner<'a> {
             return;
         }
         match node.kind() {
-            SyntaxKind::FunctionDeclaration | SyntaxKind::ComponentDeclaration => return,
+            SyntaxKind::Preamble
+            | SyntaxKind::FunctionDeclaration
+            | SyntaxKind::ComponentDeclaration => return,
             SyntaxKind::IfBlock => {
                 if let Some(block) = syntax::IfBlock::cast(node) {
                     self.visit_if(block, context, instance, locals, diagnostics);
@@ -321,6 +354,22 @@ impl<'a> ExpansionPlanner<'a> {
                 }
                 return;
             }
+            SyntaxKind::PositionalArgument => {
+                if node.parent().is_some_and(|parent| {
+                    parent.kind() == SyntaxKind::ArgumentList
+                        && parent
+                            .parent()
+                            .is_none_or(|grand| grand.kind() != SyntaxKind::CallExpression)
+                }) && let Some(argument) = syntax::CallArgument::cast(node.clone())
+                    && let Some(expression) = argument.value()
+                    && expression_references_runtime(&expression, self.bindings, locals)
+                {
+                    diagnostics.push(Diagnostic::unsupported_runtime_expression(
+                        expression.origin(),
+                    ));
+                }
+                return;
+            }
             _ => {}
         }
 
@@ -331,6 +380,27 @@ impl<'a> ExpansionPlanner<'a> {
         }
 
         match node.kind() {
+            SyntaxKind::List => {
+                for child in node.children() {
+                    let child_context = if syntax::ListEntry::cast(child.clone()).is_some() {
+                        ExpansionContext::List
+                    } else {
+                        ExpansionContext::Blocks
+                    };
+                    self.visit_node_in_context(child, child_context, instance, locals, diagnostics);
+                }
+            }
+            SyntaxKind::ListItem => {
+                for child in node.children() {
+                    self.visit_node_in_context(
+                        child,
+                        ExpansionContext::Blocks,
+                        instance,
+                        locals,
+                        diagnostics,
+                    );
+                }
+            }
             SyntaxKind::Table => {
                 for child in node.children() {
                     let child_context = if syntax::TableItem::cast(child.clone()).is_some() {
@@ -864,7 +934,7 @@ impl<'a> ExpansionPlanner<'a> {
                 SyntaxKind::TableHeader | SyntaxKind::TableRow | SyntaxKind::TableCell
             )
         });
-        if inside_table_structure && name.as_deref() == Some("content_control") {
+        if inside_table_structure && name.as_deref() == Some("sdt") {
             let nested = node
                 .descendants()
                 .skip(1)
@@ -887,9 +957,7 @@ impl<'a> ExpansionPlanner<'a> {
         let inside_content_control = node.ancestors().any(|ancestor| {
             ancestor.kind() == SyntaxKind::ContentControl
                 || syntax::NamedArgument::cast(ancestor).is_some_and(|argument| {
-                    argument
-                        .name()
-                        .is_some_and(|name| name.text() == "content_control")
+                    argument.name().is_some_and(|name| name.text() == "sdt")
                 })
         });
         let supported_boolean = inside_content_control

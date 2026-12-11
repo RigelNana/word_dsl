@@ -1,8 +1,10 @@
 use super::*;
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct NamedArgument {
     syntax: SyntaxNode,
 }
+
 impl NamedArgument {
     pub(crate) fn cast(syntax: SyntaxNode) -> Option<Self> {
         (syntax.kind() == SyntaxKind::NamedArgument).then_some(Self { syntax })
@@ -128,6 +130,7 @@ impl IfExpression {
         SourceSpan::from_range(self.syntax.text_range())
     }
 }
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct MatchPattern {
     syntax: SyntaxNode,
@@ -136,6 +139,48 @@ pub(crate) struct MatchPattern {
 impl MatchPattern {
     pub(crate) fn cast(syntax: SyntaxNode) -> Option<Self> {
         (syntax.kind() == SyntaxKind::MatchPattern).then_some(Self { syntax })
+    }
+
+    pub(crate) fn dot_variant(&self) -> Option<SyntaxToken> {
+        let mut tokens = self
+            .syntax
+            .children_with_tokens()
+            .filter_map(|element| element.into_token())
+            .filter(|token| {
+                !matches!(
+                    token.kind(),
+                    SyntaxKind::Whitespace | SyntaxKind::Newline | SyntaxKind::LineComment
+                )
+            });
+        let first = tokens.next()?;
+        if first.kind() != SyntaxKind::Dot {
+            return None;
+        }
+        tokens.next()
+    }
+
+    pub(crate) fn qualified_variant(&self) -> Option<(SyntaxToken, SyntaxToken)> {
+        let mut tokens = self
+            .syntax
+            .children_with_tokens()
+            .filter_map(|element| element.into_token())
+            .filter(|token| {
+                !matches!(
+                    token.kind(),
+                    SyntaxKind::Whitespace | SyntaxKind::Newline | SyntaxKind::LineComment
+                )
+            });
+        let first = tokens.next()?;
+        let dot = tokens.next()?;
+        let second = tokens.next()?;
+        if first.kind() == SyntaxKind::Identifier
+            && dot.kind() == SyntaxKind::Dot
+            && tokens.next().is_none()
+        {
+            Some((first, second))
+        } else {
+            None
+        }
     }
 
     pub(crate) fn identifiers(&self) -> Vec<SyntaxToken> {
@@ -153,7 +198,10 @@ impl MatchPattern {
             .find(|token| {
                 matches!(
                     token.kind(),
-                    SyntaxKind::Identifier | SyntaxKind::NoneKeyword | SyntaxKind::Underscore
+                    SyntaxKind::Identifier
+                        | SyntaxKind::NoneKeyword
+                        | SyntaxKind::Underscore
+                        | SyntaxKind::Dot
                 )
             })
     }
@@ -222,6 +270,7 @@ impl MatchExpression {
 pub(crate) struct Expression {
     syntax: SyntaxNode,
 }
+
 impl Expression {
     pub(crate) fn cast(syntax: SyntaxNode) -> Option<Self> {
         (syntax.kind() == SyntaxKind::Expression).then_some(Self { syntax })
@@ -245,6 +294,33 @@ impl Expression {
             })
     }
 
+    fn sole_child(&self, kind: SyntaxKind) -> Option<SyntaxNode> {
+        let mut elements = self.syntax.children_with_tokens().filter(|element| {
+            !matches!(
+                element.kind(),
+                SyntaxKind::Whitespace | SyntaxKind::Newline | SyntaxKind::LineComment
+            )
+        });
+        let only = elements.next()?.into_node()?;
+        (only.kind() == kind && elements.next().is_none()).then_some(only)
+    }
+
+    pub(crate) fn dot_variant(&self) -> Option<SyntaxToken> {
+        let variant = self.sole_child(SyntaxKind::DotVariantExpression)?;
+        variant
+            .children_with_tokens()
+            .filter_map(|element| element.into_token())
+            .find(|token| {
+                !matches!(
+                    token.kind(),
+                    SyntaxKind::Dot
+                        | SyntaxKind::Whitespace
+                        | SyntaxKind::Newline
+                        | SyntaxKind::LineComment
+                )
+            })
+    }
+
     pub(crate) fn is_negative(&self) -> bool {
         self.syntax
             .children_with_tokens()
@@ -253,17 +329,17 @@ impl Expression {
     }
 
     pub(crate) fn list(&self) -> Option<ListExpression> {
-        self.syntax.children().find_map(ListExpression::cast)
+        self.sole_child(SyntaxKind::ListExpression)
+            .and_then(ListExpression::cast)
     }
 
     pub(crate) fn record(&self) -> Option<RecordExpression> {
-        self.syntax.children().find_map(RecordExpression::cast)
+        self.sole_child(SyntaxKind::RecordExpression)
+            .and_then(RecordExpression::cast)
     }
+
     pub(crate) fn qualified_name(&self) -> Option<Vec<SyntaxToken>> {
-        let expression = self
-            .syntax
-            .children()
-            .find(|child| child.kind() == SyntaxKind::QualifiedNameExpression)?;
+        let expression = self.sole_child(SyntaxKind::QualifiedNameExpression)?;
         Some(
             expression
                 .children_with_tokens()
@@ -274,20 +350,23 @@ impl Expression {
     }
 
     pub(crate) fn integer_range(&self) -> Option<IntegerRangeExpression> {
-        self.syntax
-            .children()
-            .find_map(IntegerRangeExpression::cast)
+        self.sole_child(SyntaxKind::IntegerRangeExpression)
+            .and_then(IntegerRangeExpression::cast)
     }
+
     pub(crate) fn call(&self) -> Option<CallExpression> {
-        self.syntax.children().find_map(CallExpression::cast)
+        self.sole_child(SyntaxKind::CallExpression)
+            .and_then(CallExpression::cast)
     }
 
     pub(crate) fn if_expression(&self) -> Option<IfExpression> {
-        self.syntax.children().find_map(IfExpression::cast)
+        self.sole_child(SyntaxKind::IfExpression)
+            .and_then(IfExpression::cast)
     }
 
     pub(crate) fn match_expression(&self) -> Option<MatchExpression> {
-        self.syntax.children().find_map(MatchExpression::cast)
+        self.sole_child(SyntaxKind::MatchExpression)
+            .and_then(MatchExpression::cast)
     }
 
     pub(crate) fn calls(&self) -> impl Iterator<Item = CallExpression> + '_ {
@@ -310,6 +389,7 @@ impl Expression {
         SourceSpan::from_range(self.syntax.text_range())
     }
 }
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct ListComprehension {
     syntax: SyntaxNode,
@@ -347,6 +427,7 @@ impl ListComprehension {
 pub(crate) struct ListExpression {
     syntax: SyntaxNode,
 }
+
 impl ListExpression {
     pub(crate) fn cast(syntax: SyntaxNode) -> Option<Self> {
         (syntax.kind() == SyntaxKind::ListExpression).then_some(Self { syntax })
@@ -364,9 +445,11 @@ impl ListExpression {
         SourceSpan::from_range(self.syntax.text_range())
     }
 }
+
 pub(crate) struct RecordExpression {
     syntax: SyntaxNode,
 }
+
 impl RecordExpression {
     pub(crate) fn cast(syntax: SyntaxNode) -> Option<Self> {
         (syntax.kind() == SyntaxKind::RecordExpression).then_some(Self { syntax })
@@ -380,9 +463,11 @@ impl RecordExpression {
         SourceSpan::from_range(self.syntax.text_range())
     }
 }
+
 pub(crate) struct IntegerRangeExpression {
     syntax: SyntaxNode,
 }
+
 impl IntegerRangeExpression {
     pub(crate) fn cast(syntax: SyntaxNode) -> Option<Self> {
         (syntax.kind() == SyntaxKind::IntegerRangeExpression).then_some(Self { syntax })

@@ -7,6 +7,7 @@ mod field;
 mod inline;
 mod metadata;
 mod note;
+mod numbering;
 mod paragraph;
 mod region;
 mod revision;
@@ -24,16 +25,23 @@ pub(crate) use content_control::{
 };
 pub(crate) use desugar::SurfaceDesugar;
 pub(crate) use document::{
-    Block, ColumnCount, ColumnLayout, Document, DocumentParts, Heading, Image, Length, LengthUnit,
-    LineNumberCountBy, LineNumberRestart, LineNumberStart, LineNumbering, ListBlock, ListItem,
-    ListKind, ListStart, OutlineLevel, PageMargins, PageOrientation, PageSetup, PageSetupParts,
-    PageSize, PageSizePreset, Paragraph, Section, SectionFormat, SignedLength, Textbox,
-    TextboxHorizontalRelativeTo, TextboxMargins, TextboxVerticalRelativeTo, TextboxWrap,
+    Block, BlockBreakKind, ColumnCount, ColumnLayout, Document, DocumentParts, Heading, Image,
+    Length, LengthUnit, LineNumberCountBy, LineNumberRestart, LineNumberStart, LineNumbering,
+    ListBlock, ListConfig, ListEntry, ListItem, ListItemBody, ListKind, ListStart, OutlineLevel,
+    PageMargins, PageOrientation, PageSetup, PageSetupParts, PageSize, PageSizePreset, Paragraph,
+    Section, SectionFormat, SignedLength, Textbox, TextboxHorizontalRelativeTo, TextboxMargins,
+    TextboxVerticalRelativeTo, TextboxWrap,
 };
 pub(crate) use field::{InlineFieldIntent, InlineFieldKind, TableOfContentsIntent, TocLevelRange};
-pub(crate) use inline::{Inline, InlineSequence, TextFragment};
+pub(crate) use inline::{
+    BreakClear, Hyperlink, Inline, InlineBreakKind, InlineSequence, LinkTarget, TextFragment,
+};
 pub(crate) use metadata::{LanguageTag, Metadata};
 pub(crate) use note::{Note, NoteCatalog, NoteKind, NoteReference};
+pub(crate) use numbering::{
+    NumberingAlignment, NumberingCatalog, NumberingDefinition, NumberingFormat, NumberingId,
+    NumberingLevelParts, NumberingLevelSpec, NumberingRestart, NumberingSuffix,
+};
 pub(crate) use paragraph::{
     BorderSize, BorderSpace, BorderStyle, CharacterIndent, HyphenationMode,
     LineNumbering as ParagraphLineNumbering, LineSpacing, ParagraphBorder, ParagraphBorders,

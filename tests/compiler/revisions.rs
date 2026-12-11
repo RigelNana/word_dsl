@@ -3,8 +3,8 @@ use super::*;
 #[test]
 fn inline_revisions_emit_deterministic_schema_valid_ooxml() -> Result<(), Box<dyn Error>> {
     let source = concat!(
-        "paragraph [Before [[revision(kind: delete, author: \"Alice\", date: \"2026-08-25T10:30:00Z\") [old **bold** *italic* __under__ ^up^ ~down~ ~~strike~~]] ",
-        "[[revision(kind: insert, author: \"Bob\") [new **bold** text]] after]\n",
+        "@p [Before @del(author: \"Alice\", date: \"2026-08-25T10:30:00Z\")[old **bold** *italic* __under__ ^up^ ~down~ ~~strike~~] ",
+        "@ins(author: \"Bob\")[new **bold** text] after]\n",
     );
     let compiler = Compiler::new();
     let first = compiler.build(source, Cursor::new(Vec::new()))?;
@@ -71,7 +71,7 @@ fn inline_revisions_emit_deterministic_schema_valid_ooxml() -> Result<(), Box<dy
 #[test]
 fn plain_revision_word_preserves_the_no_revision_package_path() -> Result<(), Box<dyn Error>> {
     let compiled = Compiler::new().build(
-        "paragraph [The revision word remains plain text.]\n",
+        "@p [The revision word remains plain text.]\n",
         Cursor::new(Vec::new()),
     )?;
     assert_eq!(
@@ -90,83 +90,76 @@ fn invalid_revision_shapes_report_specific_diagnostics_without_writing()
 -> Result<(), Box<dyn Error>> {
     let cases = [
         (
-            "paragraph [[[revision(author: \"A\") [text]]]\n",
+            "@p [@ins()[text]]\n",
             DiagnosticCode::MissingRevisionArgument,
         ),
         (
-            "paragraph [[[revision(kind: insert) [text]]]\n",
-            DiagnosticCode::MissingRevisionArgument,
-        ),
-        (
-            "paragraph [[[revision(kind: insert, kind: delete, author: \"A\") [text]]]\n",
+            "@p [@ins(author: \"A\", author: \"B\")[text]]\n",
             DiagnosticCode::DuplicateRevisionArgument,
         ),
         (
-            "paragraph [[[revision(kind: insert, author: \"A\", initials: \"AA\") [text]]]\n",
+            "@p [@ins(author: \"A\", initials: \"AA\")[text]]\n",
             DiagnosticCode::UnsupportedRevisionArgument,
         ),
         (
-            "paragraph [[[revision(kind: replace, author: \"A\") [text]]]\n",
+            "@p [@ins(kind: .insert, author: \"A\")[text]]\n",
+            DiagnosticCode::UnsupportedRevisionArgument,
+        ),
+        (
+            "@p [@ins(author: 1)[text]]\n",
             DiagnosticCode::InvalidRevisionArgument,
         ),
         (
-            "paragraph [[[revision(kind: insert, author: 1) [text]]]\n",
+            "@p [@ins(author: \"\")[text]]\n",
             DiagnosticCode::InvalidRevisionArgument,
         ),
         (
-            "paragraph [[[revision(kind: insert, author: \"\") [text]]]\n",
+            "@p [@ins(author: \"A\", date: \"today\")[text]]\n",
             DiagnosticCode::InvalidRevisionArgument,
         ),
         (
-            "paragraph [[[revision(kind: insert, author: \"A\", date: \"today\") [text]]]\n",
-            DiagnosticCode::InvalidRevisionArgument,
-        ),
-        (
-            "paragraph [[[revision(kind: insert, author: \"A\") []]]\n",
+            "@p [@ins(author: \"A\")[]]\n",
             DiagnosticCode::EmptyRevision,
         ),
         (
             concat!(
-                "paragraph [[[revision(kind: insert, author: \"A\") [before ",
-                "[[revision(kind: delete, author: \"B\") [nested]] after]]]\n",
+                "@p [@ins(author: \"A\")[before ",
+                "@del(author: \"B\")[nested] after]]\n",
             ),
             DiagnosticCode::NestedRevision,
         ),
         (
-            "paragraph [[[revision(kind: insert, author: \"A\") [{{ word.page_number() }}]]]\n",
+            "@p [@ins(author: \"A\")[@word.page()]]\n",
             DiagnosticCode::UnsupportedRevisionContent,
         ),
         (
-            "paragraph [[[revision(kind: insert, author: \"A\") [[[bookmark(name: \"b\") [text]]]]]\n",
+            "@p [@ins(author: \"A\")[@bookmark(\"b\")[text]]]\n",
             DiagnosticCode::UnsupportedRevisionContent,
         ),
         (
             concat!(
-                "paragraph [[[revision(kind: insert, author: \"A\") [",
-                "[[comment(author: \"B\") [anchor] { paragraph [body] }]]]]\n",
+                "@p [@ins(author: \"A\")[",
+                "@comment(author: \"B\")[anchor]{ @p [body] }]]\n",
             ),
             DiagnosticCode::UnsupportedRevisionContent,
         ),
         (
-            concat!(
-                "paragraph [[[revision(kind: insert, author: \"A\") [",
-                "note(kind: footnote) { paragraph [body] }]]]\n",
-            ),
+            concat!("@p [@ins(author: \"A\")[", "@footnote { @p [body] }]]\n",),
             DiagnosticCode::UnsupportedRevisionContent,
         ),
         (
             concat!(
-                "paragraph [[[comment(author: \"A\") [anchor] {\n",
-                "  paragraph [[[revision(kind: insert, author: \"B\") [text]]]\n",
-                "}]]\n",
+                "@p [@comment(author: \"A\")[anchor]{\n",
+                "  @p [@ins(author: \"B\")[text]]\n",
+                "}]\n",
             ),
             DiagnosticCode::RevisionInUnsupportedStory,
         ),
         (
             concat!(
-                "section {\n",
-                "  header(kind: default) {\n",
-                "    paragraph [[[revision(kind: insert, author: \"A\") [text]]]\n",
+                "@section {\n",
+                "  @header {\n",
+                "    @p [@ins(author: \"A\")[text]]\n",
                 "  }\n",
                 "}\n",
             ),
@@ -174,14 +167,14 @@ fn invalid_revision_shapes_report_specific_diagnostics_without_writing()
         ),
         (
             concat!(
-                "paragraph [note(kind: footnote) {\n",
-                "  paragraph [[[revision(kind: insert, author: \"A\") [text]]]\n",
+                "@p [@footnote {\n",
+                "  @p [@ins(author: \"A\")[text]]\n",
                 "}]\n",
             ),
             DiagnosticCode::RevisionInUnsupportedStory,
         ),
         (
-            "paragraph [[[revision(kind: insert, author: \"\\u{1}\") [text]]]\n",
+            "@p [@ins(author: \"\\u{1}\")[text]]\n",
             DiagnosticCode::InvalidXmlCharacter,
         ),
     ];

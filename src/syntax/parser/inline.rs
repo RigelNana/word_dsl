@@ -30,6 +30,7 @@ impl<'source, 'tokens> Parser<'source, 'tokens> {
         }
         self.finish();
     }
+
     pub(super) fn parse_inline_sequence(&mut self, terminator: SyntaxKind) {
         let start = self.position;
         let end = self.inline_end(terminator);
@@ -58,33 +59,15 @@ impl<'source, 'tokens> Parser<'source, 'tokens> {
                     self.bump();
                 }
                 self.finish();
-            } else if self.at(SyntaxKind::InterpolationStart) {
-                self.parse_interpolation();
-            } else if self.at(SyntaxKind::NoteKeyword) {
-                self.parse_note();
-            } else if self.at(SyntaxKind::BookmarkKeyword) {
-                self.parse_bookmark();
-            } else if self.at(SyntaxKind::CommentKeyword) {
-                self.parse_comment();
-            } else if self.at(SyntaxKind::RevisionKeyword) {
-                self.parse_revision();
-            } else if self.at(SyntaxKind::SpanKeyword) {
-                self.parse_span();
-            } else if self.at(SyntaxKind::ContentControlKeyword) {
-                self.parse_inline_content_control();
+            } else if self.at(SyntaxKind::At) {
+                self.parse_inline_at();
             } else {
                 self.start(SyntaxKind::InlineText);
                 loop {
                     self.bump();
                     if self.position >= end
                         || pairs[self.position - base].is_some()
-                        || self.at(SyntaxKind::InterpolationStart)
-                        || self.at(SyntaxKind::NoteKeyword)
-                        || self.at(SyntaxKind::BookmarkKeyword)
-                        || self.at(SyntaxKind::CommentKeyword)
-                        || self.at(SyntaxKind::RevisionKeyword)
-                        || self.at(SyntaxKind::SpanKeyword)
-                        || self.at(SyntaxKind::ContentControlKeyword)
+                        || self.at(SyntaxKind::At)
                     {
                         break;
                     }
@@ -94,100 +77,184 @@ impl<'source, 'tokens> Parser<'source, 'tokens> {
         }
         self.finish();
     }
-    fn parse_interpolation(&mut self) {
-        if self.is_word_field_interpolation() {
-            self.parse_field_interpolation();
-        } else {
-            self.start(SyntaxKind::ValueInterpolation);
-            self.expect(SyntaxKind::InterpolationStart);
-            self.eat_expression_layout();
-            self.parse_expression();
-            self.eat_expression_layout();
-            self.expect(SyntaxKind::InterpolationEnd);
-            self.finish();
+
+    fn parse_inline_at(&mut self) {
+        let Some(next) = self.tokens.get(self.position + 1).copied() else {
+            self.unexpected_current();
+            self.bump();
+            return;
+        };
+        if next.kind() == SyntaxKind::LeftBrace {
+            self.parse_braced_value_interpolation();
+            return;
         }
+        if next.kind() != SyntaxKind::Identifier {
+            self.unexpected_current();
+            self.bump();
+            return;
+        }
+
+        let name = next.text(self.source);
+        if let Some(second) = self.dotted_second_identifier(self.position + 1) {
+            match name {
+                "word" => {
+                    self.parse_field_interpolation();
+                    return;
+                }
+                "sdt" => {
+                    self.parse_inline_content_control();
+                    return;
+                }
+                _ => {
+                    let _ = second;
+                    self.parse_at_value_interpolation();
+                    return;
+                }
+            }
+        }
+
+        match name {
+            "span" => self.parse_span(),
+            "bookmark" => self.parse_bookmark(),
+            "comment" => self.parse_comment(),
+            "ins" | "del" => self.parse_revision(),
+            "footnote" | "endnote" => self.parse_note(),
+            "br" | "page_break" | "column_break" => self.parse_inline_break(),
+            "tab" => self.parse_inline_tab(),
+            "link" => self.parse_link(),
+            _ => self.parse_at_value_interpolation(),
+        }
+    }
+
+    fn parse_braced_value_interpolation(&mut self) {
+        self.start(SyntaxKind::ValueInterpolation);
+        self.expect(SyntaxKind::At);
+        self.expect(SyntaxKind::LeftBrace);
+        self.eat_expression_layout();
+        self.parse_expression();
+        self.eat_expression_layout();
+        self.expect(SyntaxKind::RightBrace);
+        self.finish();
+    }
+
+    fn parse_at_value_interpolation(&mut self) {
+        self.start(SyntaxKind::ValueInterpolation);
+        self.expect(SyntaxKind::At);
+        self.start(SyntaxKind::Expression);
+        if self.tokens.get(self.position + 1).map(|t| t.kind()) == Some(SyntaxKind::LeftParen) {
+            self.parse_call_expression();
+        } else if matches!(
+            self.tokens.get(self.position + 1).map(|t| t.kind()),
+            Some(SyntaxKind::Dot | SyntaxKind::OptionalDot)
+        ) {
+            self.parse_qualified_name_expression();
+        } else {
+            self.expect(SyntaxKind::Identifier);
+        }
+        self.finish();
+        self.finish();
     }
 
     fn parse_field_interpolation(&mut self) {
         self.start(SyntaxKind::FieldInterpolation);
-        self.expect(SyntaxKind::InterpolationStart);
-        self.eat_expression_layout();
+        self.expect(SyntaxKind::At);
         self.start(SyntaxKind::FieldCall);
         self.expect(SyntaxKind::Identifier);
-        self.eat_expression_layout();
         self.expect(SyntaxKind::Dot);
-        self.eat_expression_layout();
         self.expect(SyntaxKind::Identifier);
-        self.eat_expression_layout();
+        self.eat_horizontal_whitespace();
         if self.at(SyntaxKind::LeftParen) {
             self.parse_argument_list();
         } else {
             self.expected(SyntaxKind::LeftParen);
         }
         self.finish();
-        self.eat_expression_layout();
-        self.expect(SyntaxKind::InterpolationEnd);
         self.finish();
     }
 
-    fn is_word_field_interpolation(&self) -> bool {
-        let mut position = self.position + 1;
-        while self
-            .tokens
-            .get(position)
-            .copied()
-            .map(super::Token::kind)
-            .is_some_and(Self::is_root_layout)
-        {
-            position += 1;
-        }
-        self.tokens.get(position).copied().is_some_and(|token| {
-            token.kind() == SyntaxKind::Identifier && token.text(self.source) == "word"
-        })
-    }
     fn parse_note(&mut self) {
         self.start(SyntaxKind::Note);
-        self.expect(SyntaxKind::NoteKeyword);
+        self.expect(SyntaxKind::At);
+        self.expect(SyntaxKind::Identifier);
         self.eat_horizontal_whitespace();
         if self.at(SyntaxKind::LeftParen) {
             self.parse_argument_list();
-        } else {
-            self.expected(SyntaxKind::LeftParen);
+            self.eat_expression_layout();
         }
-        self.eat_horizontal_whitespace();
         if self.expect(SyntaxKind::LeftBrace) {
             self.parse_document_body(true, false, false);
             self.expect(SyntaxKind::RightBrace);
         }
         self.finish();
     }
+
     fn parse_bookmark(&mut self) {
         self.start(SyntaxKind::Bookmark);
-        self.expect(SyntaxKind::BookmarkKeyword);
+        self.expect(SyntaxKind::At);
+        self.expect(SyntaxKind::Identifier);
         self.eat_horizontal_whitespace();
         if self.at(SyntaxKind::LeftParen) {
             self.parse_argument_list();
+            self.eat_expression_layout();
         } else {
             self.expected(SyntaxKind::LeftParen);
         }
-        self.eat_horizontal_whitespace();
         if self.expect(SyntaxKind::LeftBracket) {
             self.parse_inline_sequence(SyntaxKind::RightBracket);
             self.expect(SyntaxKind::RightBracket);
         }
-        self.expect(SyntaxKind::RightBracket);
         self.finish();
     }
-    fn parse_comment(&mut self) {
-        self.start(SyntaxKind::Comment);
-        self.expect(SyntaxKind::CommentKeyword);
+
+    fn parse_inline_break(&mut self) {
+        self.start(SyntaxKind::InlineBreak);
+        self.expect(SyntaxKind::At);
+        self.expect(SyntaxKind::Identifier);
+        if self.at(SyntaxKind::LeftParen) {
+            self.parse_argument_list();
+        }
+        self.finish();
+    }
+
+    fn parse_inline_tab(&mut self) {
+        self.start(SyntaxKind::InlineTab);
+        self.expect(SyntaxKind::At);
+        self.expect(SyntaxKind::Identifier);
+        if self.at(SyntaxKind::LeftParen) {
+            self.parse_argument_list();
+        }
+        self.finish();
+    }
+
+    fn parse_link(&mut self) {
+        self.start(SyntaxKind::Link);
+        self.expect(SyntaxKind::At);
+        self.expect(SyntaxKind::Identifier);
         self.eat_horizontal_whitespace();
         if self.at(SyntaxKind::LeftParen) {
             self.parse_argument_list();
+            self.eat_expression_layout();
         } else {
             self.expected(SyntaxKind::LeftParen);
         }
+        if self.expect(SyntaxKind::LeftBracket) {
+            self.parse_inline_sequence(SyntaxKind::RightBracket);
+            self.expect(SyntaxKind::RightBracket);
+        }
+        self.finish();
+    }
+
+    fn parse_comment(&mut self) {
+        self.start(SyntaxKind::Comment);
+        self.expect(SyntaxKind::At);
+        self.expect(SyntaxKind::Identifier);
         self.eat_horizontal_whitespace();
+        if self.at(SyntaxKind::LeftParen) {
+            self.parse_argument_list();
+            self.eat_expression_layout();
+        } else {
+            self.expected(SyntaxKind::LeftParen);
+        }
         if self.expect(SyntaxKind::LeftBracket) {
             self.parse_inline_sequence(SyntaxKind::RightBracket);
             self.expect(SyntaxKind::RightBracket);
@@ -197,37 +264,38 @@ impl<'source, 'tokens> Parser<'source, 'tokens> {
             self.parse_document_body(true, false, false);
             self.expect(SyntaxKind::RightBrace);
         }
-        self.eat_horizontal_whitespace();
-        self.expect(SyntaxKind::RightBracket);
         self.finish();
     }
+
     fn parse_revision(&mut self) {
         self.start(SyntaxKind::Revision);
-        self.expect(SyntaxKind::RevisionKeyword);
+        self.expect(SyntaxKind::At);
+        self.expect(SyntaxKind::Identifier);
         self.eat_horizontal_whitespace();
         if self.at(SyntaxKind::LeftParen) {
             self.parse_argument_list();
+            self.eat_expression_layout();
         } else {
             self.expected(SyntaxKind::LeftParen);
         }
-        self.eat_horizontal_whitespace();
         if self.expect(SyntaxKind::LeftBracket) {
             self.parse_inline_sequence(SyntaxKind::RightBracket);
             self.expect(SyntaxKind::RightBracket);
         }
-        self.expect(SyntaxKind::RightBracket);
         self.finish();
     }
+
     fn parse_span(&mut self) {
         self.start(SyntaxKind::Span);
-        self.expect(SyntaxKind::SpanKeyword);
+        self.expect(SyntaxKind::At);
+        self.expect(SyntaxKind::Identifier);
         self.eat_horizontal_whitespace();
         if self.at(SyntaxKind::LeftParen) {
             self.parse_argument_list();
+            self.eat_expression_layout();
         } else {
             self.expected(SyntaxKind::LeftParen);
         }
-        self.eat_horizontal_whitespace();
         if self.expect(SyntaxKind::LeftBracket) {
             self.parse_inline_sequence(SyntaxKind::RightBracket);
             self.expect(SyntaxKind::RightBracket);
@@ -237,14 +305,15 @@ impl<'source, 'tokens> Parser<'source, 'tokens> {
 
     fn parse_inline_content_control(&mut self) {
         self.start(SyntaxKind::ContentControl);
-        self.expect(SyntaxKind::ContentControlKeyword);
+        self.expect(SyntaxKind::At);
+        self.expect(SyntaxKind::Identifier);
+        self.expect(SyntaxKind::Dot);
+        self.expect(SyntaxKind::Identifier);
         self.eat_horizontal_whitespace();
         if self.at(SyntaxKind::LeftParen) {
             self.parse_argument_list();
-        } else {
-            self.expected(SyntaxKind::LeftParen);
+            self.eat_expression_layout();
         }
-        self.eat_horizontal_whitespace();
         if self.expect(SyntaxKind::LeftBracket) {
             self.parse_inline_sequence(SyntaxKind::RightBracket);
             self.expect(SyntaxKind::RightBracket);
@@ -253,20 +322,37 @@ impl<'source, 'tokens> Parser<'source, 'tokens> {
     }
 
     fn inline_end(&self, terminator: SyntaxKind) -> usize {
+        let mut paren_depth = 0_u32;
         let mut block_depth = 0_u32;
         let mut inline_depth = 0_u32;
         for (offset, token) in self.tokens[self.position..].iter().enumerate() {
-            match token.kind() {
-                SyntaxKind::LeftBrace => block_depth += 1,
-                SyntaxKind::RightBrace => block_depth = block_depth.saturating_sub(1),
-                SyntaxKind::BookmarkKeyword
-                | SyntaxKind::CommentKeyword
-                | SyntaxKind::RevisionKeyword
-                | SyntaxKind::LeftBracket => inline_depth += 1,
-                SyntaxKind::RightBracket if inline_depth > 0 => inline_depth -= 1,
-                kind if kind == terminator && block_depth == 0 && inline_depth == 0 => {
+            let at_top = paren_depth == 0 && block_depth == 0 && inline_depth == 0;
+            if at_top {
+                if token.kind() == terminator {
                     return self.position + offset;
                 }
+                if terminator == SyntaxKind::Newline {
+                    if token.kind() == SyntaxKind::RightBrace {
+                        return self.position + offset;
+                    }
+                    if token.kind() == SyntaxKind::Whitespace
+                        && self
+                            .tokens
+                            .get(self.position + offset + 1)
+                            .map(|next| next.kind())
+                            == Some(SyntaxKind::RightBrace)
+                    {
+                        return self.position + offset;
+                    }
+                }
+            }
+            match token.kind() {
+                SyntaxKind::LeftParen => paren_depth += 1,
+                SyntaxKind::RightParen => paren_depth = paren_depth.saturating_sub(1),
+                SyntaxKind::LeftBrace => block_depth += 1,
+                SyntaxKind::RightBrace => block_depth = block_depth.saturating_sub(1),
+                SyntaxKind::LeftBracket => inline_depth += 1,
+                SyntaxKind::RightBracket => inline_depth = inline_depth.saturating_sub(1),
                 _ => {}
             }
         }
@@ -277,25 +363,28 @@ impl<'source, 'tokens> Parser<'source, 'tokens> {
         let mut pairs = vec![None; end - start];
         let mut stack = Vec::new();
         let mut position = start;
+        let mut paren_depth = 0_u32;
         let mut block_depth = 0_u32;
         let mut inline_depth = 0_u32;
 
         while position < end {
             let delimiter_kind = self.tokens[position].kind();
             match delimiter_kind {
+                SyntaxKind::LeftParen => paren_depth += 1,
+                SyntaxKind::RightParen => paren_depth = paren_depth.saturating_sub(1),
                 SyntaxKind::LeftBrace => block_depth += 1,
                 SyntaxKind::RightBrace => block_depth = block_depth.saturating_sub(1),
-                SyntaxKind::BookmarkKeyword
-                | SyntaxKind::CommentKeyword
-                | SyntaxKind::RevisionKeyword
-                | SyntaxKind::LeftBracket => inline_depth += 1,
+                SyntaxKind::LeftBracket => inline_depth += 1,
                 SyntaxKind::RightBracket => inline_depth = inline_depth.saturating_sub(1),
                 _ => {}
             }
-            if block_depth > 0
+            if paren_depth > 0
+                || block_depth > 0
                 || inline_depth > 0
-                || delimiter_kind == SyntaxKind::RightBrace
-                || delimiter_kind == SyntaxKind::RightBracket
+                || matches!(
+                    delimiter_kind,
+                    SyntaxKind::RightParen | SyntaxKind::RightBrace | SyntaxKind::RightBracket
+                )
             {
                 position += 1;
                 continue;

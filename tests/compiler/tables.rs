@@ -1,17 +1,26 @@
 use super::*;
 #[test]
 fn fixed_table_emits_ordered_deterministic_schema_valid_word_xml() -> Result<(), Box<dyn Error>> {
-    let source = r#"document {
-paragraph [Before]
-table(
-  columns: [40mm, 2.5cm, 1in],
-  header: ["区域", "金额 & <总计>", "引号: \""],
-  rows: [
-    ['华东', "line\nnext", "\u{1F642}"],
-    ["华南", "900", "5%"],
-  ],
-)
-paragraph [After]
+    let source = r#"@document {
+@p [Before]
+@table(columns: [40mm, 2.5cm, 1in]) {
+  @thead {
+    @cell [区域]
+    @cell [金额 & <总计>]
+    @cell [引号: "]
+  }
+  @row {
+    @cell [@{'华东'}]
+    @cell [@{"line\nnext"}]
+    @cell [@{"\u{1F642}"}]
+  }
+  @row {
+    @cell [华南]
+    @cell [900]
+    @cell [5%]
+  }
+}
+@p [After]
 }
 "#;
     let compiler = Compiler::new();
@@ -66,24 +75,26 @@ paragraph [After]
 #[test]
 fn merged_table_normalizes_rectangles_and_emits_schema_valid_word_xml() -> Result<(), Box<dyn Error>>
 {
-    let source = r#"table(
-  columns: [1in, 1in, 1in, 1in],
-  header: [
-    (content: "Head", column_span: 2),
-    "H3",
-    "H4",
-  ],
-  rows: [
-    [
-      (content: "A", row_span: 2, column_span: 2),
-      (content: "B", column_span: 2),
-    ],
-    [
-      (content: "C", column_span: 2),
-    ],
-    ["D1", "D2", "D3", "D4"],
-  ],
-)
+    let source = r#"@table(columns: [1in, 1in, 1in, 1in]) {
+  @thead {
+    @cell(column_span: 2) [Head]
+    @cell [H3]
+    @cell [H4]
+  }
+  @row {
+    @cell(row_span: 2, column_span: 2) [A]
+    @cell(column_span: 2) [B]
+  }
+  @row {
+    @cell(column_span: 2) [C]
+  }
+  @row {
+    @cell [D1]
+    @cell [D2]
+    @cell [D3]
+    @cell [D4]
+  }
+}
 "#;
     let compiler = Compiler::new();
     let first = compiler.build(source, Cursor::new(Vec::new()))?;
@@ -126,35 +137,38 @@ fn merged_table_normalizes_rectangles_and_emits_schema_valid_word_xml() -> Resul
 
 #[test]
 fn complex_table_widths_emit_typed_layouts_and_merge_plans() -> Result<(), Box<dyn Error>> {
-    let source = r#"document {
-table(
-  layout: autofit,
-  width: 100%,
-  columns: [auto, 1in, 25%],
-  rows: [
-    [(content: "Mixed", column_span: 2), "Percent"],
-    ["Auto", "Absolute", "Quarter"],
-  ],
-)
-table(
-  layout: fixed,
-  width: auto,
-  columns: [25%, 25%, 50%],
-  rows: [
-    [(content: "Half", row_span: 2, column_span: 2), "Top"],
-    ["Bottom"],
-  ],
-)
-table(
-  columns: [auto, auto],
-  rows: [["Left", "Right"]],
-)
-table(
-  layout: autofit,
-  width: 6in,
-  columns: [auto],
-  rows: [["Absolute table width"]],
-)
+    let source = r#"@document {
+@table(layout: .autofit, width: 100%, columns: [.auto, 1in, 25%]) {
+  @row {
+    @cell(column_span: 2) [Mixed]
+    @cell [Percent]
+  }
+  @row {
+    @cell [Auto]
+    @cell [Absolute]
+    @cell [Quarter]
+  }
+}
+@table(layout: .fixed, width: .auto, columns: [25%, 25%, 50%]) {
+  @row {
+    @cell(row_span: 2, column_span: 2) [Half]
+    @cell [Top]
+  }
+  @row {
+    @cell [Bottom]
+  }
+}
+@table(columns: [.auto, .auto]) {
+  @row {
+    @cell [Left]
+    @cell [Right]
+  }
+}
+@table(layout: .autofit, width: 6in, columns: [.auto]) {
+  @row {
+    @cell [Absolute table width]
+  }
+}
 }
 "#;
     let compiler = Compiler::new();
@@ -221,136 +235,140 @@ table(
 fn invalid_tables_report_precise_diagnostics_without_writing() -> Result<(), Box<dyn Error>> {
     let cases = [
         (
-            "table(columns: [], rows: [])\n",
+            "@table(columns: []) {}\n",
             DiagnosticCode::EmptyTableColumns,
         ),
         (
-            "table(columns: [0pt], rows: [])\n",
+            "@table(columns: [0pt]) {}\n",
             DiagnosticCode::InvalidTableWidth,
         ),
         (
-            "table(columns: [-1pt], rows: [])\n",
+            "@table(columns: [-1pt]) {}\n",
             DiagnosticCode::InvalidTableWidth,
         ),
         (
-            "table(columns: [4000000000pt], rows: [])\n",
+            "@table(columns: [4000000000pt]) {}\n",
             DiagnosticCode::InvalidTableWidth,
         ),
         (
-            "table(columns: [1in, 1in], header: [\"only\"], rows: [])\n",
+            "@table(columns: [1in, 1in]) { @thead { @cell [only] } }\n",
             DiagnosticCode::TableColumnMismatch,
         ),
         (
-            "table(columns: [1in, 1in], rows: [[\"only\"]])\n",
+            "@table(columns: [1in, 1in]) { @row { @cell [only] } }\n",
             DiagnosticCode::TableColumnMismatch,
         ),
         (
-            "table(columns: [1in], rows: [[42]])\n",
-            DiagnosticCode::InvalidTableArgument,
-        ),
-        (
-            "table(columns: [1in], rows: [], style: \"Grid\")\n",
+            "@table(columns: [1in], style: \"Grid\") { @row { @cell [x] } }\n",
             DiagnosticCode::UnsupportedTableArgument,
         ),
         (
-            "table(columns: [1in], rows: [], span: 2)\n",
+            "@table(columns: [1in], span: 2) { @row { @cell [x] } }\n",
             DiagnosticCode::UnsupportedTableArgument,
         ),
-        ("table(rows: [])\n", DiagnosticCode::MissingTableArgument),
         (
-            "table(columns: [1in])\n",
+            "@table(columns: [1in], rows: []) { @row { @cell [x] } }\n",
+            DiagnosticCode::UnsupportedTableArgument,
+        ),
+        (
+            "@table(columns: [1in], header: []) { @row { @cell [x] } }\n",
+            DiagnosticCode::UnsupportedTableArgument,
+        ),
+        (
+            "@table() { @row { @cell [x] } }\n",
             DiagnosticCode::MissingTableArgument,
         ),
         (
-            "table(columns: [1in], rows: [[\"\\q\"]])\n",
+            "@table(columns: [1in]) { @row { @cell [@{\"\\q\"}] } }\n",
             DiagnosticCode::InvalidStringEscape,
         ),
         (
-            "table(columns: [1in], rows: [[\"\\u{1}\"]])\n",
+            "@table(columns: [1in]) { @row { @cell [@{\"\\u{1}\"}] } }\n",
             DiagnosticCode::InvalidXmlCharacter,
         ),
         (
-            "table(columns: [1in], rows: [])\n",
+            "@table(columns: [1in]) {}\n",
             DiagnosticCode::InvalidTableArgument,
         ),
         (
-            "table(columns: [1in], rows: [[(content: \"x\", row_span: 0)]])\n",
+            "@table(columns: [1in]) { @row { @cell(row_span: 0) [x] } }\n",
             DiagnosticCode::InvalidTableArgument,
         ),
         (
-            "table(columns: [1in], rows: [[(content: \"x\", column_span: 0)]])\n",
+            "@table(columns: [1in]) { @row { @cell(column_span: 0) [x] } }\n",
             DiagnosticCode::InvalidTableArgument,
         ),
         (
-            "table(columns: [1in], rows: [[(content: \"x\", content: \"y\")]])\n",
+            "@table(columns: [1in]) { @row { @cell(row_span: 1, row_span: 2) [x] } }\n",
             DiagnosticCode::DuplicateTableCellField,
         ),
         (
-            "table(columns: [1in], rows: [[(row_span: 1)]])\n",
+            "@table(columns: [1in]) { @row { @cell(future: 1) [x] } }\n",
             DiagnosticCode::InvalidTableArgument,
         ),
         (
-            "table(columns: [1in], rows: [[(content: \"x\", future: 1)]])\n",
+            "@table(columns: [1in, 1in]) { @row { @cell(column_span: 3) [x] } }\n",
+            DiagnosticCode::InvalidTableSpan,
+        ),
+        (
+            "@table(columns: [1in]) { @row { @cell(row_span: 2) [x] } }\n",
+            DiagnosticCode::InvalidTableSpan,
+        ),
+        (
+            concat!(
+                "@table(columns: [1in, 1in, 1in]) {\n",
+                "  @row { @cell [a] @cell(row_span: 2) [m] @cell [c] }\n",
+                "  @row { @cell(column_span: 2) [x] }\n",
+                "}\n",
+            ),
+            DiagnosticCode::InvalidTableSpan,
+        ),
+        (
+            "@table(layout: .future, columns: [1in]) { @row { @cell [x] } }\n",
             DiagnosticCode::InvalidTableArgument,
         ),
         (
-            "table(columns: [1in, 1in], rows: [[(content: \"x\", column_span: 3)]])\n",
-            DiagnosticCode::InvalidTableSpan,
-        ),
-        (
-            "table(columns: [1in], rows: [[(content: \"x\", row_span: 2)]])\n",
-            DiagnosticCode::InvalidTableSpan,
-        ),
-        (
-            "table(columns: [1in, 1in, 1in], rows: [[\"a\", (content: \"m\", row_span: 2), \"c\"], [(content: \"x\", column_span: 2)]])\n",
-            DiagnosticCode::InvalidTableSpan,
-        ),
-        (
-            "table(layout: future, columns: [1in], rows: [[\"x\"]])\n",
-            DiagnosticCode::InvalidTableArgument,
-        ),
-        (
-            "table(layout: fixed, layout: autofit, columns: [1in], rows: [[\"x\"]])\n",
+            "@table(layout: .fixed, layout: .autofit, columns: [1in]) { @row { @cell [x] } }\n",
             DiagnosticCode::DuplicateTableArgument,
         ),
         (
-            "table(width: auto, width: 100%, columns: [1in], rows: [[\"x\"]])\n",
+            "@table(width: .auto, width: 100%, columns: [1in]) { @row { @cell [x] } }\n",
             DiagnosticCode::DuplicateTableArgument,
         ),
         (
-            "table(layout: fixed, columns: [auto], rows: [[\"x\"]])\n",
+            "@table(layout: .fixed, columns: [.auto]) { @row { @cell [x] } }\n",
             DiagnosticCode::InvalidTableWidth,
         ),
         (
-            "table(columns: [0%], rows: [[\"x\"]])\n",
+            "@table(columns: [0%]) { @row { @cell [x] } }\n",
             DiagnosticCode::InvalidTableWidth,
         ),
         (
-            "table(columns: [-1%], rows: [[\"x\"]])\n",
+            "@table(columns: [-1%]) { @row { @cell [x] } }\n",
             DiagnosticCode::InvalidTableWidth,
         ),
         (
-            "table(columns: [0.001%], rows: [[\"x\"]])\n",
+            "@table(columns: [0.001%]) { @row { @cell [x] } }\n",
             DiagnosticCode::InvalidTableWidth,
         ),
         (
-            "table(columns: [100.01%], rows: [[\"x\"]])\n",
+            "@table(columns: [100.01%]) { @row { @cell [x] } }\n",
             DiagnosticCode::InvalidTableWidth,
         ),
         (
-            "table(columns: [future], rows: [[\"x\"]])\n",
+            "@table(columns: [.future]) { @row { @cell [x] } }\n",
             DiagnosticCode::InvalidTableWidth,
         ),
         (
-            "table(width: -1%, columns: [1in], rows: [[\"x\"]])\n",
+            "@table(width: -1%, columns: [1in]) { @row { @cell [x] } }\n",
             DiagnosticCode::InvalidTableWidth,
         ),
         (
-            "table(width: 100.01%, columns: [1in], rows: [[\"x\"]])\n",
+            "@table(width: 100.01%, columns: [1in]) { @row { @cell [x] } }\n",
             DiagnosticCode::InvalidTableWidth,
         ),
         (
-            "table(width: (kind: auto), columns: [1in], rows: [[\"x\"]])\n",
+            "@table(width: { kind: .auto }, columns: [1in]) { @row { @cell [x] } }\n",
             DiagnosticCode::InvalidTableWidth,
         ),
     ];
@@ -405,32 +423,34 @@ fn compile_table_with_inputs(
 fn dynamic_table_rows_cells_rich_content_and_controls_are_deterministic_and_schema_valid()
 -> Result<(), Box<dyn Error>> {
     let source = concat!(
+        "---\n",
         "enum Visibility { show, hide }\n",
         "params {\n",
         "  rows: list<{ name: string, quantity: int }>,\n",
         "  visibility: Visibility\n",
         "}\n",
-        "component label(value: string) -> inline [**{{ value }}**]\n",
-        "table(layout: fixed, columns: [2in, 1in]) {\n",
-        "  header(content_control: (kind: rich_text, temporary: true)) {\n",
-        "    cell [Name]\n",
-        "    match params.visibility {\n",
-        "      Visibility.show => { cell [Quantity] }\n",
-        "      _ => { cell [Hidden] }\n",
+        "component label(value: string) -> inline [**@value**]\n",
+        "---\n",
+        "@table(layout: .fixed, columns: [2in, 1in]) {\n",
+        "  @thead(sdt: { kind: .rich_text, temporary: true }) {\n",
+        "    @cell [Name]\n",
+        "    @match params.visibility {\n",
+        "      .show => { @cell [Quantity] }\n",
+        "      _ => { @cell [Hidden] }\n",
         "    }\n",
         "  }\n",
-        "  for item in params.rows {\n",
-        "    row(content_control: (kind: rich_text, temporary: item.quantity > 0)) {\n",
-        "      cell(content_control: (kind: rich_text, temporary: item.quantity > 2)) {\n",
-        "        paragraph [{{ label(item.name) }}]\n",
-        "        paragraph [summary]\n",
-        "        paragraph [Page {{ word.page_number() }}]\n",
-        "        list(kind: unordered) { item [detail] }\n",
+        "  @for item in params.rows {\n",
+        "    @row(sdt: { kind: .rich_text, temporary: item.quantity > 0 }) {\n",
+        "      @cell(sdt: { kind: .rich_text, temporary: item.quantity > 2 }) {\n",
+        "        @p [@label(item.name)]\n",
+        "        @p [summary]\n",
+        "        @p [Page @word.page()]\n",
+        "        @list(.unordered) { @item [detail] }\n",
         "      }\n",
-        "      if item.quantity > 0 {\n",
-        "        cell [{{ item.quantity }}]\n",
-        "      } else {\n",
-        "        cell [zero]\n",
+        "      @if item.quantity > 0 {\n",
+        "        @cell [@item.quantity]\n",
+        "      } @else {\n",
+        "        @cell [zero]\n",
         "      }\n",
         "    }\n",
         "  }\n",
@@ -478,46 +498,46 @@ fn dynamic_table_rows_cells_rich_content_and_controls_are_deterministic_and_sche
 #[test]
 fn table_row_and_cell_direct_formatting_is_deterministic_and_schema_valid()
 -> Result<(), Box<dyn Error>> {
-    let source = r#"table(
-  layout: fixed,
+    let source = r#"@table(
+  layout: .fixed,
   width: 4in,
   columns: [2in, 2in],
-  alignment: center,
+  alignment: .center,
   indent: 12pt,
-  direction: rtl,
+  direction: .rtl,
   cell_spacing: 2pt,
-  cell_margins: (top: 1pt, left: 2pt, bottom: 3pt, right: 4pt),
-  borders: (
-    top: (style: single, size: 0.5pt, space: 1pt, color: #112233),
-    inside_horizontal: (style: dashed, size: 1pt, color: auto),
-    inside_vertical: (style: dotted)
-  ),
-  shading: (fill: #DDEEFF, color: auto, pattern: percent_10)
+  cell_margins: { top: 1pt, left: 2pt, bottom: 3pt, right: 4pt },
+  borders: {
+    top: { style: .single, size: 0.5pt, space: 1pt, color: #112233 },
+    inside_horizontal: { style: .thin_thick_small_gap, size: 1pt, color: .auto },
+    inside_vertical: { style: .dotted }
+  },
+  shading: { fill: #DDEEFF, color: .auto, pattern: .percent_10 }
 ) {
-  header(height: (value: 20pt, rule: exact), allow_split: false) {
-    cell(
-      margins: (top: 5pt, left: 6pt, bottom: 7pt, right: 8pt),
-      borders: (
-        top: (style: double, size: 1pt, color: #AABBCC),
-        diagonal_down: (style: single),
-        diagonal_up: (style: dashed)
-      ),
-      shading: (fill: #ABCDEF, pattern: clear),
-      vertical_alignment: center,
-      text_direction: vertical,
+  @thead(height: { value: 20pt, rule: .exact }, allow_split: false) {
+    @cell(
+      margins: { top: 5pt, left: 6pt, bottom: 7pt, right: 8pt },
+      borders: {
+        top: { style: .thick_thin_large_gap, size: 1pt, color: #AABBCC },
+        diagonal_down: { style: .single },
+        diagonal_up: { style: .dashed }
+      },
+      shading: { fill: #ABCDEF, pattern: .clear },
+      vertical_alignment: .center,
+      text_direction: .vertical,
       wrap: false,
       fit_text: true
     ) [Header A]
-    cell [Header B]
+    @cell [Header B]
   }
-  row(height: 10pt, allow_split: true) {
-    cell(
-      vertical_alignment: bottom,
-      text_direction: horizontal_rotated,
+  @row(height: 10pt, allow_split: true) {
+    @cell(
+      vertical_alignment: .bottom,
+      text_direction: .horizontal_rotated,
       wrap: true,
       fit_text: false
     ) [Body A]
-    cell [Body B]
+    @cell [Body B]
   }
 }
 "#;
@@ -538,7 +558,7 @@ fn table_row_and_cell_direct_formatting_is_deterministic_and_schema_valid()
         "<w:jc w:val=\"center\"/><w:tblCellSpacing w:w=\"40\" w:type=\"dxa\"/>",
         "<w:tblInd w:w=\"240\" w:type=\"dxa\"/><w:tblBorders>",
         "<w:top w:val=\"single\" w:sz=\"4\" w:space=\"1\" w:color=\"112233\"/>",
-        "<w:insideH w:val=\"dashed\" w:sz=\"8\" w:color=\"auto\"/>",
+        "<w:insideH w:val=\"thinThickSmallGap\" w:sz=\"8\" w:color=\"auto\"/>",
         "<w:insideV w:val=\"dotted\"/></w:tblBorders>",
         "<w:shd w:val=\"pct10\" w:color=\"auto\" w:fill=\"DDEEFF\"/>",
         "<w:tblLayout w:type=\"fixed\"/><w:tblCellMar>",
@@ -556,7 +576,7 @@ fn table_row_and_cell_direct_formatting_is_deterministic_and_schema_valid()
     )));
     assert!(xml.contains(concat!(
         "<w:tcPr><w:tcW w:w=\"2880\" w:type=\"dxa\"/><w:tcBorders>",
-        "<w:top w:val=\"double\" w:sz=\"8\" w:color=\"AABBCC\"/>",
+        "<w:top w:val=\"thickThinLargeGap\" w:sz=\"8\" w:color=\"AABBCC\"/>",
         "<w:tl2br w:val=\"single\"/><w:tr2bl w:val=\"dashed\"/>",
         "</w:tcBorders><w:shd w:val=\"clear\" w:fill=\"ABCDEF\"/><w:noWrap/>",
         "<w:tcMar><w:top w:w=\"100\" w:type=\"dxa\"/>",
@@ -582,20 +602,20 @@ fn table_row_and_cell_direct_formatting_is_deterministic_and_schema_valid()
 #[test]
 fn vertically_merged_cells_preserve_source_cell_format_on_continuations()
 -> Result<(), Box<dyn Error>> {
-    let source = r#"table(columns: [1in]) {
-  row {
-    cell(
+    let source = r#"@table(columns: [1in]) {
+  @row {
+    @cell(
       row_span: 2,
-      margins: (left: 3pt),
-      borders: (right: (style: single)),
-      shading: (fill: #010203, pattern: clear),
-      vertical_alignment: top,
-      text_direction: bottom_to_top,
+      margins: { left: 3pt },
+      borders: { right: { style: .single } },
+      shading: { fill: #010203, pattern: .clear },
+      vertical_alignment: .top,
+      text_direction: .bottom_to_top,
       wrap: false,
       fit_text: true
     ) [Merged]
   }
-  row {}
+  @row {}
 }
 "#;
     let compiler = Compiler::new();
@@ -641,43 +661,43 @@ fn vertically_merged_cells_preserve_source_cell_format_on_continuations()
 fn invalid_table_row_and_cell_formatting_never_writes() -> Result<(), Box<dyn Error>> {
     let cases = [
         (
-            "table(columns: [1in], alignment: middle) { row { cell [x] } }\n",
+            "@table(columns: [1in], alignment: .middle) { @row { @cell [x] } }\n",
             DiagnosticCode::InvalidTableArgument,
         ),
         (
-            "table(columns: [1in], indent: -1pt) { row { cell [x] } }\n",
+            "@table(columns: [1in], indent: -1pt) { @row { @cell [x] } }\n",
             DiagnosticCode::InvalidTableArgument,
         ),
         (
-            "table(columns: [1in], cell_margins: ()) { row { cell [x] } }\n",
+            "@table(columns: [1in], cell_margins: {}) { @row { @cell [x] } }\n",
             DiagnosticCode::InvalidTableArgument,
         ),
         (
-            "table(columns: [1in], borders: (diagonal: (style: single))) { row { cell [x] } }\n",
+            "@table(columns: [1in], borders: { diagonal: { style: .single } }) { @row { @cell [x] } }\n",
             DiagnosticCode::UnsupportedTableArgument,
         ),
         (
-            "table(columns: [1in]) { row(height: (rule: exact)) { cell [x] } }\n",
+            "@table(columns: [1in]) { @row(height: { rule: .exact }) { @cell [x] } }\n",
             DiagnosticCode::InvalidTableArgument,
         ),
         (
-            "table(columns: [1in]) { row(allow_split: 1) { cell [x] } }\n",
+            "@table(columns: [1in]) { @row(allow_split: 1) { @cell [x] } }\n",
             DiagnosticCode::InvalidTableArgument,
         ),
         (
-            "table(columns: [1in]) { row { cell(margins: ()) [x] } }\n",
+            "@table(columns: [1in]) { @row { @cell(margins: {}) [x] } }\n",
             DiagnosticCode::InvalidTableArgument,
         ),
         (
-            "table(columns: [1in]) { row { cell(borders: (future: (style: single))) [x] } }\n",
+            "@table(columns: [1in]) { @row { @cell(borders: { future: { style: .single } }) [x] } }\n",
             DiagnosticCode::UnsupportedTableArgument,
         ),
         (
-            "table(columns: [1in]) { row { cell(vertical_alignment: middle) [x] } }\n",
+            "@table(columns: [1in]) { @row { @cell(vertical_alignment: .middle) [x] } }\n",
             DiagnosticCode::InvalidTableArgument,
         ),
         (
-            "table(columns: [1in]) { row { cell(wrap: true, wrap: false) [x] } }\n",
+            "@table(columns: [1in]) { @row { @cell(wrap: true, wrap: false) [x] } }\n",
             DiagnosticCode::DuplicateTableCellField,
         ),
     ];
@@ -704,6 +724,7 @@ fn invalid_table_row_and_cell_formatting_never_writes() -> Result<(), Box<dyn Er
 fn nested_table_and_row_control_flow_preserves_scope_spans_and_occupancy()
 -> Result<(), Box<dyn Error>> {
     let source = concat!(
+        "---\n",
         "enum Kind { normal, alt }\n",
         "params {\n",
         "  groups: list<{\n",
@@ -712,23 +733,24 @@ fn nested_table_and_row_control_flow_preserves_scope_spans_and_occupancy()
         "    cells: list<{ show: bool, kind: Kind, text: string }>\n",
         "  }>\n",
         "}\n",
-        "table(columns: [1in, 1in, 1in]) {\n",
-        "  for group in params.groups {\n",
-        "    if group.enabled {\n",
-        "      match group.kind {\n",
-        "        Kind.normal => {\n",
-        "          row {\n",
-        "            for entry in group.cells {\n",
-        "              if entry.show {\n",
-        "                match entry.kind {\n",
-        "                  Kind.normal => { cell(row_span: 2) [{{ entry.text }}] }\n",
-        "                  Kind.alt => { cell(column_span: 2) [ALT {{ entry.text }}] }\n",
+        "---\n",
+        "@table(columns: [1in, 1in, 1in]) {\n",
+        "  @for group in params.groups {\n",
+        "    @if group.enabled {\n",
+        "      @match group.kind {\n",
+        "        .normal => {\n",
+        "          @row {\n",
+        "            @for entry in group.cells {\n",
+        "              @if entry.show {\n",
+        "                @match entry.kind {\n",
+        "                  .normal => { @cell(row_span: 2) [@entry.text] }\n",
+        "                  Kind.alt => { @cell(column_span: 2) [ALT @entry.text] }\n",
         "                }\n",
         "              }\n",
         "            }\n",
         "          }\n",
         "        }\n",
-        "        Kind.alt => { row { cell(column_span: 2) [Group alt] } }\n",
+        "        .alt => { @row { @cell(column_span: 2) [Group alt] } }\n",
         "      }\n",
         "    }\n",
         "  }\n",
@@ -770,10 +792,12 @@ fn nested_table_and_row_control_flow_preserves_scope_spans_and_occupancy()
 fn dynamic_table_zero_rows_has_a_defined_header_only_and_no_header_failure()
 -> Result<(), Box<dyn Error>> {
     let with_header = concat!(
+        "---\n",
         "params { rows: list<string> }\n",
-        "table(columns: [1in]) {\n",
-        "  header { cell [Name] }\n",
-        "  for item in params.rows { row { cell [{{ item }}] } }\n",
+        "---\n",
+        "@table(columns: [1in]) {\n",
+        "  @thead { @cell [Name] }\n",
+        "  @for item in params.rows { @row { @cell [@item] } }\n",
         "}\n",
     );
     let inputs = InputValues::from_json_str(r#"{"rows":[]}"#)?;
@@ -791,9 +815,11 @@ fn dynamic_table_zero_rows_has_a_defined_header_only_and_no_header_failure()
     );
 
     let without_header = concat!(
+        "---\n",
         "params { rows: list<string> }\n",
-        "table(columns: [1in]) {\n",
-        "  for item in params.rows { row { cell [{{ item }}] } }\n",
+        "---\n",
+        "@table(columns: [1in]) {\n",
+        "  @for item in params.rows { @row { @cell [@item] } }\n",
         "}\n",
     );
     let sentinel = b"zero rows must not write".to_vec();
@@ -820,9 +846,9 @@ fn dynamic_table_zero_rows_has_a_defined_header_only_and_no_header_failure()
 #[test]
 fn dynamic_table_expansion_budget_failure_never_writes() -> Result<(), Box<dyn Error>> {
     let source = concat!(
-        "table(columns: [1in]) {\n",
-        "  for item in 1..=30000 {\n",
-        "    row { cell [{{ item }}] }\n",
+        "@table(columns: [1in]) {\n",
+        "  @for item in 1..=30000 {\n",
+        "    @row { @cell [@item] }\n",
         "  }\n",
         "}\n",
     );
@@ -848,8 +874,8 @@ fn dedicated_table_body_supports_a_wide_bounded_occupancy_grid() -> Result<(), B
     let columns = std::iter::repeat_n("1pt", COLUMN_COUNT)
         .collect::<Vec<_>>()
         .join(", ");
-    let cells = std::iter::repeat_n("cell [x]\n", COLUMN_COUNT).collect::<String>();
-    let source = format!("table(columns: [{columns}]) {{\nrow {{\n{cells}}}\n}}\n");
+    let cells = std::iter::repeat_n("@cell [x]\n", COLUMN_COUNT).collect::<String>();
+    let source = format!("@table(columns: [{columns}]) {{\n@row {{\n{cells}}}\n}}\n");
     let bytes = Compiler::new()
         .build(&source, Cursor::new(Vec::new()))?
         .into_output()
@@ -870,25 +896,34 @@ fn dedicated_table_body_supports_a_wide_bounded_occupancy_grid() -> Result<(), B
 #[test]
 fn dedicated_table_header_order_and_legacy_body_mixing_never_write() -> Result<(), Box<dyn Error>> {
     let cases = [
-        concat!(
-            "table(columns: [1in]) {\n",
-            "  row { cell [Body] }\n",
-            "  header { cell [Late] }\n",
-            "}\n",
+        (
+            concat!(
+                "@table(columns: [1in]) {\n",
+                "  @row { @cell [Body] }\n",
+                "  @thead { @cell [Late] }\n",
+                "}\n",
+            ),
+            DiagnosticCode::InvalidTableArgument,
         ),
-        concat!(
-            "table(columns: [1in]) {\n",
-            "  header { cell [First] }\n",
-            "  header { cell [Second] }\n",
-            "}\n",
+        (
+            concat!(
+                "@table(columns: [1in]) {\n",
+                "  @thead { @cell [First] }\n",
+                "  @thead { @cell [Second] }\n",
+                "}\n",
+            ),
+            DiagnosticCode::InvalidTableArgument,
         ),
-        concat!(
-            "table(columns: [1in], rows: [[\"legacy\"]]) {\n",
-            "  row { cell [Body] }\n",
-            "}\n",
+        (
+            concat!(
+                "@table(columns: [1in], rows: [[\"legacy\"]]) {\n",
+                "  @row { @cell [Body] }\n",
+                "}\n",
+            ),
+            DiagnosticCode::UnsupportedTableArgument,
         ),
     ];
-    for source in cases {
+    for (source, expected_code) in cases {
         let sentinel = b"invalid table body must not write".to_vec();
         let failure = match Compiler::new().build(source, Cursor::new(sentinel.clone())) {
             Err(BuildError::InvalidSource(failure)) => failure,
@@ -899,7 +934,9 @@ fn dedicated_table_header_order_and_legacy_body_mixing_never_write() -> Result<(
             failure
                 .diagnostics()
                 .iter()
-                .any(|diagnostic| { diagnostic.code() == DiagnosticCode::InvalidTableArgument })
+                .any(|diagnostic| diagnostic.code() == expected_code),
+            "missing {expected_code} for {source:?}: {:#?}",
+            failure.diagnostics()
         );
         assert_eq!(failure.into_output().into_inner(), sentinel);
     }
@@ -912,8 +949,8 @@ fn table_occupancy_limit_rejects_the_grid_before_writing() -> Result<(), Box<dyn
     let columns = std::iter::repeat_n("1pt", COLUMN_COUNT)
         .collect::<Vec<_>>()
         .join(", ");
-    let rows = "row {}\n".repeat(ROW_COUNT);
-    let source = format!("table(columns: [{columns}]) {{\n{rows}}}\n");
+    let rows = "@row {}\n".repeat(ROW_COUNT);
+    let source = format!("@table(columns: [{columns}]) {{\n{rows}}}\n");
     let sentinel = b"oversized occupancy grid must not write".to_vec();
     let failure = match Compiler::new().build(&source, Cursor::new(sentinel.clone())) {
         Err(BuildError::InvalidSource(failure)) => failure,

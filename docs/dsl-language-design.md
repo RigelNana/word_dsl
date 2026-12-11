@@ -1,6 +1,6 @@
 # Word DSL 语言设计（语言基线）
 
-> 状态：语言基线；语义、终止模型与诊断模型已收敛；当前可执行子集推进至 v0.23 nominal enum、option 与穷尽 match
+> 状态：语言基线；语义、终止模型与诊断模型已收敛；Surface 已完成两模式 `--- ... ---` Code preamble + `@` Markup 触发 + `.variant` + `{}` record 语法重设计，后端覆盖至 v0.27 断页/断栏/换行/制表/超链接与多级编号/续编/标题自动编号
 > 上层架构：[Word DSL / IR 分层架构设计](./dsl-ir-architecture.md)  
 > 具体 IR：[Word DSL 具体 IR 与 OOXML 抽象设计](./ir-model-design.md)  
 > 格式研究：[Word 与 OOXML 研究文档](./word-ooxml-research.md)
@@ -35,22 +35,24 @@ DSL Source
   -> HIR DocumentIntent
 ```
 
-作者主要书写正文；声明、控制流和 Word 构造器使用普通关键字与调用语法。语言**不使用指令前缀符号**。插值只有 `{{ expression }}` 一种形式。
+源文件采用清晰的两模式设计：可选的顶部 `--- ... ---` Code preamble 放置所有声明（`params`、`enum`、`metadata`、`theme`、`style`、`numbering`、`data_store`、`let`、`fn`、`component`），无需指令前缀；正文为 Markup 模式，直接书写自然正文、Markdown 标题与多级列表，并用单个 `@` 统一触发块级/行内构造器、控制流、Word 域与插值（简洁 `@expr` 与任意复杂 `@{ expr }`）。所有内建枚举选项统一使用 `.variant`（用户 `enum` 同时支持上下文推导 `.variant` 与限定名 `Enum.variant`），所有 record 统一使用 `{ key: value }`。
 
 示意：
 
 ```text
+---
 params {
-  customer: string
-  show_appendix: bool = false
+  customer: string,
+  show_appendix: bool = false,
 }
+---
 
-section(page: (size: a4, margin: 25mm)) {
-  # {{ params.customer }} 季度报告
+@section(page: { size: .a4, margin: 25mm }) {
+  # @params.customer 季度报告
 
-  if params.show_appendix {
+  @if params.show_appendix {
     ## 附录
-    word.toc(levels: 1..=2)
+    @word.toc(levels: 1..=2, include_page_numbers: true, hyperlinks: true)
   }
 }
 ```
@@ -200,25 +202,27 @@ section(page: (size: a4, margin: 25mm)) {
 
 ## 3. Surface 语言
 
-### 3.1 无前缀语法的判定规则
+### 3.1 两模式与 `@` 单一触发规则
 
-【决策】普通关键字替代指令前缀。解析器依赖上下文和完整形状，不靠首字符 sigil：
+【决策】以文件首部可选的 `--- ... ---` 栅栏区分 **Code preamble** 与 **Markup body**，在 Markup 中使用 `@` 作为唯一指令/插值触发符：
 
-- 顶层声明以保留关键字开头：`import`、`params`、`metadata`、`theme`、`type`、`enum`、`style`、`data`、`data_store`、`let`、`fn`、`component`、`document`。
-- markup 控制块以 `if`、`match`、`for` 开头并要求完整语法和 `{`。
-- 构造器或组件调用要求限定名后紧跟 `(`、`[` 或 `{`；不满足完整形状的行仍是 prose。
-- `# ` 至 `###### ` 是标题；`- ` 和有序编号是列表。
-- 插值只有 `{{ expression }}`。
-- 如果正文必须逐字以一条完整构造器形状开头，在首个非空白字符前写反斜线；反斜线只取消该行一次语法识别。
+- **Code preamble（可选，位于文件顶部 `---` 与 `---` 之间）**：纯代码模式，声明 `params`、`metadata`、`theme`、`enum`、`style`、`numbering`、`data_store`、`let`、`fn`、`component`，不带 `@` 前缀。
+- **Markup body（闭合 `---` 之后，或省略 preamble 时的整份源码）**：默认按正文解析：
+  - `# ` 至 `###### ` 是 Markdown 标题；`- ` 与 `1. ` 支持按缩进嵌套的多级列表项。
+  - `@section`、`@header`、`@footer`、`@document`、`@p`、`@heading`、`@list`、`@item`、`@table`、`@thead`、`@row`、`@cell`、`@image`、`@textbox`、`@page_break`、`@column_break`、`@word.toc`、`@sdt.<kind>`、`@if`、`@else`、`@for`、`@match` 以及 `@component(...)` 均由 `@` 触发。
+  - 行内构造器（`@span`、`@br`、`@tab`、`@page_break`、`@column_break`、`@link`、`@bookmark`、`@comment`、`@ins`、`@del`、`@footnote`、`@endnote`、`@sdt.<kind>`、`@word.page()`、`@word.pages()`、`@word.ref(...)`、`@word.page_ref(...)`）和插值（`@name`、`@a.b`、`@fn(...)`、`@{ expr }`）在所有普通正文、标题、列表项、单元格与 `@p[...]` 中统一可用。
+  - 邮箱地址中紧跟在 ASCII 字母数字后的 `@`（如 `alice@example.com`）保持为普通文本；中文与 `@` 插值紧邻时自动断词（如 `第@word.page()页`）。
+  - 行首 `\` 取消一次行级标记识别；行内 `\@`、`\[`、`\]`、`\*`、`\_`、`\^`、`\~`、`\\` 转义单个标记字符；`[...]` 行内内容允许平衡嵌套的字面量方括号。
+- **统一的 `.variant` 与 `{ ... }`**：所有内建枚举选项强制使用 `.variant`（如 `.a4`、`.center`、`.fixed`、`.single`、`.auto`、`.小四`）；用户 `enum` 同时支持按预期类型推导的 `.variant` 与限定名 `Enum.variant`。所有 record 一律使用 `{ key: value }`，`(...)` 只用于表达式分组与参数列表。
 
 例：
 
 ```text
-paragraph [这是显式段落。]
+@p[这是显式段落，支持图 [1] 与邮箱 alice@example.com。]
 
-\paragraph [这一整行作为普通文字输出。]
+\@p [这一整行作为普通文字输出。]
 
-for sale in 2026 is ordinary prose because it has no opening brace.
+for sale in 2026 is ordinary prose because Markup directives always start with `@`.
 ```
 
 ### 3.2 编码、标识符和名称
@@ -277,17 +281,17 @@ for sale in 2026 is ordinary prose because it has no opening brace.
 | datetime | `datetime("2026-08-25T09:30:00Z")` | 必须含 offset |
 | UUID | `uuid"B0E1F2A3-4C5D-4E6F-8A9B-0C1D2E3F4A5B"` | 编译期校验 |
 | range | `1..5`、`1..=5` | 前者半开，后者闭区间 |
-| auto | `auto` | 只用于允许自动值的属性 |
+| dot variant | `.auto`、`.a4`、`.center`、`.approved` | 内建枚举选项，或按上下文预期类型推导的用户 enum variant |
+| record | `{ name: "A", active: true }` | 有序具名字段；与分组/调用 `(...)` 严格区分 |
 
-### 3.5 顶层声明
+### 3.5 顶层声明（Code Preamble）
 
 ```text
-import "lib/format.wdoc" as format
-
+---
 params {
-  quarter: int
-  customer: string
-  show_appendix: bool = false
+  quarter: int,
+  customer: string,
+  show_appendix: bool = false,
 }
 
 metadata {
@@ -298,20 +302,13 @@ metadata {
 
 theme {
   primary: #1F4E79
-  fonts: (major: "Aptos Display", minor: "Source Han Sans SC")
-}
-
-type Sale = {
-  region: string,
-  amount: decimal,
-  growth: decimal,
+  fonts: { major: "Aptos Display", minor: "Source Han Sans SC" }
 }
 
 enum Trend { up, flat, down }
 
-data sales: data_table<Sale> = csv("data/sales.csv", schema: Sale)
-
 let threshold = 1000.00
+---
 ```
 
 规则：
@@ -327,21 +324,24 @@ let threshold = 1000.00
 ### 3.6 样式、主题和 metadata
 
 ```text
+---
 style heading_1: paragraph {
   based_on: word.styles.normal
-  font: (
+  font: {
     family: theme.fonts.major,
     size: 18pt,
     bold: true,
-  )
+  }
   color: theme.primary
-  spacing: (before: 12pt, after: 6pt)
+  spacing: { before: 12pt, after: 6pt }
   keep_with_next: true
 }
 
 style code_char: character {
-  font: (family: "Cascadia Mono", size: 10pt)
+  family: "Cascadia Mono"
+  size: 10pt
 }
+---
 ```
 
 - style 是持久化 Word StyleCatalog 条目，不是临时 CSS rule。
@@ -359,7 +359,7 @@ style code_char: character {
 - `font.size` 接受可精确表示为 half-point 的 `1pt..=1638.5pt`，以及中文字号：`初号/小初/一号/小一/二号/小二/三号/小三/四号/小四/五号/小五/六号/小六/七号/八号`，分别等于 `42/36/26/24/22/18/16/15/14/12/10.5/9/7.5/6.5/5.5/5pt`。
 - 字符量纲字段为：`scale: 1%..=600%`（整数百分比，`w:w`）、`spacing: <signed pt>`（精确 twips，`w:spacing`）、`position: <signed pt>`（精确 half-point，`w:position`）、`kerning: <nonnegative pt>`（精确 half-point，`w:kern`）。超出 OOXML simple-type 值域或不能精确换算时在 emission 前诊断。
 - 字符布尔/枚举字段为 `bold`、`italic`、`underline`、`underline_color`、`baseline`、`strikethrough`、`double_strikethrough`、`all_caps`、`small_caps`、`outline`、`shadow`、`emboss`、`imprint`、`hidden`、`highlight`、`emphasis_mark`。显式 `false` 写 `w:val="0"`；underline color 与 style 合并到同一个 `w:u`。single/double strike、emboss/imprint、非零 position 与 superscript/subscript 的冲突显式报错。
-- `span(style: styles.<name>) [non-empty inline]` 使用 typed `CharacterStyleId`。paragraph style 用在 span、character style 用在 paragraph 都返回 `WrongStyleKind`；未知名称、空内容、缺失/重复/未知参数在写包前失败。span 两端是 run-merge barrier，嵌套 span 由最内层 character style 覆盖，直接 `**`/`*` 等 run properties 仍可叠加。
+- `span(style?: styles.<name>, font?: (...), color?: ...) [non-empty inline]` 至少需要一个格式参数。`style` 使用 typed `CharacterStyleId`；`font`/`color` 复用完整 character-style schema，但作为 run direct properties，不创建匿名 Word style。paragraph style 用在 span、character style 用在 paragraph 都返回 `WrongStyleKind`；未知名称、空内容、缺失全部格式参数、重复/未知参数在写包前失败。span 两端是 run-merge barrier；嵌套 style 由最内层显式 style 覆盖，direct properties 逐字段继承且最内层显式值胜出。direct properties 在 Word 级联中覆盖 `w:rStyle`，`**`/`*` 等 sugar 进入同一覆盖模型。
 - theme/font/color 引用跨 Core/HIR/MIR 保持符号意图，直到 LIR/OOXML 才映射。自定义样式按各自声明顺序获得稳定 `DslParagraph<N>`/`DslCharacter<N>` ID；`DefaultParagraphFont` 作为 character style 基类。
 - 仅在需要时生成 `word/theme/theme1.xml` 与 `word/styles.xml` 并闭合 content type/relationship。重复属性、未知属性、非法值、缺失 theme、未知/错误 kind style reference 都产生稳定诊断，错误输入不写任何 DOCX 字节。
 
@@ -404,7 +404,7 @@ paragraph(
 - `indentation` 的 `start|end|first_line|hanging` 接受可表示为 twips 的非负 `pt|mm|cm|in`；对应 `*_chars` 接受精确到 0.01 字符的非负 decimal，序列化值为字符数乘 100。一个轴不能同时指定物理长度和字符单位，所有 first-line 形式与所有 hanging 形式互斥。
 - `spacing.before|after` 接受非负绝对长度；`line` 必须恰有 `(multiple: <正数>)`、`(exact: <正长度>)` 或 `(at_least: <正长度>)` 之一。multiple 使用 Word 每行 240 单位并确定性四舍五入。
 - `keep_with_next`、`keep_together`、`widow_control`、`page_break_before`、`snap_to_grid`、`auto_space_latin_asian`、`auto_space_asian_numbers`、`kinsoku`、`overflow_punctuation`、`top_line_punctuation`、`word_wrap`、`adjust_right_indent`、`contextual_spacing` 都保持省略/开/关三态；`line_numbering` 为 `include|suppress`，`hyphenation` 为 `auto|none`，`text_alignment` 为 `auto|top|center|baseline|bottom`。
-- `borders` 支持 `top|left|bottom|right|between|bar`；每边 style 为 `none|single|double|dotted|dashed|thick|wave`，size 为 `0.25pt..=12pt` 且精确到 1/8pt，space 为整数 `0pt..=31pt`，color 为 `auto|#RRGGBB`。`shading` 要求 pattern `clear|solid|percent_5|percent_10|percent_20|percent_25|percent_50|percent_75`，fill/color 可选。
+- `borders` 支持 `top|left|bottom|right|between|bar`；每边 size 为 `0.25pt..=12pt` 且精确到 1/8pt，space 为整数 `0pt..=31pt`，color 为 `auto|#RRGGBB`。style 覆盖全部非 art 的标准 `ST_Border` 线型：基础 `none|single|thick|double|dotted|dashed|wave`，复合 `dot_dash|dot_dot_dash|triple|thin_thick_small_gap|thick_thin_small_gap|thin_thick_thin_small_gap|thin_thick_medium_gap|thick_thin_medium_gap|thin_thick_thin_medium_gap|thin_thick_large_gap|thick_thin_large_gap|thin_thick_thin_large_gap|double_wave|dash_small_gap|dash_dot_stroked|three_d_emboss|three_d_engrave|outset|inset`。`shading` 要求 pattern `clear|solid|percent_5|percent_10|percent_20|percent_25|percent_50|percent_75`，fill/color 可选。
 - `tabs.position` 必填；alignment 为 `start|center|end|decimal|bar|clear`，leader 为 `none|dot|hyphen|underscore|heavy|middle_dot`。位置按 twips 升序规范化，同物理位置重复时报错。
 - Core/HIR 保留 typed 单位、枚举和三态意图；MIR 才换算 twips、字符百分之一、half-points 与 line-spacing；LIR emitter 严格按 `CT_PPr`/`CT_RPr` schema order 序列化。不含直接格式时不生成空 `w:pPr`。
 - 缺失、重复、unsupported、值形状和值域错误都在 emission 前返回字段专用稳定诊断，且抑制由同一根因引发的级联诊断。

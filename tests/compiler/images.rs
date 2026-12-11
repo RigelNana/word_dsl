@@ -5,11 +5,11 @@ fn inline_png_and_jpeg_emit_deduplicated_deterministic_schema_valid_parts()
     let source = concat!(
         "# Heading\n",
         "- List item\n",
-        "paragraph [Before]\n",
-        "image(source: \"logo.png\", size: (width: 40mm, height: 20mm), alt: \"Logo & <mark>\")\n",
-        "image(source: \"alias.png\", size: (width: 1in, height: 72pt), alt: \"Repeated logo\")\n",
-        "image(source: \"misnamed.png\", size: (width: 2.54cm, height: 25.4mm), alt: \"Photo\")\n",
-        "paragraph [After]\n",
+        "@p [Before]\n",
+        "@image(source: \"logo.png\", size: { width: 40mm, height: 20mm }, alt: \"Logo & <mark>\")\n",
+        "@image(source: \"alias.png\", size: { width: 1in, height: 72pt }, alt: \"Repeated logo\")\n",
+        "@image(source: \"misnamed.png\", size: { width: 2.54cm, height: 25.4mm }, alt: \"Photo\")\n",
+        "@p [After]\n",
     );
     let compiler = Compiler::new();
     let first = compiler.build_with_assets(source, &TestAssets, Cursor::new(Vec::new()))?;
@@ -105,59 +105,59 @@ fn inline_png_and_jpeg_emit_deduplicated_deterministic_schema_valid_parts()
 fn invalid_images_report_specific_diagnostics_without_writing() -> Result<(), Box<dyn Error>> {
     let cases = [
         (
-            "image(size: (width: 1in, height: 1in), alt: \"x\")\n",
+            "@image(size: { width: 1in, height: 1in }, alt: \"x\")\n",
             DiagnosticCode::MissingImageArgument,
         ),
         (
-            "image(source: \"logo.png\", alt: \"x\")\n",
+            "@image(source: \"logo.png\", alt: \"x\")\n",
             DiagnosticCode::MissingImageArgument,
         ),
         (
-            "image(source: \"logo.png\", size: (width: 1in, height: 1in))\n",
+            "@image(source: \"logo.png\", size: { width: 1in, height: 1in })\n",
             DiagnosticCode::MissingImageArgument,
         ),
         (
-            "image(source: \"logo.png\", size: (width: 1in), alt: \"x\")\n",
+            "@image(source: \"logo.png\", size: { width: 1in }, alt: \"x\")\n",
             DiagnosticCode::MissingImageArgument,
         ),
         (
-            "image(source: \"logo.png\", source: \"photo.jpg\", size: (width: 1in, height: 1in), alt: \"x\")\n",
+            "@image(source: \"logo.png\", source: \"photo.jpg\", size: { width: 1in, height: 1in }, alt: \"x\")\n",
             DiagnosticCode::DuplicateImageArgument,
         ),
         (
-            "image(source: \"logo.png\", size: (width: 0pt, height: 1in), alt: \"x\")\n",
+            "@image(source: \"logo.png\", size: { width: 0pt, height: 1in }, alt: \"x\")\n",
             DiagnosticCode::InvalidImageSize,
         ),
         (
-            "image(source: \"logo.png\", size: (width: -1pt, height: 1in), alt: \"x\")\n",
+            "@image(source: \"logo.png\", size: { width: -1pt, height: 1in }, alt: \"x\")\n",
             DiagnosticCode::InvalidImageSize,
         ),
         (
-            "image(source: \"logo.png\", size: (width: 4000000000pt, height: 1in), alt: \"x\")\n",
+            "@image(source: \"logo.png\", size: { width: 4000000000pt, height: 1in }, alt: \"x\")\n",
             DiagnosticCode::InvalidImageSize,
         ),
         (
-            "image(source: \"logo.png\", size: (width: 50%, height: 1in), alt: \"x\")\n",
+            "@image(source: \"logo.png\", size: { width: 50%, height: 1in }, alt: \"x\")\n",
             DiagnosticCode::InvalidImageSize,
         ),
         (
-            "image(source: \"bad.svg\", size: (width: 1in, height: 1in), alt: \"x\")\n",
+            "@image(source: \"bad.svg\", size: { width: 1in, height: 1in }, alt: \"x\")\n",
             DiagnosticCode::UnsupportedImageFormat,
         ),
         (
-            "image(source: \"bad.gif\", size: (width: 1in, height: 1in), alt: \"x\")\n",
+            "@image(source: \"bad.gif\", size: { width: 1in, height: 1in }, alt: \"x\")\n",
             DiagnosticCode::UnsupportedImageFormat,
         ),
         (
-            "image(source: \"animated.png\", size: (width: 1in, height: 1in), alt: \"x\")\n",
+            "@image(source: \"animated.png\", size: { width: 1in, height: 1in }, alt: \"x\")\n",
             DiagnosticCode::UnsupportedImageFormat,
         ),
         (
-            "image(source: \"logo.png\", size: (width: 1in, height: 1in), alt: \"\\u{1}\")\n",
+            "@image(source: \"logo.png\", size: { width: 1in, height: 1in }, alt: \"\\u{1}\")\n",
             DiagnosticCode::InvalidXmlCharacter,
         ),
         (
-            "image(source: \"missing.png\", size: (width: 1in, height: 1in), alt: \"x\")\n",
+            "@image(source: \"missing.png\", size: { width: 1in, height: 1in }, alt: \"x\")\n",
             DiagnosticCode::AssetLoadFailed,
         ),
     ];
@@ -178,13 +178,13 @@ fn invalid_images_report_specific_diagnostics_without_writing() -> Result<(), Bo
         "intrinsic_size",
     ] {
         let source = format!(
-            "image(source: \"logo.png\", size: (width: 1in, height: 1in), alt: \"x\", {argument}: \"unsupported\")\n"
+            "@image(source: \"logo.png\", size: {{ width: 1in, height: 1in }}, alt: \"x\", {argument}: \"unsupported\")\n"
         );
         assert_invalid_image(&source, DiagnosticCode::UnsupportedImageArgument)?;
     }
 
     let result = Compiler::new().build(
-        "image(source: \"logo.png\", size: (width: 1in, height: 1in), alt: \"x\")\n",
+        "@image(source: \"logo.png\", size: { width: 1in, height: 1in }, alt: \"x\")\n",
         Cursor::new(Vec::new()),
     );
     let Err(BuildError::InvalidSource(failure)) = result else {

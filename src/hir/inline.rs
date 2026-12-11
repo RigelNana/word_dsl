@@ -1,6 +1,6 @@
 use super::{
-    Bookmark, CharacterStyleId, CommentRange, InlineContentControl, InlineFieldIntent,
-    NoteReference, RevisionRange,
+    Bookmark, CharacterStyleId, CharacterStyleProperties, CommentRange, HirBookmarkId,
+    InlineContentControl, InlineFieldIntent, NoteReference, RevisionRange,
 };
 use crate::source::{SourceSpan, TextProvenance};
 
@@ -45,7 +45,8 @@ pub(crate) enum Inline {
         origin: SourceSpan,
     },
     Span {
-        style: CharacterStyleId,
+        style: Option<CharacterStyleId>,
+        properties: CharacterStyleProperties,
         content: InlineSequence,
         origin: SourceSpan,
     },
@@ -55,6 +56,63 @@ pub(crate) enum Inline {
     Field(InlineFieldIntent),
     NoteReference(NoteReference),
     ContentControl(InlineContentControl),
+    Break {
+        kind: InlineBreakKind,
+        origin: SourceSpan,
+    },
+    Tab {
+        origin: SourceSpan,
+    },
+    Link(Hyperlink),
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum BreakClear {
+    None,
+    Left,
+    Right,
+    All,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum InlineBreakKind {
+    Line { clear: Option<BreakClear> },
+    Page,
+    Column,
+}
+
+pub(crate) enum LinkTarget {
+    External(TextFragment),
+    Internal(HirBookmarkId),
+}
+
+pub(crate) struct Hyperlink {
+    target: LinkTarget,
+    tooltip: Option<TextFragment>,
+    content: InlineSequence,
+    origin: SourceSpan,
+}
+
+impl Hyperlink {
+    pub(crate) const fn new(
+        target: LinkTarget,
+        tooltip: Option<TextFragment>,
+        content: InlineSequence,
+        origin: SourceSpan,
+    ) -> Self {
+        Self {
+            target,
+            tooltip,
+            content,
+            origin,
+        }
+    }
+
+    pub(crate) fn into_parts(
+        self,
+    ) -> (LinkTarget, Option<TextFragment>, InlineSequence, SourceSpan) {
+        (self.target, self.tooltip, self.content, self.origin)
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

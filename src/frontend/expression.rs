@@ -120,12 +120,14 @@ struct PlanToken {
     origin: SourceSpan,
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn lower_expression(
     expression: &syntax::Expression,
     parameters: &IndexMap<String, InputType>,
     values: &IndexMap<String, InputType>,
     types: &TypeCatalog,
     catalog: Option<&CallableCatalog>,
+    expected: Option<&InputType>,
     diagnostics: &mut Vec<Diagnostic>,
 ) -> Option<TypedExprPlan> {
     if let Some(if_expression) = expression.if_expression() {
@@ -143,6 +145,7 @@ pub(super) fn lower_expression(
             values,
             types,
             catalog,
+            Some(&InputType::Bool),
             diagnostics,
         )?;
         if !type_compatible(&InputType::Bool, condition.kind()) {
@@ -152,22 +155,49 @@ pub(super) fn lower_expression(
             ));
             return None;
         }
-        let then_plan = lower_expression(
-            &branches[1],
-            parameters,
-            values,
-            types,
-            catalog,
-            diagnostics,
-        )?;
-        let else_plan = lower_expression(
-            &branches[2],
-            parameters,
-            values,
-            types,
-            catalog,
-            diagnostics,
-        )?;
+        let (then_plan, else_plan) = if ScalarPlanLowerer::expected_enum_name(expected).is_none()
+            && branches[1].dot_variant().is_some()
+        {
+            let else_plan = lower_expression(
+                &branches[2],
+                parameters,
+                values,
+                types,
+                catalog,
+                expected,
+                diagnostics,
+            )?;
+            let then_plan = lower_expression(
+                &branches[1],
+                parameters,
+                values,
+                types,
+                catalog,
+                Some(else_plan.kind()),
+                diagnostics,
+            )?;
+            (then_plan, else_plan)
+        } else {
+            let then_plan = lower_expression(
+                &branches[1],
+                parameters,
+                values,
+                types,
+                catalog,
+                expected,
+                diagnostics,
+            )?;
+            let else_plan = lower_expression(
+                &branches[2],
+                parameters,
+                values,
+                types,
+                catalog,
+                expected.or(Some(then_plan.kind())),
+                diagnostics,
+            )?;
+            (then_plan, else_plan)
+        };
         if !type_compatible(then_plan.kind(), else_plan.kind()) {
             diagnostics.push(Diagnostic::invalid_expression_type(
                 "if",
@@ -207,6 +237,7 @@ pub(super) fn lower_expression(
             values,
             types,
             catalog,
+            None,
             diagnostics,
         )?;
         let arms = match_expression.arms().collect::<Vec<_>>();
@@ -250,19 +281,20 @@ pub(super) fn lower_expression(
                 &scoped_values,
                 types,
                 catalog,
+                expected.or(result_type.as_ref()),
                 diagnostics,
             )?;
-            if let Some(expected) = &result_type {
-                if !type_compatible(expected, arm_plan.kind()) {
+            if let Some(expected_arm) = &result_type {
+                if !type_compatible(expected_arm, arm_plan.kind()) {
                     diagnostics.push(Diagnostic::invalid_expression_type(
                         "match",
                         "arms of the same type",
-                        &format!("{} and {}", expected.name(), arm_plan.kind().name()),
+                        &format!("{} and {}", expected_arm.name(), arm_plan.kind().name()),
                         arm.origin(),
                     ));
                     return None;
                 }
-                result_type = Some(merge_compatible_types(expected, arm_plan.kind()));
+                result_type = Some(merge_compatible_types(expected_arm, arm_plan.kind()));
             } else {
                 result_type = Some(arm_plan.kind().clone());
             }
@@ -281,6 +313,7 @@ pub(super) fn lower_expression(
     }
 
     if let Some(list) = expression.list() {
+        let expected_item = ScalarPlanLowerer::expected_list_item(expected);
         if let Some(comprehension) = list.comprehension() {
             let Some(binding) = comprehension.binding() else {
                 diagnostics.push(Diagnostic::internal_invariant(
@@ -302,6 +335,7 @@ pub(super) fn lower_expression(
                 values,
                 types,
                 catalog,
+                None,
                 diagnostics,
             )?;
             let item_type = match iterable.kind() {
@@ -323,6 +357,7 @@ pub(super) fn lower_expression(
                     &scoped_values,
                     types,
                     catalog,
+                    Some(&InputType::Bool),
                     diagnostics,
                 )?;
                 if !type_compatible(&InputType::Bool, plan.kind()) {
@@ -349,6 +384,7 @@ pub(super) fn lower_expression(
                 &scoped_values,
                 types,
                 catalog,
+                expected_item,
                 diagnostics,
             )?;
             let kind = InputType::List(Box::new(element.kind().clone()));
@@ -367,18 +403,26 @@ pub(super) fn lower_expression(
         let mut item_type: Option<InputType> = None;
         let mut items = Vec::new();
         for item in list.items() {
-            let plan = lower_expression(&item, parameters, values, types, catalog, diagnostics)?;
-            if let Some(expected) = &item_type {
-                if !type_compatible(expected, plan.kind()) {
+            let plan = lower_expression(
+                &item,
+                parameters,
+                values,
+                types,
+                catalog,
+                expected_item.or(item_type.as_ref()),
+                diagnostics,
+            )?;
+            if let Some(expected_type) = &item_type {
+                if !type_compatible(expected_type, plan.kind()) {
                     diagnostics.push(Diagnostic::invalid_expression_type(
                         "list",
                         "items of one type",
-                        &format!("{} and {}", expected.name(), plan.kind().name()),
+                        &format!("{} and {}", expected_type.name(), plan.kind().name()),
                         item.origin(),
                     ));
                     return None;
                 }
-                item_type = Some(merge_compatible_types(expected, plan.kind()));
+                item_type = Some(merge_compatible_types(expected_type, plan.kind()));
             } else {
                 item_type = Some(plan.kind().clone());
             }
@@ -392,6 +436,7 @@ pub(super) fn lower_expression(
     }
 
     if let Some(record) = expression.record() {
+        let expected_fields = ScalarPlanLowerer::expected_record_fields(expected);
         let mut field_types = IndexMap::new();
         let mut fields = Vec::new();
         for argument in record.arguments() {
@@ -419,7 +464,15 @@ pub(super) fn lower_expression(
                 ));
                 return None;
             };
-            let plan = lower_expression(&value, parameters, values, types, catalog, diagnostics)?;
+            let plan = lower_expression(
+                &value,
+                parameters,
+                values,
+                types,
+                catalog,
+                expected_fields.and_then(|map| map.get(&name_text)),
+                diagnostics,
+            )?;
             field_types.insert(name_text.clone(), plan.kind().clone());
             fields.push((name_text, plan));
         }
@@ -492,7 +545,7 @@ pub(super) fn lower_expression(
         diagnostics,
         expression_origin: expression.origin(),
     };
-    let plan = lowerer.parse_binary(0)?;
+    let plan = lowerer.parse_binary(0, expected)?;
     if let Some(token) = lowerer.current() {
         lowerer
             .diagnostics
@@ -521,8 +574,37 @@ struct ScalarPlanLowerer<'a> {
 }
 
 impl ScalarPlanLowerer<'_> {
-    fn parse_binary(&mut self, minimum_precedence: u8) -> Option<TypedExprPlan> {
-        let mut left = self.parse_prefix()?;
+    fn parse_binary(
+        &mut self,
+        minimum_precedence: u8,
+        expected: Option<&InputType>,
+    ) -> Option<TypedExprPlan> {
+        let mut left = if Self::expected_enum_name(expected).is_none()
+            && self.starts_with_dot_variant_equality(minimum_precedence)
+        {
+            let dot = self.tokens[self.position].clone();
+            let variant = self.tokens[self.position + 1].clone();
+            let operator = self.tokens[self.position + 2].clone();
+            self.bump_budget(dot.origin)?;
+            self.bump_budget(operator.origin)?;
+            self.position += 3;
+            let precedence = binary_precedence(operator.kind).unwrap_or(0);
+            let right = self.parse_binary(precedence + 1, None)?;
+            let left = self.resolve_dot_variant(&dot, &variant, Some(right.kind()))?;
+            let kind = self.binary_result_type(left.kind(), &operator, right.kind())?;
+            TypedExprPlan {
+                kind,
+                origin: left.origin().cover(right.origin()),
+                node: TypedExprNode::Binary {
+                    operator: BinaryOperator::from_kind(operator.kind),
+                    operator_origin: operator.origin,
+                    left: Box::new(left),
+                    right: Box::new(right),
+                },
+            }
+        } else {
+            self.parse_prefix(expected)?
+        };
         while let Some(operator) = self.current().cloned() {
             let Some(precedence) = binary_precedence(operator.kind) else {
                 break;
@@ -532,7 +614,17 @@ impl ScalarPlanLowerer<'_> {
             }
             self.bump_budget(operator.origin)?;
             self.position += 1;
-            let right = self.parse_binary(precedence + 1)?;
+            let right_expected = match operator.kind {
+                SyntaxKind::EqEq | SyntaxKind::NotEq => Some(left.kind().clone()),
+                SyntaxKind::Coalesce => match left.kind() {
+                    InputType::Option(inner) if !matches!(inner.as_ref(), InputType::Unknown) => {
+                        Some(inner.as_ref().clone())
+                    }
+                    _ => expected.cloned(),
+                },
+                _ => None,
+            };
+            let right = self.parse_binary(precedence + 1, right_expected.as_ref())?;
             let kind = self.binary_result_type(left.kind(), &operator, right.kind())?;
             left = TypedExprPlan {
                 kind,
@@ -548,7 +640,18 @@ impl ScalarPlanLowerer<'_> {
         Some(left)
     }
 
-    fn parse_prefix(&mut self) -> Option<TypedExprPlan> {
+    fn starts_with_dot_variant_equality(&self, minimum_precedence: u8) -> bool {
+        let Some([dot, variant, operator]) = self.tokens.get(self.position..self.position + 3)
+        else {
+            return false;
+        };
+        dot.kind == SyntaxKind::Dot
+            && Self::is_variant_token(variant.kind)
+            && matches!(operator.kind, SyntaxKind::EqEq | SyntaxKind::NotEq)
+            && binary_precedence(operator.kind).is_some_and(|p| p >= minimum_precedence)
+    }
+
+    fn parse_prefix(&mut self, expected: Option<&InputType>) -> Option<TypedExprPlan> {
         let token = self.current().cloned().or_else(|| {
             self.diagnostics.push(Diagnostic::invalid_expression_type(
                 "<end>",
@@ -562,7 +665,7 @@ impl ScalarPlanLowerer<'_> {
         match token.kind {
             SyntaxKind::Bang | SyntaxKind::Minus => {
                 self.position += 1;
-                let operand = self.parse_prefix()?;
+                let operand = self.parse_prefix(None)?;
                 let operator = UnaryOperator::from_kind(token.kind);
                 let kind = match operator {
                     UnaryOperator::Not if type_compatible(&InputType::Bool, operand.kind()) => {
@@ -597,7 +700,7 @@ impl ScalarPlanLowerer<'_> {
             }
             SyntaxKind::LeftParen => {
                 self.position += 1;
-                let plan = self.parse_binary(0)?;
+                let plan = self.parse_binary(0, expected)?;
                 if self
                     .current()
                     .is_some_and(|token| token.kind == SyntaxKind::RightParen)
@@ -607,6 +710,23 @@ impl ScalarPlanLowerer<'_> {
                 } else {
                     self.invalid("(", "a closing `)`", "unclosed expression", token.origin)
                 }
+            }
+            SyntaxKind::Dot => {
+                let dot = token;
+                self.position += 1;
+                let Some(variant) = self.current().cloned() else {
+                    return self.invalid(".", "a variant name", "end of expression", dot.origin);
+                };
+                if !Self::is_variant_token(variant.kind) {
+                    return self.invalid(
+                        ".",
+                        "a variant name",
+                        variant.kind.description(),
+                        variant.origin,
+                    );
+                }
+                self.position += 1;
+                self.resolve_dot_variant(&dot, &variant, expected)
             }
             SyntaxKind::StringLiteral => {
                 self.position += 1;
@@ -858,6 +978,7 @@ impl ScalarPlanLowerer<'_> {
                 self.values,
                 self.types,
                 self.catalog,
+                Some(&parameter.kind),
                 self.diagnostics,
             )?;
             if !type_compatible(&parameter.kind, plan.kind()) {
@@ -979,6 +1100,43 @@ impl ScalarPlanLowerer<'_> {
         }
     }
 
+    fn resolve_dot_variant(
+        &mut self,
+        dot: &PlanToken,
+        variant: &PlanToken,
+        expected: Option<&InputType>,
+    ) -> Option<TypedExprPlan> {
+        let origin = dot.origin.cover(variant.origin);
+        let Some(enum_name) = Self::expected_enum_name(expected) else {
+            return self.invalid(
+                ".",
+                "a known enum type context for dot-shorthand variant",
+                &format!(".{}", variant.text),
+                origin,
+            );
+        };
+        let enum_type = self
+            .types
+            .enum_type(enum_name)
+            .expect("resolved enum type must remain in its catalog");
+        if !enum_type.contains(&variant.text) {
+            self.diagnostics.push(Diagnostic::unknown_match_variant(
+                enum_name,
+                &variant.text,
+                origin,
+            ));
+            return None;
+        }
+        Some(TypedExprPlan {
+            kind: InputType::Enum(enum_name.to_owned()),
+            origin,
+            node: TypedExprNode::Literal(InputValue::Enum(EnumValue::new(
+                enum_name,
+                &variant.text,
+            ))),
+        })
+    }
+
     fn bump_budget(&mut self, origin: SourceSpan) -> Option<()> {
         self.nodes += 1;
         if self.nodes > MAX_EXPRESSION_NODES {
@@ -1009,6 +1167,54 @@ impl ScalarPlanLowerer<'_> {
 
     fn next_kind(&self) -> Option<SyntaxKind> {
         self.tokens.get(self.position + 1).map(|token| token.kind)
+    }
+
+    const fn is_variant_token(kind: SyntaxKind) -> bool {
+        matches!(
+            kind,
+            SyntaxKind::Identifier
+                | SyntaxKind::NoneKeyword
+                | SyntaxKind::IfKeyword
+                | SyntaxKind::ElseKeyword
+                | SyntaxKind::ForKeyword
+                | SyntaxKind::InKeyword
+                | SyntaxKind::MatchKeyword
+        )
+    }
+
+    fn expected_enum_name(expected: Option<&InputType>) -> Option<&str> {
+        match expected {
+            Some(InputType::Enum(name)) => Some(name.as_str()),
+            Some(InputType::Option(inner)) => match inner.as_ref() {
+                InputType::Enum(name) => Some(name.as_str()),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    fn expected_list_item(expected: Option<&InputType>) -> Option<&InputType> {
+        match expected {
+            Some(InputType::List(item)) => Some(item.as_ref()),
+            Some(InputType::Option(inner)) => match inner.as_ref() {
+                InputType::List(item) => Some(item.as_ref()),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    fn expected_record_fields(
+        expected: Option<&InputType>,
+    ) -> Option<&IndexMap<String, InputType>> {
+        match expected {
+            Some(InputType::Record(fields)) => Some(fields),
+            Some(InputType::Option(inner)) => match inner.as_ref() {
+                InputType::Record(fields) => Some(fields),
+                _ => None,
+            },
+            _ => None,
+        }
     }
 }
 
@@ -1112,12 +1318,53 @@ fn decode_string_literal(raw: &str, origin: SourceSpan) -> Result<String, Diagno
             ));
         };
         let decoded = match escaped {
-            'n' => '\n',
-            'r' => '\r',
-            't' => '\t',
-            '\\' => '\\',
-            '"' => '"',
-            '\'' => '\'',
+            'n' => {
+                cursor += 1;
+                '\n'
+            }
+            'r' => {
+                cursor += 1;
+                '\r'
+            }
+            't' => {
+                cursor += 1;
+                '\t'
+            }
+            '\\' => {
+                cursor += 1;
+                '\\'
+            }
+            '"' => {
+                cursor += 1;
+                '"'
+            }
+            '\'' => {
+                cursor += 1;
+                '\''
+            }
+            'u' if content[cursor + 1..].starts_with('{') => {
+                let digits_start = cursor + 2;
+                let Some(relative_end) = content[digits_start..].find('}') else {
+                    return Err(Diagnostic::invalid_string_escape(
+                        &content[escape_start..],
+                        origin.byte_subspan(escape_start + 1, content.len() - escape_start),
+                    ));
+                };
+                let digits_end = digits_start + relative_end;
+                let digits = &content[digits_start..digits_end];
+                let Some(value) = (!digits.is_empty())
+                    .then(|| u32::from_str_radix(digits, 16).ok())
+                    .flatten()
+                    .and_then(char::from_u32)
+                else {
+                    return Err(Diagnostic::invalid_string_escape(
+                        &content[escape_start..=digits_end],
+                        origin.byte_subspan(escape_start + 1, digits_end + 1 - escape_start),
+                    ));
+                };
+                cursor = digits_end + 1;
+                value
+            }
             _ => {
                 let length = 1 + escaped.len_utf8();
                 return Err(Diagnostic::invalid_string_escape(
@@ -1126,7 +1373,6 @@ fn decode_string_literal(raw: &str, origin: SourceSpan) -> Result<String, Diagno
                 ));
             }
         };
-        cursor += escaped.len_utf8();
         text.push(decoded);
     }
     Ok(text)

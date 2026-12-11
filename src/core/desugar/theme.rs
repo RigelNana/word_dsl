@@ -82,7 +82,7 @@ impl SurfaceDesugar {
         if major_font.is_none() && !seen.contains_key("fonts") {
             diagnostics.push(Diagnostic::invalid_theme_property(
                 "fonts",
-                "present as `(major: \"...\", minor: \"...\")`",
+                "present as `{ major: \"...\", minor: \"...\" }`",
                 origin,
             ));
         }
@@ -108,7 +108,7 @@ impl SurfaceDesugar {
         let Some(record) = expression.record() else {
             diagnostics.push(Diagnostic::invalid_theme_property(
                 "fonts",
-                "`(major: \"...\", minor: \"...\")`",
+                "`{ major: \"...\", minor: \"...\" }`",
                 origin,
             ));
             return;

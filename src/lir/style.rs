@@ -1,9 +1,10 @@
-use super::{Text, WordParagraphFormat};
+use super::{HeadingNumberingBinding, Text, WordParagraphFormat};
 
 /// The paragraph and character styles required by a compiled document.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct WordStyles {
     includes_headings: bool,
+    heading_numbering: Option<HeadingNumberingBinding>,
     paragraph_styles: Vec<WordParagraphStyle>,
     character_styles: Vec<WordCharacterStyle>,
 }
@@ -11,11 +12,13 @@ pub(crate) struct WordStyles {
 impl WordStyles {
     pub(crate) const fn new(
         includes_headings: bool,
+        heading_numbering: Option<HeadingNumberingBinding>,
         paragraph_styles: Vec<WordParagraphStyle>,
         character_styles: Vec<WordCharacterStyle>,
     ) -> Self {
         Self {
             includes_headings,
+            heading_numbering,
             paragraph_styles,
             character_styles,
         }
@@ -23,6 +26,10 @@ impl WordStyles {
 
     pub(crate) const fn includes_headings(&self) -> bool {
         self.includes_headings
+    }
+
+    pub(crate) const fn heading_numbering(&self) -> Option<HeadingNumberingBinding> {
+        self.heading_numbering
     }
 
     pub(crate) fn paragraph_styles(&self) -> &[WordParagraphStyle] {
@@ -148,7 +155,7 @@ impl WordCharacterStyle {
     }
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(crate) struct WordCharacterStyleProperties {
     font: WordStyleFont,
     color: Option<WordColorIntent>,
@@ -165,6 +172,61 @@ impl WordCharacterStyleProperties {
 
     pub(crate) const fn color(&self) -> Option<WordColorIntent> {
         self.color
+    }
+
+    pub(crate) const fn empty() -> Self {
+        Self {
+            font: WordStyleFont::empty(),
+            color: None,
+        }
+    }
+
+    pub(crate) const fn set_bold(&mut self) {
+        self.font.bold = Some(true);
+    }
+
+    pub(crate) const fn set_italic(&mut self) {
+        self.font.italic = Some(true);
+    }
+
+    pub(crate) const fn set_underline(&mut self) {
+        self.font.underline = Some(WordUnderlineStyle::Single);
+    }
+
+    pub(crate) const fn set_superscript(&mut self) {
+        self.font.baseline = Some(WordBaselinePosition::Superscript);
+    }
+
+    pub(crate) const fn set_subscript(&mut self) {
+        self.font.baseline = Some(WordBaselinePosition::Subscript);
+    }
+
+    pub(crate) const fn set_strikethrough(&mut self) {
+        self.font.strikethrough = Some(true);
+    }
+
+    pub(crate) const fn is_bold(&self) -> bool {
+        matches!(self.font.bold, Some(true))
+    }
+
+    pub(crate) const fn is_italic(&self) -> bool {
+        matches!(self.font.italic, Some(true))
+    }
+
+    pub(crate) const fn is_underlined(&self) -> bool {
+        matches!(self.font.underline, Some(WordUnderlineStyle::Single))
+    }
+
+    pub(crate) const fn is_superscript(&self) -> bool {
+        matches!(self.font.baseline, Some(WordBaselinePosition::Superscript))
+    }
+
+    pub(crate) const fn is_subscript(&self) -> bool {
+        matches!(self.font.baseline, Some(WordBaselinePosition::Subscript))
+    }
+
+    pub(crate) const fn is_strikethrough(&self) -> bool {
+        matches!(self.font.strikethrough, Some(true))
     }
 }
 
@@ -371,6 +433,33 @@ impl WordStyleFont {
             kerning,
             underline_color,
             highlight,
+        }
+    }
+
+    const fn empty() -> Self {
+        Self {
+            family: None,
+            size: None,
+            bold: None,
+            italic: None,
+            underline: None,
+            baseline: None,
+            strikethrough: None,
+            emphasis_mark: None,
+            scale: None,
+            spacing: None,
+            position: None,
+            double_strikethrough: None,
+            all_caps: None,
+            small_caps: None,
+            outline: None,
+            shadow: None,
+            emboss: None,
+            imprint: None,
+            hidden: None,
+            kerning: None,
+            underline_color: None,
+            highlight: None,
         }
     }
 

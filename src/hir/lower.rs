@@ -1,35 +1,90 @@
+use indexmap::IndexMap;
+
 use crate::core;
 use crate::diagnostic::Diagnostic;
 use crate::source::ParagraphSyntaxOrigin;
 
 use super::{
-    AssetCatalog, BaselineOffset, BaselinePosition, Block, BlockContentControl, Bookmark,
-    BookmarkSymbol, BorderSize, BorderSpace, BorderStyle, CharSpacing, CharacterIndent,
-    CharacterStyle, CharacterStyleId, CharacterStyleProperties, ChoiceItem, ColorIntent,
-    ColumnCount, ColumnLayout, Comment, CommentAuthor, CommentCatalog, CommentRange,
+    AssetCatalog, BaselineOffset, BaselinePosition, Block, BlockBreakKind, BlockContentControl,
+    Bookmark, BookmarkSymbol, BorderSize, BorderSpace, BorderStyle, BreakClear, CharSpacing,
+    CharacterIndent, CharacterStyle, CharacterStyleId, CharacterStyleProperties, ChoiceItem,
+    ColorIntent, ColumnCount, ColumnLayout, Comment, CommentAuthor, CommentCatalog, CommentRange,
     ContentControlAppearance, ContentControlKind, ContentControlLock, ContentControlProperties,
     CustomXmlCatalog, CustomXmlPayload, CustomXmlStore, DataBinding, Document, DocumentParts,
     EmphasisMark, Figure, Flow, FlowArena, FontFamilyIntent, FontFamilyPlan, FontProperties,
     FontScalePercent, FontSize, HeaderFooterBinding, HeaderFooterKind, HeaderFooterSlot,
-    HighlightColor, HirBookmarkId, HirCommentId, HirCustomXmlStoreId, HirNoteId, HirRevisionId,
-    HyphenationMode, Inline, InlineContentControl, InlineFieldIntent, InlineFieldKind,
-    InlineSequence, Kerning, LanguageTag, Length, LengthUnit, LineNumberCountBy, LineNumberRestart,
-    LineNumberStart, LineNumbering, LineSpacing, ListBlock, ListItem, ListKind, ListStart,
-    Metadata, Note, NoteCatalog, NoteKind, NoteReference, OutlineLevel, PageIntent, PageMargins,
-    PageOrientation, PageSetup, PageSize, PageSizePreset, Paragraph, ParagraphAlignment,
-    ParagraphBorder, ParagraphBorders, ParagraphColor, ParagraphDirection, ParagraphFormat,
-    ParagraphIndentation, ParagraphLineNumbering, ParagraphOutlineLevel, ParagraphPagination,
-    ParagraphRole, ParagraphShading, ParagraphSpacing, ParagraphStyle, ParagraphStyleBase,
-    ParagraphStyleId, ParagraphStyleProperties, ParagraphTextDirection, ParagraphTypography,
-    Region, RegionCatalog, Revision, RevisionCatalog, RevisionKind, RevisionRange, RgbColor,
-    Section, SectionFormat, ShadingPattern, SignedLength, StyleCatalog, SymbolCatalog,
-    TabAlignment, TabLeader, TabStop, Table, TableAlignment, TableBorders, TableCell,
-    TableCellBorders, TableCellFormat, TableCellMargins, TableCellVerticalAlignment,
-    TableDirection, TableFormat, TableLayout, TableOfContentsIntent, TableRow, TableRowFormat,
-    TableRowHeight, TableWidth, TextAlignment, TextFragment, Textbox, TextboxHorizontalRelativeTo,
-    TextboxMargins, TextboxVerticalRelativeTo, TextboxWrap, Theme, TocLevelRange, UnderlineColor,
-    UnderlineStyle,
+    HighlightColor, HirBookmarkId, HirCommentId, HirCustomXmlStoreId, HirListId, HirNoteId,
+    HirNumberingId, HirRevisionId, Hyperlink, HyphenationMode, Inline, InlineBreakKind,
+    InlineContentControl, InlineFieldIntent, InlineFieldKind, InlineSequence, Kerning, LanguageTag,
+    Length, LengthUnit, LineNumberCountBy, LineNumberRestart, LineNumberStart, LineNumbering,
+    LineSpacing, LinkTarget, ListBlock, ListConfig, ListEntry, ListItem, ListKind, ListStart,
+    Metadata, Note, NoteCatalog, NoteKind, NoteReference, NumberingAlignment, NumberingCatalog,
+    NumberingDefinition, NumberingFormat, NumberingLevelParts, NumberingLevelSpec,
+    NumberingRestart, NumberingSuffix, OutlineLevel, PageIntent, PageMargins, PageOrientation,
+    PageSetup, PageSize, PageSizePreset, Paragraph, ParagraphAlignment, ParagraphBorder,
+    ParagraphBorders, ParagraphColor, ParagraphDirection, ParagraphFormat, ParagraphIndentation,
+    ParagraphLineNumbering, ParagraphOutlineLevel, ParagraphPagination, ParagraphRole,
+    ParagraphShading, ParagraphSpacing, ParagraphStyle, ParagraphStyleBase, ParagraphStyleId,
+    ParagraphStyleProperties, ParagraphTextDirection, ParagraphTypography, Region, RegionCatalog,
+    Revision, RevisionCatalog, RevisionKind, RevisionRange, RgbColor, Section, SectionFormat,
+    ShadingPattern, SignedLength, StyleCatalog, SymbolCatalog, TabAlignment, TabLeader, TabStop,
+    Table, TableAlignment, TableBorders, TableCell, TableCellBorders, TableCellFormat,
+    TableCellMargins, TableCellVerticalAlignment, TableDirection, TableFormat, TableLayout,
+    TableOfContentsIntent, TableRow, TableRowFormat, TableRowHeight, TableWidth, TextAlignment,
+    TextFragment, Textbox, TextboxHorizontalRelativeTo, TextboxMargins, TextboxVerticalRelativeTo,
+    TextboxWrap, Theme, TocLevelRange, UnderlineColor, UnderlineStyle,
 };
+
+#[derive(Clone, Copy)]
+struct ListScopeEntry {
+    id: HirListId,
+    active_numbering: Option<HirNumberingId>,
+    is_unordered: bool,
+}
+
+#[derive(Default)]
+struct ListScope {
+    next_id: u32,
+    entries: IndexMap<String, ListScopeEntry>,
+}
+
+impl ListScope {
+    fn register(
+        &mut self,
+        name: String,
+        active_numbering: Option<HirNumberingId>,
+        is_unordered: bool,
+        origin: crate::source::SourceSpan,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) -> Option<HirListId> {
+        if self.entries.contains_key(&name) {
+            diagnostics.push(Diagnostic::duplicate_list_id(&name, origin));
+            return None;
+        }
+        let id = HirListId::from_index(self.next_id);
+        self.next_id += 1;
+        self.entries.insert(
+            name,
+            ListScopeEntry {
+                id,
+                active_numbering,
+                is_unordered,
+            },
+        );
+        Some(id)
+    }
+
+    fn lookup(&self, name: &str) -> Option<ListScopeEntry> {
+        self.entries.get(name).copied()
+    }
+}
+
+#[derive(Clone, Copy)]
+struct ActiveListContext {
+    depth: usize,
+    active_numbering: Option<HirNumberingId>,
+    is_unordered: bool,
+}
 
 pub(crate) struct CoreLower {
     document: core::Document,
@@ -46,6 +101,7 @@ impl CoreLower {
             metadata,
             theme,
             styles,
+            numberings,
             notes: source_notes,
             bookmarks: source_bookmarks,
             comments: source_comments,
@@ -57,6 +113,7 @@ impl CoreLower {
         let metadata = metadata.map(Self::lower_metadata);
         let theme = theme.map(Self::lower_theme);
         let styles = Self::lower_styles(styles);
+        let numberings = Self::lower_numberings(numberings);
         let symbols = SymbolCatalog::new(
             source_bookmarks
                 .into_symbols()
@@ -86,8 +143,17 @@ impl CoreLower {
                 core::NoteKind::Footnote => NoteKind::Footnote,
                 core::NoteKind::Endnote => NoteKind::Endnote,
             };
-            let blocks =
-                Self::lower_blocks(blocks, &mut assets, &symbols, &mut flows, &mut diagnostics);
+            let mut note_lists = ListScope::default();
+            let blocks = Self::lower_blocks(
+                blocks,
+                &mut assets,
+                &symbols,
+                &numberings,
+                &mut note_lists,
+                None,
+                &mut flows,
+                &mut diagnostics,
+            );
             let content = flows.register(Flow::new(blocks, note_origin));
             let id = notes.register(Note::new(kind, content, note_origin));
             debug_assert_eq!(id, HirNoteId::from_index(index));
@@ -96,8 +162,17 @@ impl CoreLower {
         for (index, source_comment) in source_comments.into_comments().into_iter().enumerate() {
             let (author, blocks, comment_origin) = source_comment.into_parts();
             let (name, initials) = author.into_parts();
-            let blocks =
-                Self::lower_blocks(blocks, &mut assets, &symbols, &mut flows, &mut diagnostics);
+            let mut comment_lists = ListScope::default();
+            let blocks = Self::lower_blocks(
+                blocks,
+                &mut assets,
+                &symbols,
+                &numberings,
+                &mut comment_lists,
+                None,
+                &mut flows,
+                &mut diagnostics,
+            );
             let content = flows.register(Flow::new(blocks, comment_origin));
             let id = comments.register(Comment::new(
                 CommentAuthor::new(
@@ -127,6 +202,7 @@ impl CoreLower {
                 })
                 .collect(),
         );
+        let mut main_lists = ListScope::default();
         let mut sections = Vec::with_capacity(source_sections.len());
         for section in source_sections {
             let (blocks, source_regions, format, explicit, section_origin) = section.into_parts();
@@ -199,8 +275,16 @@ impl CoreLower {
                 )
             });
             let format = SectionFormat::new(page, columns, line_numbering);
-            let blocks =
-                Self::lower_blocks(blocks, &mut assets, &symbols, &mut flows, &mut diagnostics);
+            let blocks = Self::lower_blocks(
+                blocks,
+                &mut assets,
+                &symbols,
+                &numberings,
+                &mut main_lists,
+                None,
+                &mut flows,
+                &mut diagnostics,
+            );
             let content = flows.register(Flow::new(blocks, section_origin));
             let mut header_footer = HeaderFooterBinding::inherited();
             for source_region in source_regions {
@@ -214,8 +298,17 @@ impl CoreLower {
                     core::HeaderFooterSlot::First => HeaderFooterSlot::First,
                     core::HeaderFooterSlot::Even => HeaderFooterSlot::Even,
                 };
-                let blocks =
-                    Self::lower_blocks(blocks, &mut assets, &symbols, &mut flows, &mut diagnostics);
+                let mut region_lists = ListScope::default();
+                let blocks = Self::lower_blocks(
+                    blocks,
+                    &mut assets,
+                    &symbols,
+                    &numberings,
+                    &mut region_lists,
+                    None,
+                    &mut flows,
+                    &mut diagnostics,
+                );
                 let flow = flows.register(Flow::new(blocks, region_origin));
                 let region = regions.register(Region::new(kind, slot, flow, region_origin));
                 header_footer.bind(kind, slot, region);
@@ -232,6 +325,7 @@ impl CoreLower {
             metadata,
             theme,
             styles,
+            numberings,
             sections,
             flows,
             regions,
@@ -251,10 +345,14 @@ impl CoreLower {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn lower_blocks(
         blocks: Vec<core::Block>,
         assets: &mut AssetCatalog,
         symbols: &SymbolCatalog,
+        numberings: &NumberingCatalog,
+        list_scope: &mut ListScope,
+        active_list: Option<ActiveListContext>,
         flows: &mut FlowArena,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Vec<Block> {
@@ -283,37 +381,42 @@ impl CoreLower {
                         ParagraphSyntaxOrigin::Heading(syntax),
                     ))
                 }
-                core::Block::List(list) => {
-                    let (kind, start, items, origin, syntax) = list.into_parts();
-                    let kind = match kind {
-                        core::ListKind::Unordered => ListKind::Unordered,
-                        core::ListKind::Ordered => ListKind::Ordered,
-                    };
-                    let items = items
-                        .into_iter()
-                        .map(|item| {
-                            let (content, origin) = item.into_parts();
-                            ListItem::new(
-                                Self::lower_inline_sequence(content, symbols, diagnostics),
-                                origin,
-                            )
-                        })
-                        .collect();
-                    Block::List(ListBlock::new(
-                        kind,
-                        ListStart::from_validated(start.value()),
-                        items,
-                        origin,
-                        syntax,
-                    ))
-                }
+                core::Block::List(list) => Block::List(Self::lower_list(
+                    list,
+                    assets,
+                    symbols,
+                    numberings,
+                    list_scope,
+                    active_list,
+                    flows,
+                    diagnostics,
+                )),
                 core::Block::Table(table) => {
                     let (layout, width, columns, format, header, rows, origin) = table.into_parts();
-                    let header = header
-                        .map(|row| Self::lower_table_row(row, assets, symbols, flows, diagnostics));
+                    let header = header.map(|row| {
+                        Self::lower_table_row(
+                            row,
+                            assets,
+                            symbols,
+                            numberings,
+                            list_scope,
+                            flows,
+                            diagnostics,
+                        )
+                    });
                     let rows = rows
                         .into_iter()
-                        .map(|row| Self::lower_table_row(row, assets, symbols, flows, diagnostics))
+                        .map(|row| {
+                            Self::lower_table_row(
+                                row,
+                                assets,
+                                symbols,
+                                numberings,
+                                list_scope,
+                                flows,
+                                diagnostics,
+                            )
+                        })
                         .collect();
                     Block::Table(Table::new(
                         layout.map(|layout| match layout {
@@ -342,11 +445,17 @@ impl CoreLower {
                     ))
                 }
                 core::Block::Textbox(textbox) => {
-                    Self::lower_textbox(textbox, assets, symbols, flows, diagnostics)
+                    Self::lower_textbox(textbox, assets, symbols, numberings, flows, diagnostics)
                 }
-                core::Block::ContentControl(control) => {
-                    Self::lower_block_content_control(control, assets, symbols, flows, diagnostics)
-                }
+                core::Block::ContentControl(control) => Self::lower_block_content_control(
+                    control,
+                    assets,
+                    symbols,
+                    numberings,
+                    list_scope,
+                    flows,
+                    diagnostics,
+                ),
                 core::Block::TableOfContents(toc) => {
                     let (levels, include_page_numbers, hyperlinks, origin) = toc.into_parts();
                     let (start, end) = levels.into_parts();
@@ -357,21 +466,297 @@ impl CoreLower {
                         origin,
                     ))
                 }
+                core::Block::Break { kind, origin } => Block::Break {
+                    kind: match kind {
+                        core::BlockBreakKind::Page => BlockBreakKind::Page,
+                        core::BlockBreakKind::Column => BlockBreakKind::Column,
+                    },
+                    origin,
+                },
             };
             lowered.push(block);
         }
         lowered
     }
 
+    #[allow(clippy::too_many_arguments)]
+    fn lower_list(
+        list: core::ListBlock,
+        assets: &mut AssetCatalog,
+        symbols: &SymbolCatalog,
+        numberings: &NumberingCatalog,
+        list_scope: &mut ListScope,
+        parent_list: Option<ActiveListContext>,
+        flows: &mut FlowArena,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) -> ListBlock {
+        let (config, id, entries, origin, syntax) = list.into_parts();
+        let depth = parent_list.map_or(0, |parent| parent.depth + 1);
+        let (config, child_context) = match config {
+            core::ListConfig::Builtin {
+                kind,
+                format,
+                text,
+                start,
+            } => {
+                let kind = match kind {
+                    core::ListKind::Unordered => ListKind::Unordered,
+                    core::ListKind::Ordered => ListKind::Ordered,
+                };
+                let format = format.map(Self::lower_numbering_format);
+                let is_unordered =
+                    format.map_or(kind == ListKind::Unordered, NumberingFormat::is_unordered);
+                (
+                    ListConfig::Builtin {
+                        kind,
+                        format,
+                        text,
+                        start: ListStart::from_validated(start.value()),
+                    },
+                    ActiveListContext {
+                        depth,
+                        active_numbering: None,
+                        is_unordered,
+                    },
+                )
+            }
+            core::ListConfig::Named { definition, start } => {
+                let definition = HirNumberingId::from_index(definition.index());
+                let is_unordered = numberings
+                    .get(definition)
+                    .and_then(|def| def.levels().get(depth))
+                    .is_some_and(|level| level.format().is_unordered());
+                (
+                    ListConfig::Named {
+                        definition,
+                        start: start.map(|value| ListStart::from_validated(value.value())),
+                    },
+                    ActiveListContext {
+                        depth,
+                        active_numbering: Some(definition),
+                        is_unordered,
+                    },
+                )
+            }
+            core::ListConfig::Inherit { start } => {
+                let inherited_numbering = parent_list.and_then(|parent| parent.active_numbering);
+                let mut is_unordered = parent_list.is_some_and(|parent| parent.is_unordered);
+                if let Some(def_id) = inherited_numbering
+                    && let Some(def) = numberings.get(def_id)
+                {
+                    if depth >= def.levels().len() {
+                        diagnostics.push(Diagnostic::list_depth_exceeded(
+                            depth + 1,
+                            def.levels().len(),
+                            origin,
+                        ));
+                    } else {
+                        is_unordered = def.levels()[depth].format().is_unordered();
+                        if is_unordered && let Some(start_val) = start {
+                            diagnostics.push(Diagnostic::invalid_unordered_list_start(
+                                &start_val.value().to_string(),
+                                origin,
+                            ));
+                        }
+                    }
+                } else if is_unordered && let Some(start_val) = start {
+                    diagnostics.push(Diagnostic::invalid_unordered_list_start(
+                        &start_val.value().to_string(),
+                        origin,
+                    ));
+                }
+                (
+                    ListConfig::Inherit {
+                        start: start.map(|value| ListStart::from_validated(value.value())),
+                    },
+                    ActiveListContext {
+                        depth,
+                        active_numbering: inherited_numbering,
+                        is_unordered,
+                    },
+                )
+            }
+            core::ListConfig::ContinueFrom {
+                target,
+                target_origin,
+            } => {
+                if let Some(entry) = list_scope.lookup(&target) {
+                    (
+                        ListConfig::ContinueFrom { target: entry.id },
+                        ActiveListContext {
+                            depth,
+                            active_numbering: entry.active_numbering,
+                            is_unordered: entry.is_unordered,
+                        },
+                    )
+                } else {
+                    diagnostics.push(Diagnostic::unknown_list_id(&target, target_origin));
+                    (
+                        ListConfig::Builtin {
+                            kind: ListKind::Ordered,
+                            format: None,
+                            text: None,
+                            start: ListStart::from_validated(1),
+                        },
+                        ActiveListContext {
+                            depth,
+                            active_numbering: None,
+                            is_unordered: false,
+                        },
+                    )
+                }
+            }
+        };
+
+        let resolved_id = id.and_then(|(name, id_origin)| {
+            list_scope.register(
+                name,
+                child_context.active_numbering,
+                child_context.is_unordered,
+                id_origin,
+                diagnostics,
+            )
+        });
+
+        let lowered_entries = entries
+            .into_iter()
+            .map(|entry| match entry {
+                core::ListEntry::Item(item) => {
+                    let (body, item_origin) = item.into_parts();
+                    let lowered_item = match body {
+                        core::ListItemBody::Inline(content) => ListItem::inline(
+                            Self::lower_inline_sequence(content, symbols, diagnostics),
+                            item_origin,
+                        ),
+                        core::ListItemBody::Blocks(blocks) => ListItem::blocks(
+                            Self::lower_blocks(
+                                blocks,
+                                assets,
+                                symbols,
+                                numberings,
+                                list_scope,
+                                Some(child_context),
+                                flows,
+                                diagnostics,
+                            ),
+                            item_origin,
+                        ),
+                    };
+                    ListEntry::Item(lowered_item)
+                }
+                core::ListEntry::SubList(sublist) => ListEntry::SubList(Self::lower_list(
+                    sublist,
+                    assets,
+                    symbols,
+                    numberings,
+                    list_scope,
+                    Some(child_context),
+                    flows,
+                    diagnostics,
+                )),
+            })
+            .collect();
+
+        ListBlock::new(config, resolved_id, lowered_entries, origin, syntax)
+    }
+
+    fn lower_numberings(catalog: core::NumberingCatalog) -> NumberingCatalog {
+        let (definitions, heading_numbering) = catalog.into_parts();
+        let definitions = definitions
+            .into_iter()
+            .map(|definition| {
+                let (_name, _apply_to_headings, levels, _origin) = definition.into_parts();
+                let levels = levels
+                    .into_iter()
+                    .map(|level| {
+                        let core::NumberingLevelParts {
+                            format,
+                            text,
+                            start,
+                            alignment,
+                            suffix,
+                            indent,
+                            hanging,
+                            restart,
+                        } = level.into_parts();
+                        NumberingLevelSpec::new(NumberingLevelParts {
+                            format: Self::lower_numbering_format(format),
+                            text,
+                            start: ListStart::from_validated(start.value()),
+                            alignment: match alignment {
+                                core::NumberingAlignment::Left => NumberingAlignment::Left,
+                                core::NumberingAlignment::Center => NumberingAlignment::Center,
+                                core::NumberingAlignment::Right => NumberingAlignment::Right,
+                            },
+                            suffix: suffix.map(|suffix| match suffix {
+                                core::NumberingSuffix::Tab => NumberingSuffix::Tab,
+                                core::NumberingSuffix::Space => NumberingSuffix::Space,
+                                core::NumberingSuffix::Nothing => NumberingSuffix::Nothing,
+                            }),
+                            indent: indent.map(Self::lower_length),
+                            hanging: hanging.map(Self::lower_length),
+                            restart: restart.map(|restart| match restart {
+                                core::NumberingRestart::Never => NumberingRestart::Never,
+                                core::NumberingRestart::AfterLevel(level) => {
+                                    NumberingRestart::AfterLevel(level)
+                                }
+                            }),
+                        })
+                    })
+                    .collect();
+                NumberingDefinition::new(levels)
+            })
+            .collect();
+        NumberingCatalog::new(
+            definitions,
+            heading_numbering.map(|id| HirNumberingId::from_index(id.index())),
+        )
+    }
+
+    const fn lower_numbering_format(format: core::NumberingFormat) -> NumberingFormat {
+        match format {
+            core::NumberingFormat::Bullet => NumberingFormat::Bullet,
+            core::NumberingFormat::Decimal => NumberingFormat::Decimal,
+            core::NumberingFormat::DecimalZero => NumberingFormat::DecimalZero,
+            core::NumberingFormat::LowerRoman => NumberingFormat::LowerRoman,
+            core::NumberingFormat::UpperRoman => NumberingFormat::UpperRoman,
+            core::NumberingFormat::LowerLetter => NumberingFormat::LowerLetter,
+            core::NumberingFormat::UpperLetter => NumberingFormat::UpperLetter,
+            core::NumberingFormat::ChineseCounting => NumberingFormat::ChineseCounting,
+            core::NumberingFormat::ChineseCountingThousand => {
+                NumberingFormat::ChineseCountingThousand
+            }
+            core::NumberingFormat::ChineseLegalSimplified => {
+                NumberingFormat::ChineseLegalSimplified
+            }
+            core::NumberingFormat::IdeographTraditional => NumberingFormat::IdeographTraditional,
+            core::NumberingFormat::IdeographEnclosedCircle => {
+                NumberingFormat::IdeographEnclosedCircle
+            }
+            core::NumberingFormat::None => NumberingFormat::None,
+        }
+    }
+
     fn lower_block_content_control(
         control: core::BlockContentControl,
         assets: &mut AssetCatalog,
         symbols: &SymbolCatalog,
+        numberings: &NumberingCatalog,
+        list_scope: &mut ListScope,
         flows: &mut FlowArena,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Block {
         let (properties, blocks, origin) = control.into_parts();
-        let inner_blocks = Self::lower_blocks(blocks, assets, symbols, flows, diagnostics);
+        let inner_blocks = Self::lower_blocks(
+            blocks,
+            assets,
+            symbols,
+            numberings,
+            list_scope,
+            None,
+            flows,
+            diagnostics,
+        );
         let content = flows.register(Flow::new(inner_blocks, origin));
         Block::ContentControl(BlockContentControl::new(
             Self::lower_content_control_properties(properties),
@@ -384,6 +769,7 @@ impl CoreLower {
         textbox: core::Textbox,
         assets: &mut AssetCatalog,
         symbols: &SymbolCatalog,
+        numberings: &NumberingCatalog,
         flows: &mut FlowArena,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Block {
@@ -407,7 +793,17 @@ impl CoreLower {
             blocks,
             textbox_origin,
         ) = textbox.into_parts();
-        let inner_blocks = Self::lower_blocks(blocks, assets, symbols, flows, diagnostics);
+        let mut textbox_lists = ListScope::default();
+        let inner_blocks = Self::lower_blocks(
+            blocks,
+            assets,
+            symbols,
+            numberings,
+            &mut textbox_lists,
+            None,
+            flows,
+            diagnostics,
+        );
         let content = flows.register(Flow::new(inner_blocks, textbox_origin));
         let (x_negative, x_length) = x.into_parts();
         let (y_negative, y_length) = y.into_parts();
@@ -851,11 +1247,30 @@ impl CoreLower {
             match style {
                 core::BorderStyle::None => BorderStyle::None,
                 core::BorderStyle::Single => BorderStyle::Single,
+                core::BorderStyle::Thick => BorderStyle::Thick,
                 core::BorderStyle::Double => BorderStyle::Double,
                 core::BorderStyle::Dotted => BorderStyle::Dotted,
                 core::BorderStyle::Dashed => BorderStyle::Dashed,
-                core::BorderStyle::Thick => BorderStyle::Thick,
+                core::BorderStyle::DotDash => BorderStyle::DotDash,
+                core::BorderStyle::DotDotDash => BorderStyle::DotDotDash,
+                core::BorderStyle::Triple => BorderStyle::Triple,
+                core::BorderStyle::ThinThickSmallGap => BorderStyle::ThinThickSmallGap,
+                core::BorderStyle::ThickThinSmallGap => BorderStyle::ThickThinSmallGap,
+                core::BorderStyle::ThinThickThinSmallGap => BorderStyle::ThinThickThinSmallGap,
+                core::BorderStyle::ThinThickMediumGap => BorderStyle::ThinThickMediumGap,
+                core::BorderStyle::ThickThinMediumGap => BorderStyle::ThickThinMediumGap,
+                core::BorderStyle::ThinThickThinMediumGap => BorderStyle::ThinThickThinMediumGap,
+                core::BorderStyle::ThinThickLargeGap => BorderStyle::ThinThickLargeGap,
+                core::BorderStyle::ThickThinLargeGap => BorderStyle::ThickThinLargeGap,
+                core::BorderStyle::ThinThickThinLargeGap => BorderStyle::ThinThickThinLargeGap,
                 core::BorderStyle::Wave => BorderStyle::Wave,
+                core::BorderStyle::DoubleWave => BorderStyle::DoubleWave,
+                core::BorderStyle::DashSmallGap => BorderStyle::DashSmallGap,
+                core::BorderStyle::DashDotStroked => BorderStyle::DashDotStroked,
+                core::BorderStyle::ThreeDEmboss => BorderStyle::ThreeDEmboss,
+                core::BorderStyle::ThreeDEngrave => BorderStyle::ThreeDEngrave,
+                core::BorderStyle::Outset => BorderStyle::Outset,
+                core::BorderStyle::Inset => BorderStyle::Inset,
             },
             size.map(|value| BorderSize::from_validated(value.value())),
             space.map(|value| BorderSpace::from_validated(value.value())),
@@ -1068,6 +1483,8 @@ impl CoreLower {
         row: core::TableRow,
         assets: &mut AssetCatalog,
         symbols: &SymbolCatalog,
+        numberings: &NumberingCatalog,
+        list_scope: &mut ListScope,
         flows: &mut FlowArena,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> TableRow {
@@ -1079,7 +1496,16 @@ impl CoreLower {
                     let (blocks, row_span, column_span, format, control, origin) =
                         cell.into_parts();
                     TableCell::new(
-                        Self::lower_blocks(blocks, assets, symbols, flows, diagnostics),
+                        Self::lower_blocks(
+                            blocks,
+                            assets,
+                            symbols,
+                            numberings,
+                            list_scope,
+                            None,
+                            flows,
+                            diagnostics,
+                        ),
                         row_span,
                         column_span,
                         Self::lower_table_cell_format(format),
@@ -1264,10 +1690,13 @@ impl CoreLower {
                 },
                 core::Inline::Span {
                     style,
+                    properties,
                     content,
                     origin,
                 } => Inline::Span {
-                    style: CharacterStyleId::from_validated(style.index() as u32),
+                    style: style
+                        .map(|style| CharacterStyleId::from_validated(style.index() as u32)),
+                    properties: Self::lower_character_style_properties(properties),
                     content: Self::lower_inline_sequence(content, symbols, diagnostics),
                     origin,
                 },
@@ -1334,6 +1763,46 @@ impl CoreLower {
                         Self::lower_inline_sequence(content, symbols, diagnostics),
                         origin,
                     ))
+                }
+                core::Inline::Break { kind, origin } => Inline::Break {
+                    kind: match kind {
+                        core::InlineBreakKind::Line { clear } => InlineBreakKind::Line {
+                            clear: clear.map(|value| match value {
+                                core::BreakClear::None => BreakClear::None,
+                                core::BreakClear::Left => BreakClear::Left,
+                                core::BreakClear::Right => BreakClear::Right,
+                                core::BreakClear::All => BreakClear::All,
+                            }),
+                        },
+                        core::InlineBreakKind::Page => InlineBreakKind::Page,
+                        core::InlineBreakKind::Column => InlineBreakKind::Column,
+                    },
+                    origin,
+                },
+                core::Inline::Tab { origin } => Inline::Tab { origin },
+                core::Inline::Link(link) => {
+                    let (target, tooltip, content, origin) = link.into_parts();
+                    let content = Self::lower_inline_sequence(content, symbols, diagnostics);
+                    let tooltip = tooltip.map(|fragment| {
+                        let (text, provenance, origin) = fragment.into_parts();
+                        TextFragment::new(text, provenance, origin)
+                    });
+                    let target = match target {
+                        core::LinkTarget::Url(fragment) => {
+                            let (text, provenance, origin) = fragment.into_parts();
+                            LinkTarget::External(TextFragment::new(text, provenance, origin))
+                        }
+                        core::LinkTarget::Bookmark(name) => {
+                            let (name, name_origin) = name.into_parts();
+                            let Some(id) = symbols.resolve_bookmark(&name) else {
+                                diagnostics
+                                    .push(Diagnostic::undefined_bookmark(&name, name_origin));
+                                continue;
+                            };
+                            LinkTarget::Internal(id)
+                        }
+                    };
+                    Inline::Link(Hyperlink::new(target, tooltip, content, origin))
                 }
             };
             items.push(inline);

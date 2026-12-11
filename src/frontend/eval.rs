@@ -54,6 +54,25 @@ impl ExpressionEngine {
         callables: Option<&CallableCatalog>,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Option<InputType> {
+        self.prepare_with_expected(
+            expression,
+            parameter_types,
+            value_types,
+            callables,
+            None,
+            diagnostics,
+        )
+    }
+
+    pub(super) fn prepare_with_expected(
+        &mut self,
+        expression: &syntax::Expression,
+        parameter_types: &IndexMap<String, InputType>,
+        value_types: &IndexMap<String, InputType>,
+        callables: Option<&CallableCatalog>,
+        expected: Option<&InputType>,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) -> Option<InputType> {
         let origin = expression.origin();
         if let Some(plan) = self.plans.get(&origin) {
             return Some(plan.kind().clone());
@@ -65,6 +84,7 @@ impl ExpressionEngine {
             value_types,
             &self.types,
             callables,
+            expected,
             diagnostics,
         )?;
         if diagnostics.len() != diagnostic_count {
@@ -79,6 +99,15 @@ impl ExpressionEngine {
         &mut self,
         expression: &syntax::Expression,
         environment: &EvalEnvironment<'_>,
+    ) -> Result<InputValue, Diagnostic> {
+        self.evaluate_with_expected(expression, environment, None)
+    }
+
+    pub(super) fn evaluate_with_expected(
+        &mut self,
+        expression: &syntax::Expression,
+        environment: &EvalEnvironment<'_>,
+        expected: Option<&InputType>,
     ) -> Result<InputValue, Diagnostic> {
         let origin = expression.origin();
         if !self.plans.contains_key(&origin) {
@@ -97,11 +126,12 @@ impl ExpressionEngine {
             }
             let mut diagnostics = Vec::new();
             if self
-                .prepare(
+                .prepare_with_expected(
                     expression,
                     &parameter_types,
                     &value_types,
                     environment.callables,
+                    expected,
                     &mut diagnostics,
                 )
                 .is_none()
@@ -380,7 +410,11 @@ impl ExpressionEngine {
                         locals: &locals,
                         callables: caller_environment.callables,
                     };
-                    self.evaluate(default, &default_environment)?
+                    self.evaluate_with_expected(
+                        default,
+                        &default_environment,
+                        Some(&parameter.kind),
+                    )?
                 };
                 if !parameter.kind.accepts(&value) {
                     return Err(Diagnostic::callable_argument_type_mismatch(
@@ -399,7 +433,11 @@ impl ExpressionEngine {
                 locals: &locals,
                 callables: caller_environment.callables,
             };
-            let value = self.evaluate(&function.body, &function_environment)?;
+            let value = self.evaluate_with_expected(
+                &function.body,
+                &function_environment,
+                Some(&function.return_type),
+            )?;
             if !function.return_type.accepts(&value) {
                 return Err(Diagnostic::callable_return_type_mismatch(
                     &function.name,
@@ -433,7 +471,7 @@ pub(super) fn evaluate_call_arguments(
             .as_ref()
             .map_or(parameter.origin, syntax::Expression::origin);
         let value = if let Some(expression) = expression {
-            engine.evaluate(&expression, caller_environment)?
+            engine.evaluate_with_expected(&expression, caller_environment, Some(&parameter.kind))?
         } else {
             let Some(default) = parameter.default.as_ref() else {
                 return Err(Diagnostic::missing_callable_argument(
@@ -448,7 +486,7 @@ pub(super) fn evaluate_call_arguments(
                 locals: &values,
                 callables: caller_environment.callables,
             };
-            engine.evaluate(default, &default_environment)?
+            engine.evaluate_with_expected(default, &default_environment, Some(&parameter.kind))?
         };
         if !parameter.kind.accepts(&value) {
             return Err(Diagnostic::callable_argument_type_mismatch(
@@ -490,6 +528,9 @@ fn expression_has_free_name(
         }
         for arm in match_expression.arms() {
             let binding = arm.pattern().and_then(|pattern| {
+                if pattern.dot_variant().is_some() || pattern.qualified_variant().is_some() {
+                    return None;
+                }
                 let identifiers = pattern.identifiers();
                 (identifiers.len() == 1).then(|| identifiers[0].text().to_owned())
             });
@@ -603,6 +644,9 @@ fn expression_references_runtime_with(
         }
         for arm in match_expression.arms() {
             let binding = arm.pattern().and_then(|pattern| {
+                if pattern.dot_variant().is_some() || pattern.qualified_variant().is_some() {
+                    return None;
+                }
                 let identifiers = pattern.identifiers();
                 (identifiers.len() == 1).then(|| identifiers[0].text().to_owned())
             });
@@ -875,6 +919,11 @@ fn apply_binary(
                     left.checked_cmp(right)
                         .ok_or_else(|| Diagnostic::expression_overflow(origin))?
                         == Ordering::Equal
+                }
+                (InputValue::Enum(left), InputValue::Enum(right))
+                    if left.type_name() == right.type_name() =>
+                {
+                    left.variant() == right.variant()
                 }
                 _ => {
                     return Err(Diagnostic::invalid_expression_type(

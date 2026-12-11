@@ -2,8 +2,23 @@ use crate::source::{ParagraphSyntaxOrigin, SourceSpan};
 
 use super::{
     NoteReference, NumberingReference, ParagraphStyleReference, RangeMarker, SectionProperties,
-    Text, WordBaselinePosition, WordCharacterStyleId, WordField, WordParagraphFormat,
+    Text, WordCharacterStyleId, WordCharacterStyleProperties, WordField, WordParagraphFormat,
 };
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum WordBreakClear {
+    None,
+    Left,
+    Right,
+    All,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum WordBreak {
+    TextWrapping(Option<WordBreakClear>),
+    Page,
+    Column,
+}
 
 /// A validated WordprocessingML text run.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -12,6 +27,8 @@ pub struct Run {
     properties: RunProperties,
     field: Option<WordField>,
     note_reference: Option<NoteReference>,
+    line_break: Option<WordBreak>,
+    tab: bool,
     origin: Option<SourceSpan>,
 }
 
@@ -23,6 +40,8 @@ impl Run {
             properties: RunProperties::new(),
             field: None,
             note_reference: None,
+            line_break: None,
+            tab: false,
             origin: None,
         }
     }
@@ -34,6 +53,8 @@ impl Run {
             origin,
             field: None,
             note_reference: None,
+            line_break: None,
+            tab: false,
         }
     }
 
@@ -43,6 +64,8 @@ impl Run {
             properties: RunProperties::new(),
             field: Some(field),
             note_reference: None,
+            line_break: None,
+            tab: false,
             origin,
         }
     }
@@ -56,6 +79,32 @@ impl Run {
             properties: RunProperties::new(),
             field: None,
             note_reference: Some(reference),
+            line_break: None,
+            tab: false,
+            origin,
+        }
+    }
+
+    pub(crate) const fn from_break(line_break: WordBreak, origin: Option<SourceSpan>) -> Self {
+        Self {
+            text: Text::empty(),
+            properties: RunProperties::new(),
+            field: None,
+            note_reference: None,
+            line_break: Some(line_break),
+            tab: false,
+            origin,
+        }
+    }
+
+    pub(crate) const fn from_tab(origin: Option<SourceSpan>) -> Self {
+        Self {
+            text: Text::empty(),
+            properties: RunProperties::new(),
+            field: None,
+            note_reference: None,
+            line_break: None,
+            tab: true,
             origin,
         }
     }
@@ -63,49 +112,52 @@ impl Run {
     /// Enables bold formatting for this run.
     #[must_use]
     pub const fn with_bold(mut self) -> Self {
-        self.properties.bold = true;
+        self.properties.direct.set_bold();
         self
     }
 
     /// Enables italic formatting for this run.
     #[must_use]
     pub const fn with_italic(mut self) -> Self {
-        self.properties.italic = true;
+        self.properties.direct.set_italic();
         self
     }
 
     /// Enables single underline formatting for this run.
     #[must_use]
     pub const fn with_underline(mut self) -> Self {
-        self.properties.underline = true;
+        self.properties.direct.set_underline();
         self
     }
 
     /// Raises this run above the normal baseline.
     #[must_use]
     pub const fn with_superscript(mut self) -> Self {
-        self.properties.baseline = Some(WordBaselinePosition::Superscript);
+        self.properties.direct.set_superscript();
         self
     }
 
     /// Lowers this run below the normal baseline.
     #[must_use]
     pub const fn with_subscript(mut self) -> Self {
-        self.properties.baseline = Some(WordBaselinePosition::Subscript);
+        self.properties.direct.set_subscript();
         self
     }
 
     /// Enables single strikethrough formatting for this run.
     #[must_use]
     pub const fn with_strikethrough(mut self) -> Self {
-        self.properties.strikethrough = true;
+        self.properties.direct.set_strikethrough();
         self
     }
 
-    /// Applies a character style to this run.
-    #[must_use]
-    pub(crate) const fn with_character_style(mut self, style: WordCharacterStyleId) -> Self {
-        self.properties.character_style = Some(style);
+    pub(crate) fn with_formatting(
+        mut self,
+        character_style: Option<WordCharacterStyleId>,
+        direct: WordCharacterStyleProperties,
+    ) -> Self {
+        self.properties.character_style = character_style;
+        self.properties.direct = direct;
         self
     }
 
@@ -116,43 +168,41 @@ impl Run {
 
     /// Returns whether bold formatting is enabled.
     pub const fn is_bold(&self) -> bool {
-        self.properties.bold
+        self.properties.direct.is_bold()
     }
 
     /// Returns whether italic formatting is enabled.
     pub const fn is_italic(&self) -> bool {
-        self.properties.italic
+        self.properties.direct.is_italic()
     }
 
     /// Returns whether single underline formatting is enabled.
     pub const fn is_underlined(&self) -> bool {
-        self.properties.underline
+        self.properties.direct.is_underlined()
     }
 
     /// Returns whether this run is superscript.
     pub const fn is_superscript(&self) -> bool {
-        matches!(
-            self.properties.baseline,
-            Some(WordBaselinePosition::Superscript)
-        )
+        self.properties.direct.is_superscript()
     }
 
     /// Returns whether this run is subscript.
     pub const fn is_subscript(&self) -> bool {
-        matches!(
-            self.properties.baseline,
-            Some(WordBaselinePosition::Subscript)
-        )
+        self.properties.direct.is_subscript()
     }
 
     /// Returns whether single strikethrough formatting is enabled.
     pub const fn is_strikethrough(&self) -> bool {
-        self.properties.strikethrough
+        self.properties.direct.is_strikethrough()
     }
 
     /// Returns the character style applied to this run.
     pub(crate) const fn character_style(&self) -> Option<WordCharacterStyleId> {
         self.properties.character_style
+    }
+
+    pub(crate) const fn direct_properties(&self) -> &WordCharacterStyleProperties {
+        &self.properties.direct
     }
 
     /// Returns the originating DSL range for compiler-generated runs.
@@ -165,26 +215,24 @@ impl Run {
     pub(crate) const fn note_reference(&self) -> Option<NoteReference> {
         self.note_reference
     }
+    pub(crate) const fn line_break(&self) -> Option<WordBreak> {
+        self.line_break
+    }
+    pub(crate) const fn is_tab(&self) -> bool {
+        self.tab
+    }
 }
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
 struct RunProperties {
-    bold: bool,
-    italic: bool,
-    underline: bool,
-    baseline: Option<WordBaselinePosition>,
-    strikethrough: bool,
+    direct: WordCharacterStyleProperties,
     character_style: Option<WordCharacterStyleId>,
 }
 
 impl RunProperties {
     const fn new() -> Self {
         Self {
-            bold: false,
-            italic: false,
-            underline: false,
-            baseline: None,
-            strikethrough: false,
+            direct: WordCharacterStyleProperties::empty(),
             character_style: None,
         }
     }

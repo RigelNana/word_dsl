@@ -24,6 +24,7 @@ enum Event {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum BodyContext {
     Document,
+    List,
     Table,
     TableRow,
 }
@@ -43,9 +44,11 @@ enum MarkupLine {
     OrderedListItem,
     List,
     Table,
+    TableHeader,
     Image,
     Textbox,
     Toc,
+    Break,
     Item,
     ContentControl,
     Row,
@@ -54,7 +57,7 @@ enum MarkupLine {
     For,
     Match,
     Call,
-    CloseDocument,
+    CloseBlock,
     Other,
     End,
 }
@@ -118,35 +121,11 @@ impl<'source, 'tokens> Parser<'source, 'tokens> {
     pub(super) fn parse(mut self) -> Parsed {
         self.start(SyntaxKind::Root);
         self.eat_root_layout();
-        while matches!(
-            self.current_kind(),
-            Some(
-                SyntaxKind::MetadataKeyword
-                    | SyntaxKind::ThemeKeyword
-                    | SyntaxKind::StyleKeyword
-                    | SyntaxKind::DataStoreKeyword
-                    | SyntaxKind::ParamsKeyword
-                    | SyntaxKind::EnumKeyword
-                    | SyntaxKind::LetKeyword
-                    | SyntaxKind::FnKeyword
-                    | SyntaxKind::ComponentKeyword
-            )
-        ) {
-            match self.current_kind() {
-                Some(SyntaxKind::MetadataKeyword) => self.parse_metadata(),
-                Some(SyntaxKind::ThemeKeyword) => self.parse_theme(),
-                Some(SyntaxKind::StyleKeyword) => self.parse_style(),
-                Some(SyntaxKind::DataStoreKeyword) => self.parse_data_store(),
-                Some(SyntaxKind::ParamsKeyword) => self.parse_params(),
-                Some(SyntaxKind::EnumKeyword) => self.parse_enum_declaration(),
-                Some(SyntaxKind::LetKeyword) => self.parse_let(),
-                Some(SyntaxKind::FnKeyword) => self.parse_function_declaration(),
-                Some(SyntaxKind::ComponentKeyword) => self.parse_component_declaration(),
-                _ => unreachable!("declaration loop only accepts declaration keywords"),
-            }
+        if self.at(SyntaxKind::PreambleFence) {
+            self.parse_preamble();
             self.eat_root_layout();
         }
-        if self.at(SyntaxKind::DocumentKeyword) {
+        if self.at_directive_name(self.position, "document") {
             self.parse_explicit_document();
             self.eat_root_layout();
             while !self.at_end() {
@@ -184,42 +163,214 @@ impl<'source, 'tokens> Parser<'source, 'tokens> {
     fn markup_line(&self) -> MarkupLine {
         let position = self.position_after_horizontal_whitespace();
         match self.tokens.get(position).copied().map(Token::kind) {
-            Some(SyntaxKind::ProseText | SyntaxKind::Asterisk | SyntaxKind::InterpolationStart) => {
-                MarkupLine::Prose
-            }
             Some(SyntaxKind::Escape) => MarkupLine::EscapedProse,
             Some(SyntaxKind::LineComment) => MarkupLine::Comment,
-            Some(SyntaxKind::Newline) | None if position > self.position => MarkupLine::Blank,
             Some(SyntaxKind::Newline) => MarkupLine::Blank,
-            Some(SyntaxKind::ParagraphKeyword) => MarkupLine::Paragraph,
-            Some(SyntaxKind::SectionKeyword) => MarkupLine::Section,
-            Some(SyntaxKind::HeaderKeyword) => MarkupLine::Header,
-            Some(SyntaxKind::FooterKeyword) => MarkupLine::Footer,
-            Some(SyntaxKind::HeadingMarker | SyntaxKind::HeadingKeyword) => MarkupLine::Heading,
-            Some(SyntaxKind::UnorderedListMarker) => MarkupLine::UnorderedListItem,
-            Some(SyntaxKind::IntegerLiteral) => MarkupLine::OrderedListItem,
-            Some(SyntaxKind::ListKeyword) => MarkupLine::List,
-            Some(SyntaxKind::ItemKeyword) => MarkupLine::Item,
-            Some(SyntaxKind::IfKeyword) => MarkupLine::If,
-            Some(SyntaxKind::ForKeyword) => MarkupLine::For,
-            Some(SyntaxKind::MatchKeyword) => MarkupLine::Match,
-            Some(SyntaxKind::ContentControlKeyword) => MarkupLine::ContentControl,
-            Some(SyntaxKind::TableKeyword) => MarkupLine::Table,
-            Some(SyntaxKind::ImageKeyword) => MarkupLine::Image,
-            Some(SyntaxKind::TextboxKeyword) => MarkupLine::Textbox,
-            Some(SyntaxKind::RowKeyword) => MarkupLine::Row,
-            Some(SyntaxKind::CellKeyword) => MarkupLine::Cell,
-            Some(SyntaxKind::Identifier) if self.is_word_toc_line(position) => MarkupLine::Toc,
-            Some(SyntaxKind::Identifier)
-                if self.kind_after_expression_layout(position + 1)
-                    == Some(SyntaxKind::LeftParen) =>
-            {
-                MarkupLine::Call
-            }
-            Some(SyntaxKind::RightBrace) => MarkupLine::CloseDocument,
+            None if position > self.position => MarkupLine::Blank,
             None => MarkupLine::End,
+            Some(SyntaxKind::RightBrace) => MarkupLine::CloseBlock,
+            Some(SyntaxKind::HeadingMarker) => MarkupLine::Heading,
+            Some(SyntaxKind::UnorderedListMarker) => MarkupLine::UnorderedListItem,
+            Some(SyntaxKind::IntegerLiteral) if self.is_ordered_list_marker_at(position) => {
+                MarkupLine::OrderedListItem
+            }
+            Some(SyntaxKind::At) => self.classify_at_line(position),
+            Some(
+                SyntaxKind::ProseText
+                | SyntaxKind::Text
+                | SyntaxKind::Asterisk
+                | SyntaxKind::Underscore
+                | SyntaxKind::Caret
+                | SyntaxKind::Tilde,
+            ) => MarkupLine::Prose,
             Some(_) => MarkupLine::Other,
         }
+    }
+
+    fn classify_at_line(&self, at_pos: usize) -> MarkupLine {
+        let Some(next) = self.tokens.get(at_pos + 1).copied() else {
+            return MarkupLine::Other;
+        };
+        match next.kind() {
+            SyntaxKind::LeftBrace => MarkupLine::Prose,
+            SyntaxKind::IfKeyword => MarkupLine::If,
+            SyntaxKind::ForKeyword => MarkupLine::For,
+            SyntaxKind::MatchKeyword => MarkupLine::Match,
+            SyntaxKind::ElseKeyword => MarkupLine::Other,
+            SyntaxKind::Identifier => {
+                let name = next.text(self.source);
+                if let Some(second) = self.dotted_second_identifier(at_pos + 1) {
+                    return match (name, second.text(self.source)) {
+                        ("word", "toc") => MarkupLine::Toc,
+                        ("word", _) => MarkupLine::Prose,
+                        ("sdt", _) => {
+                            if self.sdt_uses_block_body(at_pos + 4) {
+                                MarkupLine::ContentControl
+                            } else {
+                                MarkupLine::Prose
+                            }
+                        }
+                        _ => MarkupLine::Prose,
+                    };
+                }
+                match name {
+                    "section" => MarkupLine::Section,
+                    "header" => MarkupLine::Header,
+                    "footer" => MarkupLine::Footer,
+                    "p" => MarkupLine::Paragraph,
+                    "heading" => MarkupLine::Heading,
+                    "list" => MarkupLine::List,
+                    "item" => MarkupLine::Item,
+                    "table" => MarkupLine::Table,
+                    "thead" => MarkupLine::TableHeader,
+                    "row" => MarkupLine::Row,
+                    "cell" => MarkupLine::Cell,
+                    "image" => MarkupLine::Image,
+                    "textbox" => MarkupLine::Textbox,
+                    "span" | "bookmark" | "comment" | "ins" | "del" | "footnote" | "endnote"
+                    | "br" | "tab" | "link" => MarkupLine::Prose,
+                    "page_break" | "column_break" => {
+                        if self.is_standalone_break(at_pos + 1) {
+                            MarkupLine::Break
+                        } else {
+                            MarkupLine::Prose
+                        }
+                    }
+                    "document" => MarkupLine::Other,
+                    _ if self.is_standalone_block_call(at_pos + 1) => MarkupLine::Call,
+                    _ => MarkupLine::Prose,
+                }
+            }
+            _ => MarkupLine::Other,
+        }
+    }
+
+    fn is_ordered_list_marker_at(&self, position: usize) -> bool {
+        matches!(
+            self.tokens.get(position..position + 3),
+            Some([num, dot, ws])
+                if num.kind() == SyntaxKind::IntegerLiteral
+                    && dot.kind() == SyntaxKind::Dot
+                    && ws.kind() == SyntaxKind::Whitespace
+        )
+    }
+
+    fn sdt_uses_block_body(&self, after_kind_pos: usize) -> bool {
+        let mut cursor = after_kind_pos;
+        while self.tokens.get(cursor).map(|t| t.kind()) == Some(SyntaxKind::Whitespace) {
+            cursor += 1;
+        }
+        if self.tokens.get(cursor).map(|t| t.kind()) == Some(SyntaxKind::LeftParen) {
+            cursor = self.skip_balanced_parens(cursor);
+        }
+        while self
+            .tokens
+            .get(cursor)
+            .map(|t| t.kind())
+            .is_some_and(Self::is_root_layout)
+        {
+            cursor += 1;
+        }
+        self.tokens.get(cursor).map(|t| t.kind()) == Some(SyntaxKind::LeftBrace)
+    }
+
+    fn is_standalone_break(&self, ident_pos: usize) -> bool {
+        let mut cursor = ident_pos + 1;
+        if self.tokens.get(cursor).map(|t| t.kind()) == Some(SyntaxKind::LeftParen) {
+            cursor = self.skip_balanced_parens(cursor);
+        }
+        while self.tokens.get(cursor).map(|t| t.kind()) == Some(SyntaxKind::Whitespace) {
+            cursor += 1;
+        }
+        matches!(
+            self.tokens.get(cursor).map(|t| t.kind()),
+            None | Some(SyntaxKind::Newline | SyntaxKind::LineComment | SyntaxKind::RightBrace)
+        )
+    }
+
+    fn is_standalone_block_call(&self, ident_pos: usize) -> bool {
+        if self.tokens.get(ident_pos + 1).map(|t| t.kind()) != Some(SyntaxKind::LeftParen) {
+            return false;
+        }
+        let mut cursor = self.skip_balanced_parens(ident_pos + 1);
+        while self.tokens.get(cursor).map(|t| t.kind()) == Some(SyntaxKind::Whitespace) {
+            cursor += 1;
+        }
+        matches!(
+            self.tokens.get(cursor).map(|t| t.kind()),
+            None | Some(SyntaxKind::Newline | SyntaxKind::LineComment | SyntaxKind::RightBrace)
+        )
+    }
+
+    fn skip_balanced_parens(&self, start_lparen: usize) -> usize {
+        let mut depth = 0_u32;
+        let mut cursor = start_lparen;
+        while let Some(token) = self.tokens.get(cursor) {
+            match token.kind() {
+                SyntaxKind::LeftParen => depth += 1,
+                SyntaxKind::RightParen => {
+                    depth = depth.saturating_sub(1);
+                    if depth == 0 {
+                        return cursor + 1;
+                    }
+                }
+                _ => {}
+            }
+            cursor += 1;
+        }
+        cursor
+    }
+
+    pub(super) fn dotted_second_identifier(&self, first_ident_pos: usize) -> Option<Token> {
+        let dot = self.tokens.get(first_ident_pos + 1)?;
+        let second = self.tokens.get(first_ident_pos + 2)?;
+        (dot.kind() == SyntaxKind::Dot && second.kind() == SyntaxKind::Identifier)
+            .then_some(*second)
+    }
+
+    pub(super) fn at_directive_name(&self, pos: usize, expected: &str) -> bool {
+        matches!(
+            self.tokens.get(pos..pos + 2),
+            Some([at, ident])
+                if at.kind() == SyntaxKind::At
+                    && ident.kind() == SyntaxKind::Identifier
+                    && ident.text(self.source) == expected
+        )
+    }
+
+    pub(super) fn at_identifier_text(&self, expected: &str) -> bool {
+        self.tokens.get(self.position).is_some_and(|token| {
+            token.kind() == SyntaxKind::Identifier && token.text(self.source) == expected
+        })
+    }
+
+    pub(super) fn at_variant_name(&self) -> bool {
+        self.current_kind().is_some_and(Self::is_variant_name_kind)
+    }
+
+    pub(super) fn expect_variant_name(&mut self) -> bool {
+        if self.at_variant_name() {
+            self.bump();
+            true
+        } else {
+            self.expected(SyntaxKind::Identifier);
+            false
+        }
+    }
+
+    pub(super) const fn is_variant_name_kind(kind: SyntaxKind) -> bool {
+        matches!(
+            kind,
+            SyntaxKind::Identifier
+                | SyntaxKind::NoneKeyword
+                | SyntaxKind::IfKeyword
+                | SyntaxKind::ElseKeyword
+                | SyntaxKind::ForKeyword
+                | SyntaxKind::InKeyword
+                | SyntaxKind::MatchKeyword
+                | SyntaxKind::BlocksKeyword
+                | SyntaxKind::InlineKeyword
+        )
     }
 
     fn consume_layout_line(&mut self) {
@@ -249,6 +400,21 @@ impl<'source, 'tokens> Parser<'source, 'tokens> {
             self.bump();
         }
     }
+
+    fn eat_expression_layout_tracking_newline(&mut self) -> bool {
+        let mut saw_newline = false;
+        while let Some(kind) = self
+            .current_kind()
+            .filter(|kind| Self::is_root_layout(*kind))
+        {
+            if kind == SyntaxKind::Newline {
+                saw_newline = true;
+            }
+            self.bump();
+        }
+        saw_newline
+    }
+
     fn kind_after_expression_layout(&self, mut position: usize) -> Option<SyntaxKind> {
         while self
             .tokens
@@ -262,25 +428,33 @@ impl<'source, 'tokens> Parser<'source, 'tokens> {
         self.tokens.get(position).copied().map(Token::kind)
     }
 
-    fn is_word_toc_line(&self, position: usize) -> bool {
-        let tokens = &self.tokens[position..];
-        matches!(
-            tokens,
-            [namespace, dot, method, ..]
-                if namespace.kind() == SyntaxKind::Identifier
-                    && namespace.text(self.source) == "word"
-                    && dot.kind() == SyntaxKind::Dot
-                    && method.kind() == SyntaxKind::Identifier
-                    && method.text(self.source) == "toc"
-        )
-    }
-
     fn position_after_horizontal_whitespace(&self) -> usize {
         let mut position = self.position;
         while self.tokens.get(position).copied().map(Token::kind) == Some(SyntaxKind::Whitespace) {
             position += 1;
         }
         position
+    }
+
+    fn leading_indent_columns(&self) -> usize {
+        let mut columns = 0;
+        let mut position = self.position;
+        while let Some(token) = self
+            .tokens
+            .get(position)
+            .copied()
+            .filter(|token| token.kind() == SyntaxKind::Whitespace)
+        {
+            for ch in token.text(self.source).chars() {
+                if ch == '\t' {
+                    columns = (columns / 4 + 1) * 4;
+                } else {
+                    columns += 1;
+                }
+            }
+            position += 1;
+        }
+        columns
     }
 
     const fn is_root_layout(kind: SyntaxKind) -> bool {

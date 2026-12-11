@@ -2,8 +2,8 @@ use super::*;
 #[test]
 fn page_count_and_toc_fields_emit_deterministic_schema_valid_parts() -> Result<(), Box<dyn Error>> {
     let source = concat!(
-        "paragraph [第 {{ word.page_number() }} 页，共 {{ word.page_count() }} 页]\n",
-        "word.toc(\n",
+        "@p [第 @word.page() 页，共 @word.pages() 页]\n",
+        "@word.toc(\n",
         "  levels: 1..=3,\n",
         "  include_page_numbers: true,\n",
         "  hyperlinks: true,\n",
@@ -62,7 +62,7 @@ fn page_count_and_toc_fields_emit_deterministic_schema_valid_parts() -> Result<(
 
     let no_links = compiler
         .build(
-            "word.toc(levels: 2..=4, include_page_numbers: false, hyperlinks: false)\n",
+            "@word.toc(levels: 2..=4, include_page_numbers: false, hyperlinks: false)\n",
             Cursor::new(Vec::new()),
         )?
         .into_output()
@@ -85,39 +85,39 @@ fn page_count_and_toc_fields_emit_deterministic_schema_valid_parts() -> Result<(
 fn invalid_fields_report_specific_diagnostics_without_writing() -> Result<(), Box<dyn Error>> {
     let cases = [
         (
-            "word.toc(include_page_numbers: true, hyperlinks: true)\n",
+            "@word.toc(include_page_numbers: true, hyperlinks: true)\n",
             DiagnosticCode::MissingFieldArgument,
         ),
         (
-            "word.toc(levels: 1..=3, levels: 2..=4, include_page_numbers: true, hyperlinks: true)\n",
+            "@word.toc(levels: 1..=3, levels: 2..=4, include_page_numbers: true, hyperlinks: true)\n",
             DiagnosticCode::DuplicateFieldArgument,
         ),
         (
-            "word.toc(levels: 1..=3, include_page_numbers: true, hyperlinks: true, leader: dots)\n",
+            "@word.toc(levels: 1..=3, include_page_numbers: true, hyperlinks: true, leader: .dots)\n",
             DiagnosticCode::UnsupportedFieldArgument,
         ),
         (
-            "word.toc(levels: 0..=3, include_page_numbers: true, hyperlinks: true)\n",
+            "@word.toc(levels: 0..=3, include_page_numbers: true, hyperlinks: true)\n",
             DiagnosticCode::InvalidFieldArgument,
         ),
         (
-            "word.toc(levels: 3..=1, include_page_numbers: true, hyperlinks: true)\n",
+            "@word.toc(levels: 3..=1, include_page_numbers: true, hyperlinks: true)\n",
             DiagnosticCode::InvalidFieldArgument,
         ),
         (
-            "word.toc(levels: 1..=10, include_page_numbers: true, hyperlinks: true)\n",
+            "@word.toc(levels: 1..=10, include_page_numbers: true, hyperlinks: true)\n",
             DiagnosticCode::InvalidFieldArgument,
         ),
         (
-            "word.toc(levels: 1..=3, include_page_numbers: yes, hyperlinks: true)\n",
+            "@word.toc(levels: 1..=3, include_page_numbers: yes, hyperlinks: true)\n",
             DiagnosticCode::InvalidFieldArgument,
         ),
         (
-            "paragraph [{{ word.section_pages() }}]\n",
+            "@p [@word.section_pages()]\n",
             DiagnosticCode::UnsupportedFieldCall,
         ),
         (
-            "paragraph [{{ word.page_number(format: decimal) }}]\n",
+            "@p [@word.page(format: .decimal)]\n",
             DiagnosticCode::UnsupportedFieldArgument,
         ),
     ];

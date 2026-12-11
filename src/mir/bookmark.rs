@@ -42,6 +42,28 @@ impl BookmarkCatalog {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) enum HyperlinkTarget {
+    External(super::PropertyText),
+    Internal(MirBookmarkId),
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct WordHyperlink {
+    target: HyperlinkTarget,
+    tooltip: Option<super::PropertyText>,
+}
+
+impl WordHyperlink {
+    pub(crate) const fn new(target: HyperlinkTarget, tooltip: Option<super::PropertyText>) -> Self {
+        Self { target, tooltip }
+    }
+
+    pub(crate) fn into_parts(self) -> (HyperlinkTarget, Option<super::PropertyText>) {
+        (self.target, self.tooltip)
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum RangeEventKind {
     BookmarkStart(MirBookmarkId),
     BookmarkEnd(MirBookmarkId),
@@ -51,6 +73,8 @@ pub(crate) enum RangeEventKind {
     RevisionEnd(super::MirRevisionId),
     ContentControlStart(Box<super::WordContentControlProperties>),
     ContentControlEnd(super::WordContentControlId),
+    HyperlinkStart(Box<WordHyperlink>),
+    HyperlinkEnd,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -150,6 +174,26 @@ impl RangeEvent {
         Self {
             run_boundary,
             kind: RangeEventKind::ContentControlEnd(id),
+            origin,
+        }
+    }
+
+    pub(crate) fn hyperlink_start(
+        run_boundary: usize,
+        hyperlink: WordHyperlink,
+        origin: SourceSpan,
+    ) -> Self {
+        Self {
+            run_boundary,
+            kind: RangeEventKind::HyperlinkStart(Box::new(hyperlink)),
+            origin,
+        }
+    }
+
+    pub(crate) const fn hyperlink_end(run_boundary: usize, origin: SourceSpan) -> Self {
+        Self {
+            run_boundary,
+            kind: RangeEventKind::HyperlinkEnd,
             origin,
         }
     }

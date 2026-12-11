@@ -327,22 +327,21 @@ impl SurfaceDesugar {
         reporter: DiagnosticReporter,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Option<ParagraphAlignment> {
-        let alignment = (!expression.is_negative())
-            .then(|| expression.scalar_token())
-            .flatten()
-            .filter(|token| token.kind() == syntax::SyntaxKind::Identifier)
-            .and_then(|token| match token.text() {
-                "left" => Some(ParagraphAlignment::Left),
-                "center" => Some(ParagraphAlignment::Center),
-                "right" => Some(ParagraphAlignment::Right),
-                "justified" => Some(ParagraphAlignment::Justified),
-                "distributed" => Some(ParagraphAlignment::Distributed),
-                _ => None,
-            });
+        let alignment =
+            Self::dot_variant_text(&expression)
+                .as_deref()
+                .and_then(|value| match value {
+                    "left" => Some(ParagraphAlignment::Left),
+                    "center" => Some(ParagraphAlignment::Center),
+                    "right" => Some(ParagraphAlignment::Right),
+                    "justified" => Some(ParagraphAlignment::Justified),
+                    "distributed" => Some(ParagraphAlignment::Distributed),
+                    _ => None,
+                });
         if alignment.is_none() {
             diagnostics.push(reporter.invalid(
                 "alignment",
-                "`left`, `center`, `right`, `justified`, or `distributed`",
+                "`.left`, `.center`, `.right`, `.justified`, or `.distributed`",
                 expression.origin(),
             ));
         }
@@ -354,14 +353,18 @@ impl SurfaceDesugar {
         reporter: DiagnosticReporter,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Option<ParagraphDirection> {
-        let identifier = Self::paragraph_identifier(&expression);
-        let direction = identifier.as_deref().and_then(|value| match value {
+        let variant = Self::dot_variant_text(&expression);
+        let direction = variant.as_deref().and_then(|value| match value {
             "ltr" => Some(ParagraphDirection::Ltr),
             "rtl" => Some(ParagraphDirection::Rtl),
             _ => None,
         });
         if direction.is_none() {
-            diagnostics.push(reporter.invalid("direction", "`ltr` or `rtl`", expression.origin()));
+            diagnostics.push(reporter.invalid(
+                "direction",
+                "`.ltr` or `.rtl`",
+                expression.origin(),
+            ));
         }
         direction
     }
@@ -371,25 +374,21 @@ impl SurfaceDesugar {
         reporter: DiagnosticReporter,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Option<ParagraphOutlineLevel> {
-        let outline_level = (!expression.is_negative())
-            .then(|| expression.scalar_token())
-            .flatten()
-            .and_then(|token| match token.kind() {
-                syntax::SyntaxKind::Identifier if token.text() == "body" => {
-                    Some(ParagraphOutlineLevel::Body)
-                }
-                syntax::SyntaxKind::IntegerLiteral => token
-                    .text()
-                    .parse::<u8>()
-                    .ok()
-                    .filter(|level| (1..=9).contains(level))
-                    .map(ParagraphOutlineLevel::Level),
-                _ => None,
-            });
+        let outline_level = if let Some(variant) = expression.dot_variant() {
+            (variant.text() == "body").then_some(ParagraphOutlineLevel::Body)
+        } else {
+            (!expression.is_negative())
+                .then(|| expression.scalar_token())
+                .flatten()
+                .filter(|token| token.kind() == syntax::SyntaxKind::IntegerLiteral)
+                .and_then(|token| token.text().parse::<u8>().ok())
+                .filter(|level| (1..=9).contains(level))
+                .map(ParagraphOutlineLevel::Level)
+        };
         if outline_level.is_none() {
             diagnostics.push(reporter.invalid(
                 "outline_level",
-                "`body` or an integer from 1 through 9",
+                "`.body` or an integer from 1 through 9",
                 expression.origin(),
             ));
         }
@@ -401,8 +400,8 @@ impl SurfaceDesugar {
         reporter: DiagnosticReporter,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Option<ParagraphLineNumbering> {
-        let identifier = Self::paragraph_identifier(&expression);
-        let line_numbering = identifier.as_deref().and_then(|value| match value {
+        let variant = Self::dot_variant_text(&expression);
+        let line_numbering = variant.as_deref().and_then(|value| match value {
             "include" => Some(ParagraphLineNumbering::Include),
             "suppress" => Some(ParagraphLineNumbering::Suppress),
             _ => None,
@@ -410,7 +409,7 @@ impl SurfaceDesugar {
         if line_numbering.is_none() {
             diagnostics.push(reporter.invalid(
                 "line_numbering",
-                "`include` or `suppress`",
+                "`.include` or `.suppress`",
                 expression.origin(),
             ));
         }
@@ -422,8 +421,8 @@ impl SurfaceDesugar {
         reporter: DiagnosticReporter,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Option<HyphenationMode> {
-        let identifier = Self::paragraph_identifier(&expression);
-        let hyphenation = identifier.as_deref().and_then(|value| match value {
+        let variant = Self::dot_variant_text(&expression);
+        let hyphenation = variant.as_deref().and_then(|value| match value {
             "auto" => Some(HyphenationMode::Auto),
             "none" => Some(HyphenationMode::None),
             _ => None,
@@ -431,7 +430,7 @@ impl SurfaceDesugar {
         if hyphenation.is_none() {
             diagnostics.push(reporter.invalid(
                 "hyphenation",
-                "`auto` or `none`",
+                "`.auto` or `.none`",
                 expression.origin(),
             ));
         }
@@ -443,8 +442,8 @@ impl SurfaceDesugar {
         reporter: DiagnosticReporter,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Option<TextAlignment> {
-        let identifier = Self::paragraph_identifier(&expression);
-        let text_alignment = identifier.as_deref().and_then(|value| match value {
+        let variant = Self::dot_variant_text(&expression);
+        let text_alignment = variant.as_deref().and_then(|value| match value {
             "auto" => Some(TextAlignment::Auto),
             "top" => Some(TextAlignment::Top),
             "center" => Some(TextAlignment::Center),
@@ -455,7 +454,7 @@ impl SurfaceDesugar {
         if text_alignment.is_none() {
             diagnostics.push(reporter.invalid(
                 "text_alignment",
-                "`auto`, `top`, `center`, `baseline`, or `bottom`",
+                "`.auto`, `.top`, `.center`, `.baseline`, or `.bottom`",
                 expression.origin(),
             ));
         }
@@ -467,8 +466,8 @@ impl SurfaceDesugar {
         reporter: DiagnosticReporter,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Option<ParagraphTextDirection> {
-        let identifier = Self::paragraph_identifier(&expression);
-        let text_direction = identifier.as_deref().and_then(|value| match value {
+        let variant = Self::dot_variant_text(&expression);
+        let text_direction = variant.as_deref().and_then(|value| match value {
             "horizontal" => Some(ParagraphTextDirection::Horizontal),
             "vertical" => Some(ParagraphTextDirection::Vertical),
             "bottom_to_top" => Some(ParagraphTextDirection::BottomToTop),
@@ -482,7 +481,7 @@ impl SurfaceDesugar {
         if text_direction.is_none() {
             diagnostics.push(reporter.invalid(
                 "text_direction",
-                "`horizontal`, `vertical`, `bottom_to_top`, `horizontal_rotated`, `vertical_rotated`, or `vertical_left_to_right_rotated`",
+                "`.horizontal`, `.vertical`, `.bottom_to_top`, `.horizontal_rotated`, `.vertical_rotated`, or `.vertical_left_to_right_rotated`",
                 expression.origin(),
             ));
         }
@@ -498,7 +497,7 @@ impl SurfaceDesugar {
         let Some(record) = expression.record() else {
             diagnostics.push(reporter.invalid(
                 "indentation",
-                "`(start: <length>, start_chars: <decimal>, end: <length>, end_chars: <decimal>, first_line: <length>, first_line_chars: <decimal>, hanging: <length>, hanging_chars: <decimal>)` or a subset",
+                "`{ start: <length>, start_chars: <decimal>, end: <length>, end_chars: <decimal>, first_line: <length>, first_line_chars: <decimal>, hanging: <length>, hanging_chars: <decimal> }` or a subset",
                 origin,
             ));
             return ParagraphIndentation::default();
@@ -659,7 +658,7 @@ impl SurfaceDesugar {
         let Some(record) = expression.record() else {
             diagnostics.push(reporter.invalid(
                 "spacing",
-                "`(before: <length>, after: <length>, line: (<rule>: <value>))` or a subset",
+                "`{ before: <length>, after: <length>, line: { <rule>: <value> } }` or a subset",
                 origin,
             ));
             return ParagraphSpacing::default();
@@ -713,7 +712,7 @@ impl SurfaceDesugar {
         let Some(record) = expression.record() else {
             diagnostics.push(reporter.invalid(
                 "spacing.line",
-                "`(multiple: <positive number>)`, `(exact: <length>)`, or `(at_least: <length>)`",
+                "`{ multiple: <positive number> }`, `{ exact: <length> }`, or `{ at_least: <length> }`",
                 origin,
             ));
             return None;
@@ -826,6 +825,12 @@ impl SurfaceDesugar {
             diagnostics.push(reporter.invalid(name, "`true` or `false`", expression.origin()));
         }
         value
+    }
+
+    pub(super) fn dot_variant_text(expression: &syntax::Expression) -> Option<String> {
+        expression
+            .dot_variant()
+            .map(|token| token.text().to_owned())
     }
 
     pub(super) fn paragraph_identifier(expression: &syntax::Expression) -> Option<String> {
@@ -987,7 +992,7 @@ impl SurfaceDesugar {
         let Some(record) = expression.record() else {
             diagnostics.push(reporter.invalid(
                 name,
-                "a record `(style: <kind>, size: <length>, space: <length>, color: <color>)`",
+                "a record `{ style: .<kind>, size: <length>, space: <length>, color: <color> }`",
                 origin,
             ));
             return None;
@@ -1055,21 +1060,49 @@ impl SurfaceDesugar {
         reporter: DiagnosticReporter,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Option<BorderStyle> {
-        let identifier = Self::paragraph_identifier(&expression);
-        let style = identifier.as_deref().and_then(|value| match value {
+        let variant = Self::dot_variant_text(&expression);
+        let style = variant.as_deref().and_then(|value| match value {
             "none" => Some(BorderStyle::None),
             "single" => Some(BorderStyle::Single),
+            "thick" => Some(BorderStyle::Thick),
             "double" => Some(BorderStyle::Double),
             "dotted" => Some(BorderStyle::Dotted),
             "dashed" => Some(BorderStyle::Dashed),
-            "thick" => Some(BorderStyle::Thick),
+            "dot_dash" => Some(BorderStyle::DotDash),
+            "dot_dot_dash" => Some(BorderStyle::DotDotDash),
+            "triple" => Some(BorderStyle::Triple),
+            "thin_thick_small_gap" => Some(BorderStyle::ThinThickSmallGap),
+            "thick_thin_small_gap" => Some(BorderStyle::ThickThinSmallGap),
+            "thin_thick_thin_small_gap" => Some(BorderStyle::ThinThickThinSmallGap),
+            "thin_thick_medium_gap" => Some(BorderStyle::ThinThickMediumGap),
+            "thick_thin_medium_gap" => Some(BorderStyle::ThickThinMediumGap),
+            "thin_thick_thin_medium_gap" => Some(BorderStyle::ThinThickThinMediumGap),
+            "thin_thick_large_gap" => Some(BorderStyle::ThinThickLargeGap),
+            "thick_thin_large_gap" => Some(BorderStyle::ThickThinLargeGap),
+            "thin_thick_thin_large_gap" => Some(BorderStyle::ThinThickThinLargeGap),
             "wave" => Some(BorderStyle::Wave),
+            "double_wave" => Some(BorderStyle::DoubleWave),
+            "dash_small_gap" => Some(BorderStyle::DashSmallGap),
+            "dash_dot_stroked" => Some(BorderStyle::DashDotStroked),
+            "three_d_emboss" => Some(BorderStyle::ThreeDEmboss),
+            "three_d_engrave" => Some(BorderStyle::ThreeDEngrave),
+            "outset" => Some(BorderStyle::Outset),
+            "inset" => Some(BorderStyle::Inset),
             _ => None,
         });
         if style.is_none() {
             diagnostics.push(reporter.invalid(
                 name,
-                "`none`, `single`, `double`, `dotted`, `dashed`, `thick`, or `wave`",
+                concat!(
+                    "one of `.none`, `.single`, `.thick`, `.double`, `.dotted`, `.dashed`, ",
+                    "`.dot_dash`, `.dot_dot_dash`, `.triple`, `.thin_thick_small_gap`, ",
+                    "`.thick_thin_small_gap`, `.thin_thick_thin_small_gap`, ",
+                    "`.thin_thick_medium_gap`, `.thick_thin_medium_gap`, ",
+                    "`.thin_thick_thin_medium_gap`, `.thin_thick_large_gap`, ",
+                    "`.thick_thin_large_gap`, `.thin_thick_thin_large_gap`, `.wave`, ",
+                    "`.double_wave`, `.dash_small_gap`, `.dash_dot_stroked`, ",
+                    "`.three_d_emboss`, `.three_d_engrave`, `.outset`, or `.inset`"
+                ),
                 expression.origin(),
             ));
         }
@@ -1157,25 +1190,24 @@ impl SurfaceDesugar {
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Option<ParagraphColor> {
         let origin = expression.origin();
-        let color = (!expression.is_negative())
-            .then(|| expression.scalar_token())
-            .flatten()
-            .and_then(|token| match token.kind() {
-                syntax::SyntaxKind::Identifier if token.text() == "auto" => {
-                    Some(ParagraphColor::Auto)
-                }
-                syntax::SyntaxKind::ColorLiteral => {
+        let color = if let Some(variant) = expression.dot_variant() {
+            (variant.text() == "auto").then_some(ParagraphColor::Auto)
+        } else {
+            (!expression.is_negative())
+                .then(|| expression.scalar_token())
+                .flatten()
+                .filter(|token| token.kind() == syntax::SyntaxKind::ColorLiteral)
+                .and_then(|token| {
                     let raw = token.text();
                     (raw.len() == 7)
                         .then(|| u32::from_str_radix(&raw[1..], 16).ok())
                         .flatten()
                         .and_then(RgbColor::new)
                         .map(ParagraphColor::Rgb)
-                }
-                _ => None,
-            });
+                })
+        };
         if color.is_none() {
-            diagnostics.push(reporter.invalid(name, "a `#RRGGBB` color or `auto`", origin));
+            diagnostics.push(reporter.invalid(name, "a `#RRGGBB` color or `.auto`", origin));
         }
         color
     }
@@ -1189,7 +1221,7 @@ impl SurfaceDesugar {
         let Some(record) = expression.record() else {
             diagnostics.push(reporter.invalid(
                 "shading",
-                "a record `(fill: <color>, color: <color>, pattern: <kind>)`",
+                "a record `{ fill: <color>, color: <color>, pattern: .<kind> }`",
                 origin,
             ));
             return None;
@@ -1253,8 +1285,8 @@ impl SurfaceDesugar {
         reporter: DiagnosticReporter,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Option<ShadingPattern> {
-        let identifier = Self::paragraph_identifier(&expression);
-        let pattern = identifier.as_deref().and_then(|value| match value {
+        let variant = Self::dot_variant_text(&expression);
+        let pattern = variant.as_deref().and_then(|value| match value {
             "clear" => Some(ShadingPattern::Clear),
             "solid" => Some(ShadingPattern::Solid),
             "percent_5" => Some(ShadingPattern::Percent5),
@@ -1268,7 +1300,7 @@ impl SurfaceDesugar {
         if pattern.is_none() {
             diagnostics.push(reporter.invalid(
                 name,
-                "`clear`, `solid`, `percent_5`, `percent_10`, `percent_20`, `percent_25`, `percent_50`, or `percent_75`",
+                "`.clear`, `.solid`, `.percent_5`, `.percent_10`, `.percent_20`, `.percent_25`, `.percent_50`, or `.percent_75`",
                 expression.origin(),
             ));
         }

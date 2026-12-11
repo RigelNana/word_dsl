@@ -100,6 +100,21 @@ impl InlineRunBuilder {
         self.merge_allowed = false;
     }
 
+    fn hyperlink_start(&mut self, hyperlink: WordHyperlink, origin: SourceSpan) {
+        self.range_events.push(RangeEvent::hyperlink_start(
+            self.runs.len(),
+            hyperlink,
+            origin,
+        ));
+        self.merge_allowed = false;
+    }
+
+    fn hyperlink_end(&mut self, origin: SourceSpan) {
+        self.range_events
+            .push(RangeEvent::hyperlink_end(self.runs.len(), origin));
+        self.merge_allowed = false;
+    }
+
     fn into_parts(self) -> (Vec<Run>, Vec<RangeEvent>) {
         (self.runs, self.range_events)
     }
@@ -113,14 +128,14 @@ impl HirLower {
         syntax: ParagraphSyntaxOrigin,
     ) -> Paragraph {
         let mut builder = InlineRunBuilder::new();
-        Self::lower_inline_sequence(content, RunProperties::default(), None, &mut builder);
+        Self::lower_inline_sequence(content, &RunProperties::default(), None, &mut builder);
         let (runs, range_events) = builder.into_parts();
         Paragraph::new(runs, range_events, properties, origin, syntax)
     }
 
     fn lower_inline_sequence(
         sequence: hir::InlineSequence,
-        properties: RunProperties,
+        properties: &RunProperties,
         style_origin: Option<SourceSpan>,
         builder: &mut InlineRunBuilder,
     ) {
@@ -132,54 +147,76 @@ impl HirLower {
                         continue;
                     }
                     let origin = Self::cover_origins(text_origin, style_origin);
-                    builder.push_text(Run::new(text, properties, provenance, origin));
+                    builder.push_text(Run::new(text, properties.clone(), provenance, origin));
                 }
-                hir::Inline::Strong { content, origin } => Self::lower_inline_sequence(
-                    content,
-                    properties.with_bold(),
-                    Self::cover_origins(style_origin, Some(origin)),
-                    builder,
-                ),
-                hir::Inline::Emphasis { content, origin } => Self::lower_inline_sequence(
-                    content,
-                    properties.with_italic(),
-                    Self::cover_origins(style_origin, Some(origin)),
-                    builder,
-                ),
-                hir::Inline::Underline { content, origin } => Self::lower_inline_sequence(
-                    content,
-                    properties.with_underline(),
-                    Self::cover_origins(style_origin, Some(origin)),
-                    builder,
-                ),
-                hir::Inline::Superscript { content, origin } => Self::lower_inline_sequence(
-                    content,
-                    properties.with_superscript(),
-                    Self::cover_origins(style_origin, Some(origin)),
-                    builder,
-                ),
-                hir::Inline::Subscript { content, origin } => Self::lower_inline_sequence(
-                    content,
-                    properties.with_subscript(),
-                    Self::cover_origins(style_origin, Some(origin)),
-                    builder,
-                ),
-                hir::Inline::Strikethrough { content, origin } => Self::lower_inline_sequence(
-                    content,
-                    properties.with_strikethrough(),
-                    Self::cover_origins(style_origin, Some(origin)),
-                    builder,
-                ),
+                hir::Inline::Strong { content, origin } => {
+                    let nested = properties.clone().with_bold();
+                    Self::lower_inline_sequence(
+                        content,
+                        &nested,
+                        Self::cover_origins(style_origin, Some(origin)),
+                        builder,
+                    );
+                }
+                hir::Inline::Emphasis { content, origin } => {
+                    let nested = properties.clone().with_italic();
+                    Self::lower_inline_sequence(
+                        content,
+                        &nested,
+                        Self::cover_origins(style_origin, Some(origin)),
+                        builder,
+                    );
+                }
+                hir::Inline::Underline { content, origin } => {
+                    let nested = properties.clone().with_underline();
+                    Self::lower_inline_sequence(
+                        content,
+                        &nested,
+                        Self::cover_origins(style_origin, Some(origin)),
+                        builder,
+                    );
+                }
+                hir::Inline::Superscript { content, origin } => {
+                    let nested = properties.clone().with_superscript();
+                    Self::lower_inline_sequence(
+                        content,
+                        &nested,
+                        Self::cover_origins(style_origin, Some(origin)),
+                        builder,
+                    );
+                }
+                hir::Inline::Subscript { content, origin } => {
+                    let nested = properties.clone().with_subscript();
+                    Self::lower_inline_sequence(
+                        content,
+                        &nested,
+                        Self::cover_origins(style_origin, Some(origin)),
+                        builder,
+                    );
+                }
+                hir::Inline::Strikethrough { content, origin } => {
+                    let nested = properties.clone().with_strikethrough();
+                    Self::lower_inline_sequence(
+                        content,
+                        &nested,
+                        Self::cover_origins(style_origin, Some(origin)),
+                        builder,
+                    );
+                }
                 hir::Inline::Span {
                     style,
+                    properties: direct,
                     content,
                     origin,
                 } => {
-                    let style = WordCharacterStyleId::from_validated(style.value());
+                    let style =
+                        style.map(|style| WordCharacterStyleId::from_validated(style.value()));
+                    let direct = Self::lower_character_style_properties(direct);
+                    let nested = properties.clone().with_span_format(style, direct);
                     builder.prevent_merge();
                     Self::lower_inline_sequence(
                         content,
-                        properties.with_character_style(style),
+                        &nested,
                         Self::cover_origins(style_origin, Some(origin)),
                         builder,
                     );
@@ -234,7 +271,7 @@ impl HirLower {
                     };
                     builder.push_atomic(Run::field(
                         plan,
-                        properties,
+                        properties.clone(),
                         Self::cover_origins(Some(field_origin), style_origin),
                     ));
                 }
@@ -242,9 +279,53 @@ impl HirLower {
                     let reference_origin = reference.origin();
                     builder.push_atomic(Run::note_reference(
                         NoteReference::new(MirNoteId::from_index(reference.note().index())),
-                        properties,
+                        properties.clone(),
                         Self::cover_origins(Some(reference_origin), style_origin),
                     ));
+                }
+                hir::Inline::Break { kind, origin } => {
+                    let word_break = match kind {
+                        hir::InlineBreakKind::Line { clear } => WordBreakKind::TextWrapping {
+                            clear: clear.map(|value| match value {
+                                hir::BreakClear::None => WordBreakClear::None,
+                                hir::BreakClear::Left => WordBreakClear::Left,
+                                hir::BreakClear::Right => WordBreakClear::Right,
+                                hir::BreakClear::All => WordBreakClear::All,
+                            }),
+                        },
+                        hir::InlineBreakKind::Page => WordBreakKind::Page,
+                        hir::InlineBreakKind::Column => WordBreakKind::Column,
+                    };
+                    builder.push_atomic(Run::break_run(
+                        word_break,
+                        properties.clone(),
+                        Self::cover_origins(Some(origin), style_origin),
+                    ));
+                }
+                hir::Inline::Tab { origin } => {
+                    builder.push_atomic(Run::tab(
+                        properties.clone(),
+                        Self::cover_origins(Some(origin), style_origin),
+                    ));
+                }
+                hir::Inline::Link(link) => {
+                    let (target, tooltip, content, origin) = link.into_parts();
+                    let target = match target {
+                        hir::LinkTarget::External(fragment) => {
+                            let (text, provenance, origin) = fragment.into_parts();
+                            HyperlinkTarget::External(PropertyText::new(text, provenance, origin))
+                        }
+                        hir::LinkTarget::Internal(bookmark) => {
+                            HyperlinkTarget::Internal(MirBookmarkId::from_index(bookmark.index()))
+                        }
+                    };
+                    let tooltip = tooltip.map(|fragment| {
+                        let (text, provenance, origin) = fragment.into_parts();
+                        PropertyText::new(text, provenance, origin)
+                    });
+                    builder.hyperlink_start(WordHyperlink::new(target, tooltip), origin);
+                    Self::lower_inline_sequence(content, properties, style_origin, builder);
+                    builder.hyperlink_end(origin);
                 }
             }
         }

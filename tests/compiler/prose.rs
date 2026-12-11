@@ -5,12 +5,12 @@ fn prose_desugaring_obeys_line_shape_escape_and_comment_rules() -> Result<(), Bo
         "第一行正文\n",
         "第二行正文\n",
         "\n",
-        "paragraph [显式段落。]\n",
+        "@p [显式段落。]\n",
         "\n",
         "paragraph\n",
         "for sale in 2026 is ordinary prose.\n",
         "\n",
-        "\\paragraph [这一整行作为普通文字输出。]\n",
+        "\\@p [这一整行作为普通文字输出。]\n",
         "\n",
         "上半句\n",
         "// 独立注释不输出\n",
@@ -26,13 +26,13 @@ fn prose_desugaring_obeys_line_shape_escape_and_comment_rules() -> Result<(), Bo
             "第一行正文 第二行正文",
             "显式段落。",
             "paragraph for sale in 2026 is ordinary prose.",
-            "paragraph [这一整行作为普通文字输出。]",
+            "@p [这一整行作为普通文字输出。]",
             "上半句 下半句",
             "正文 // 中间双斜线保留",
         ]
     );
     assert!(!compiled.main_document_xml().contains("独立注释不输出"));
-    assert!(!compiled.main_document_xml().contains("\\paragraph"));
+    assert!(!compiled.main_document_xml().contains("\\@p"));
 
     let mut document = WordprocessingDocument::new(Cursor::new(compiled.bytes().to_vec()))?;
     let validation_errors = document.validate()?;
@@ -113,7 +113,7 @@ fn inline_sugar_emits_normalized_runs_and_is_deterministic() -> Result<(), Box<d
 }
 #[test]
 fn redundant_nested_formatting_merges_adjacent_runs() -> Result<(), Box<dyn Error>> {
-    let compiled = CompiledDocx::compile("paragraph [**a **b** c**]")?;
+    let compiled = CompiledDocx::compile("@p [**a **b** c**]")?;
 
     assert_eq!(
         compiled.runs()?,

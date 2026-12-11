@@ -3,11 +3,11 @@ use super::*;
 #[test]
 fn legacy_comments_emit_deterministic_schema_valid_ooxml() -> Result<(), Box<dyn Error>> {
     let source = concat!(
-        "paragraph [Before [[comment(author: \"Alice\", initials: \"AL\") [**reviewed**] {\n",
-        "  paragraph [Please revise page {{ word.page_number() }}.]\n",
-        "  list(kind: unordered) { item [First item] }\n",
-        "  table(columns: [1in], rows: [[\"Cell\"]])\n",
-        "}] after and [[comment(author: \"Bob\") [second] { paragraph [Second body.] }].]\n",
+        "@p [Before @comment(author: \"Alice\", initials: \"AL\")[**reviewed**]{\n",
+        "  @p [Please revise page @word.page().]\n",
+        "  @list(.unordered) { @item [First item] }\n",
+        "  @table(columns: [1in]) { @row { @cell[Cell] } }\n",
+        "} after and @comment(author: \"Bob\")[second]{ @p [Second body.] }.]\n",
     );
     let compiler = Compiler::new();
     let first = compiler.build(source, Cursor::new(Vec::new()))?;
@@ -89,10 +89,10 @@ fn legacy_comments_emit_deterministic_schema_valid_ooxml() -> Result<(), Box<dyn
 #[test]
 fn comment_images_use_comment_local_relationships() -> Result<(), Box<dyn Error>> {
     let source = concat!(
-        "paragraph [[[comment(author: \"Alice\") [Anchor] {\n",
-        "  image(source: \"logo.png\", size: (width: 20mm, height: 10mm), alt: \"Comment image\")\n",
-        "  paragraph [Image caption.]\n",
-        "}]]\n",
+        "@p [@comment(author: \"Alice\")[Anchor]{\n",
+        "  @image(source: \"logo.png\", size: { width: 20mm, height: 10mm }, alt: \"Comment image\")\n",
+        "  @p [Image caption.]\n",
+        "}]\n",
     );
     let compiled =
         Compiler::new().build_with_assets(source, &CommentAssets, Cursor::new(Vec::new()))?;
@@ -135,9 +135,9 @@ fn comment_images_use_comment_local_relationships() -> Result<(), Box<dyn Error>
 fn comment_and_bookmark_ranges_share_boundaries_without_losing_order() -> Result<(), Box<dyn Error>>
 {
     let source = concat!(
-        "paragraph [[[comment(author: \"A\") [Before ",
-        "[[bookmark(name: \"inside\") [target]] after] { paragraph [body] }]]\n",
-        "paragraph [See {{ word.ref(name: \"inside\") }}.]\n",
+        "@p [@comment(author: \"A\")[Before ",
+        "@bookmark(\"inside\")[target] after]{ @p [body] }]\n",
+        "@p [See @word.ref(\"inside\").]\n",
     );
     let bytes = Compiler::new()
         .build(source, Cursor::new(Vec::new()))?
@@ -168,7 +168,7 @@ fn comment_and_bookmark_ranges_share_boundaries_without_losing_order() -> Result
 #[test]
 fn plain_comment_word_preserves_the_no_comment_package_path() -> Result<(), Box<dyn Error>> {
     let compiled = Compiler::new().build(
-        "paragraph [The comment word remains plain text.]\n",
+        "@p [The comment word remains plain text.]\n",
         Cursor::new(Vec::new()),
     )?;
     assert_eq!(
@@ -187,50 +187,50 @@ fn invalid_comment_shapes_report_specific_diagnostics_without_writing() -> Resul
 {
     let cases = [
         (
-            "paragraph [[[comment() [anchor] { paragraph [body] }]]\n",
+            "@p [@comment()[anchor]{ @p [body] }]\n",
             DiagnosticCode::MissingCommentArgument,
         ),
         (
-            "paragraph [[[comment(author: \"A\", author: \"B\") [anchor] { paragraph [body] }]]\n",
+            "@p [@comment(author: \"A\", author: \"B\")[anchor]{ @p [body] }]\n",
             DiagnosticCode::DuplicateCommentArgument,
         ),
         (
-            "paragraph [[[comment(author: \"A\", initials: \"AA\", initials: \"AB\") [anchor] { paragraph [body] }]]\n",
+            "@p [@comment(author: \"A\", initials: \"AA\", initials: \"AB\")[anchor]{ @p [body] }]\n",
             DiagnosticCode::DuplicateCommentArgument,
         ),
         (
-            "paragraph [[[comment(author: \"A\", date: \"today\") [anchor] { paragraph [body] }]]\n",
+            "@p [@comment(author: \"A\", date: \"today\")[anchor]{ @p [body] }]\n",
             DiagnosticCode::UnsupportedCommentArgument,
         ),
         (
-            "paragraph [[[comment(author: 1) [anchor] { paragraph [body] }]]\n",
+            "@p [@comment(author: 1)[anchor]{ @p [body] }]\n",
             DiagnosticCode::InvalidCommentArgument,
         ),
         (
-            "paragraph [[[comment(author: \"\") [anchor] { paragraph [body] }]]\n",
+            "@p [@comment(author: \"\")[anchor]{ @p [body] }]\n",
             DiagnosticCode::InvalidCommentArgument,
         ),
         (
-            "paragraph [[[comment(author: \"A\", initials: \"\") [anchor] { paragraph [body] }]]\n",
+            "@p [@comment(author: \"A\", initials: \"\")[anchor]{ @p [body] }]\n",
             DiagnosticCode::InvalidCommentArgument,
         ),
         (
-            "paragraph [[[comment(author: \"\\u{1}\") [anchor] { paragraph [body] }]]\n",
+            "@p [@comment(author: \"\\u{1}\")[anchor]{ @p [body] }]\n",
             DiagnosticCode::InvalidXmlCharacter,
         ),
         (
-            "paragraph [[[comment(author: \"A\") [] { paragraph [body] }]]\n",
+            "@p [@comment(author: \"A\")[]{ @p [body] }]\n",
             DiagnosticCode::EmptyCommentAnchor,
         ),
         (
-            "paragraph [[[comment(author: \"A\") [anchor] {}]]\n",
+            "@p [@comment(author: \"A\")[anchor]{}]\n",
             DiagnosticCode::EmptyCommentBody,
         ),
         (
             concat!(
-                "section {\n",
-                "  header(kind: default) {\n",
-                "    paragraph [[[comment(author: \"A\") [anchor] { paragraph [body] }]]\n",
+                "@section {\n",
+                "  @header {\n",
+                "    @p [@comment(author: \"A\")[anchor]{ @p [body] }]\n",
                 "  }\n",
                 "}\n",
             ),
@@ -238,25 +238,25 @@ fn invalid_comment_shapes_report_specific_diagnostics_without_writing() -> Resul
         ),
         (
             concat!(
-                "paragraph [note(kind: footnote) {\n",
-                "  paragraph [[[comment(author: \"A\") [anchor] { paragraph [body] }]]\n",
+                "@p [@footnote {\n",
+                "  @p [@comment(author: \"A\")[anchor]{ @p [body] }]\n",
                 "}]\n",
             ),
             DiagnosticCode::CommentInUnsupportedStory,
         ),
         (
             concat!(
-                "paragraph [[[comment(author: \"A\") [before ",
-                "[[comment(author: \"B\") [nested] { paragraph [inner body] }] after] ",
-                "{ paragraph [outer body] }]]\n",
+                "@p [@comment(author: \"A\")[before ",
+                "@comment(author: \"B\")[nested]{ @p [inner body] } after]",
+                "{ @p [outer body] }]\n",
             ),
             DiagnosticCode::NestedComment,
         ),
         (
             concat!(
-                "paragraph [[[comment(author: \"A\") [anchor] {\n",
-                "  paragraph [[[comment(author: \"B\") [nested] { paragraph [body] }]]\n",
-                "}]]\n",
+                "@p [@comment(author: \"A\")[anchor]{\n",
+                "  @p [@comment(author: \"B\")[nested]{ @p [body] }]\n",
+                "}]\n",
             ),
             DiagnosticCode::NestedComment,
         ),

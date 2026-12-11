@@ -3,9 +3,9 @@ use super::*;
 #[test]
 fn bookmarks_and_references_emit_deterministic_schema_valid_ooxml() -> Result<(), Box<dyn Error>> {
     let source = concat!(
-        "paragraph [See {{ word.ref(name: \"sales_table\") }} on page ",
-        "{{ word.page_ref(name: \"sales_table\") }}.]\n",
-        "paragraph [Before [[bookmark(name: \"sales_table\") [Gross **sales** table]] after.]\n",
+        "@p [See @word.ref(\"sales_table\") on page ",
+        "@word.page_ref(name: \"sales_table\").]\n",
+        "@p [Before @bookmark(\"sales_table\")[Gross **sales** table] after.]\n",
     );
     let compiler = Compiler::new();
     let first = compiler.build(source, Cursor::new(Vec::new()))?;
@@ -53,7 +53,7 @@ fn bookmarks_and_references_emit_deterministic_schema_valid_ooxml() -> Result<()
     ));
 
     let bookmark_only = compiler.build(
-        "paragraph [[[bookmark(name: \"only\") [Target]]]\n",
+        "@p [@bookmark(name: \"only\")[Target]]\n",
         Cursor::new(Vec::new()),
     )?;
     assert_eq!(
@@ -80,9 +80,9 @@ fn bookmarks_and_references_emit_deterministic_schema_valid_ooxml() -> Result<()
 #[test]
 fn multiple_bookmarks_receive_stable_unique_ids_and_names() -> Result<(), Box<dyn Error>> {
     let source = concat!(
-        "paragraph [[[bookmark(name: \"first\") [One]] and ",
-        "[[bookmark(name: \"second\") [Two]]]\n",
-        "paragraph [{{ word.ref(name: \"second\") }} {{ word.page_ref(name: \"first\") }}]\n",
+        "@p [@bookmark(\"first\")[One] and ",
+        "@bookmark(\"second\")[Two]]\n",
+        "@p [@word.ref(\"second\") @word.page_ref(\"first\")]\n",
     );
     let bytes = Compiler::new()
         .build(source, Cursor::new(Vec::new()))?
@@ -103,11 +103,11 @@ fn multiple_bookmarks_receive_stable_unique_ids_and_names() -> Result<(), Box<dy
 #[test]
 fn bookmarks_in_headers_are_global_reference_targets() -> Result<(), Box<dyn Error>> {
     let source = concat!(
-        "section {\n",
-        "  header(kind: default) {\n",
-        "    paragraph [[[bookmark(name: \"header_target\") [Header target]]]\n",
+        "@section {\n",
+        "  @header {\n",
+        "    @p [@bookmark(\"header_target\")[Header target]]\n",
         "  }\n",
-        "  paragraph [See {{ word.ref(name: \"header_target\") }}.]\n",
+        "  @p [See @word.ref(\"header_target\").]\n",
         "}\n",
     );
     let bytes = Compiler::new()
@@ -134,60 +134,57 @@ fn invalid_bookmarks_and_unresolved_references_fail_without_writing() -> Result<
 {
     let cases = [
         (
-            "paragraph [[[bookmark() [target]]]\n",
+            "@p [@bookmark()[target]]\n",
             DiagnosticCode::MissingBookmarkArgument,
         ),
         (
-            "paragraph [[[bookmark(name: \"x\", name: \"y\") [target]]]\n",
+            "@p [@bookmark(name: \"x\", name: \"y\")[target]]\n",
             DiagnosticCode::DuplicateBookmarkArgument,
         ),
         (
-            "paragraph [[[bookmark(name: \"x\", format: hidden) [target]]]\n",
+            "@p [@bookmark(name: \"x\", format: .hidden)[target]]\n",
             DiagnosticCode::UnsupportedBookmarkArgument,
         ),
         (
-            "paragraph [[[bookmark(name: \"\") [target]]]\n",
+            "@p [@bookmark(name: \"\")[target]]\n",
             DiagnosticCode::InvalidBookmarkArgument,
         ),
         (
-            "paragraph [[[bookmark(name: \"empty\") []]]\n",
+            "@p [@bookmark(\"empty\")[]]\n",
             DiagnosticCode::EmptyBookmark,
         ),
         (
             concat!(
-                "paragraph [[[bookmark(name: \"same\") [first]]]\n",
-                "paragraph [[[bookmark(name: \"same\") [second]]]\n",
+                "@p [@bookmark(\"same\")[first]]\n",
+                "@p [@bookmark(\"same\")[second]]\n",
             ),
             DiagnosticCode::DuplicateBookmark,
         ),
         (
-            "paragraph [{{ word.ref(name: \"missing\") }}]\n",
+            "@p [@word.ref(\"missing\")]\n",
             DiagnosticCode::UndefinedBookmark,
         ),
         (
-            "paragraph [{{ word.page_ref(name: \"missing\") }}]\n",
+            "@p [@word.page_ref(\"missing\")]\n",
             DiagnosticCode::UndefinedBookmark,
         ),
+        ("@p [@word.ref()]\n", DiagnosticCode::MissingFieldArgument),
         (
-            "paragraph [{{ word.ref() }}]\n",
-            DiagnosticCode::MissingFieldArgument,
-        ),
-        (
-            "paragraph [{{ word.ref(name: \"x\", name: \"y\") }}]\n",
+            "@p [@word.ref(name: \"x\", name: \"y\")]\n",
             DiagnosticCode::DuplicateFieldArgument,
         ),
         (
-            "paragraph [{{ word.ref(target: \"x\") }}]\n",
+            "@p [@word.ref(target: \"x\")]\n",
             DiagnosticCode::UnsupportedFieldArgument,
         ),
         (
-            "paragraph [{{ word.page_ref(name: \"\") }}]\n",
+            "@p [@word.page_ref(\"\")]\n",
             DiagnosticCode::InvalidFieldArgument,
         ),
         (
             concat!(
-                "paragraph [note(kind: footnote) {\n",
-                "  paragraph [Before [[bookmark(name: \"inside_note\") [target]] after]\n",
+                "@p [@footnote {\n",
+                "  @p [Before @bookmark(\"inside_note\")[target] after]\n",
                 "}]\n",
             ),
             DiagnosticCode::BookmarkInUnsupportedStory,

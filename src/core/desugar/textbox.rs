@@ -171,6 +171,7 @@ impl SurfaceDesugar {
             None => None,
         };
 
+        let previous_nesting = content_controls.replace_list_nesting(None);
         let blocks = Self::lower_blocks(
             textbox.blocks(),
             style_names,
@@ -179,6 +180,7 @@ impl SurfaceDesugar {
             ContentStory::TextBox,
             diagnostics,
         );
+        content_controls.replace_list_nesting(previous_nesting);
         if blocks.is_empty() {
             diagnostics.push(Diagnostic::empty_textbox_body(origin));
         }
@@ -273,7 +275,8 @@ impl SurfaceDesugar {
         expression: syntax::Expression,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Option<TextboxMargins> {
-        let expected = "a nonnegative absolute length or a `(top:, right:, bottom:, left:)` record";
+        let expected =
+            "a nonnegative absolute length or a `{ top:, right:, bottom:, left: }` record";
         let origin = expression.origin();
         let is_record = expression.record().is_some();
         let is_scalar_length = !is_record && Self::is_length_scalar(&expression);
@@ -308,14 +311,14 @@ impl SurfaceDesugar {
         }
     }
 
-    /// `wrap_margins: (top: ..., right: ..., bottom: ..., left: ...)` — any subset of the
+    /// `wrap_margins: { top: ..., right: ..., bottom: ..., left: ... }` — any subset of the
     /// four sides is accepted and the missing sides default to zero.
     fn lower_textbox_wrap_margins(
         constructor: &str,
         expression: syntax::Expression,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Option<TextboxMargins> {
-        let expected = "a `(top:, right:, bottom:, left:)` record of nonnegative lengths";
+        let expected = "a `{ top:, right:, bottom:, left: }` record of nonnegative lengths";
         let Some(record) = expression.record() else {
             diagnostics.push(Diagnostic::invalid_textbox_argument(
                 constructor,
@@ -532,30 +535,26 @@ impl SurfaceDesugar {
         expression: syntax::Expression,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Option<TextboxHorizontalRelativeTo> {
-        const EXPECTED: &str = "one of `page`, `margin`, `column`, or `character`";
+        const EXPECTED: &str = "one of `.page`, `.margin`, `.column`, or `.character`";
         let origin = expression.origin();
-        let value = match Self::textbox_scalar(
-            constructor,
-            "horizontal_relative_to",
-            EXPECTED,
-            expression,
-            diagnostics,
-        ) {
-            Some("page") => TextboxHorizontalRelativeTo::Page,
-            Some("margin") => TextboxHorizontalRelativeTo::Margin,
-            Some("column") => TextboxHorizontalRelativeTo::Column,
-            Some("character") => TextboxHorizontalRelativeTo::Character,
-            _ => {
-                diagnostics.push(Diagnostic::invalid_textbox_argument(
-                    constructor,
-                    "horizontal_relative_to",
-                    EXPECTED,
-                    origin,
-                ));
-                return None;
-            }
-        };
-        Some(value)
+        let value = expression
+            .dot_variant()
+            .and_then(|token| match token.text() {
+                "page" => Some(TextboxHorizontalRelativeTo::Page),
+                "margin" => Some(TextboxHorizontalRelativeTo::Margin),
+                "column" => Some(TextboxHorizontalRelativeTo::Column),
+                "character" => Some(TextboxHorizontalRelativeTo::Character),
+                _ => None,
+            });
+        if value.is_none() {
+            diagnostics.push(Diagnostic::invalid_textbox_argument(
+                constructor,
+                "horizontal_relative_to",
+                EXPECTED,
+                origin,
+            ));
+        }
+        value
     }
 
     fn lower_textbox_vertical_relative(
@@ -563,30 +562,26 @@ impl SurfaceDesugar {
         expression: syntax::Expression,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Option<TextboxVerticalRelativeTo> {
-        const EXPECTED: &str = "one of `page`, `margin`, `paragraph`, or `line`";
+        const EXPECTED: &str = "one of `.page`, `.margin`, `.paragraph`, or `.line`";
         let origin = expression.origin();
-        let value = match Self::textbox_scalar(
-            constructor,
-            "vertical_relative_to",
-            EXPECTED,
-            expression,
-            diagnostics,
-        ) {
-            Some("page") => TextboxVerticalRelativeTo::Page,
-            Some("margin") => TextboxVerticalRelativeTo::Margin,
-            Some("paragraph") => TextboxVerticalRelativeTo::Paragraph,
-            Some("line") => TextboxVerticalRelativeTo::Line,
-            _ => {
-                diagnostics.push(Diagnostic::invalid_textbox_argument(
-                    constructor,
-                    "vertical_relative_to",
-                    EXPECTED,
-                    origin,
-                ));
-                return None;
-            }
-        };
-        Some(value)
+        let value = expression
+            .dot_variant()
+            .and_then(|token| match token.text() {
+                "page" => Some(TextboxVerticalRelativeTo::Page),
+                "margin" => Some(TextboxVerticalRelativeTo::Margin),
+                "paragraph" => Some(TextboxVerticalRelativeTo::Paragraph),
+                "line" => Some(TextboxVerticalRelativeTo::Line),
+                _ => None,
+            });
+        if value.is_none() {
+            diagnostics.push(Diagnostic::invalid_textbox_argument(
+                constructor,
+                "vertical_relative_to",
+                EXPECTED,
+                origin,
+            ));
+        }
+        value
     }
 
     fn lower_textbox_wrap(
@@ -595,30 +590,31 @@ impl SurfaceDesugar {
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Option<TextboxWrap> {
         const EXPECTED: &str = concat!(
-            "one of `none`, `square`, `tight`, `through`, `top_and_bottom`, ",
-            "`behind_text`, or `in_front_of_text`"
+            "one of `.none`, `.square`, `.tight`, `.through`, `.top_and_bottom`, ",
+            "`.behind_text`, or `.in_front_of_text`"
         );
         let origin = expression.origin();
-        let value =
-            match Self::textbox_scalar(constructor, "wrap", EXPECTED, expression, diagnostics) {
-                Some("none") => TextboxWrap::None,
-                Some("square") => TextboxWrap::Square,
-                Some("tight") => TextboxWrap::Tight,
-                Some("through") => TextboxWrap::Through,
-                Some("top_and_bottom") => TextboxWrap::TopAndBottom,
-                Some("behind_text") => TextboxWrap::BehindText,
-                Some("in_front_of_text") => TextboxWrap::InFrontOfText,
-                _ => {
-                    diagnostics.push(Diagnostic::invalid_textbox_argument(
-                        constructor,
-                        "wrap",
-                        EXPECTED,
-                        origin,
-                    ));
-                    return None;
-                }
-            };
-        Some(value)
+        let value = expression
+            .dot_variant()
+            .and_then(|token| match token.text() {
+                "none" => Some(TextboxWrap::None),
+                "square" => Some(TextboxWrap::Square),
+                "tight" => Some(TextboxWrap::Tight),
+                "through" => Some(TextboxWrap::Through),
+                "top_and_bottom" => Some(TextboxWrap::TopAndBottom),
+                "behind_text" => Some(TextboxWrap::BehindText),
+                "in_front_of_text" => Some(TextboxWrap::InFrontOfText),
+                _ => None,
+            });
+        if value.is_none() {
+            diagnostics.push(Diagnostic::invalid_textbox_argument(
+                constructor,
+                "wrap",
+                EXPECTED,
+                origin,
+            ));
+        }
+        value
     }
 
     fn lower_textbox_z_index(
@@ -668,21 +664,24 @@ impl SurfaceDesugar {
     ) -> Option<bool> {
         const EXPECTED: &str = "`true` or `false`";
         let origin = expression.origin();
-        let value = match Self::textbox_scalar(constructor, name, EXPECTED, expression, diagnostics)
-        {
-            Some("true") => true,
-            Some("false") => false,
-            _ => {
-                diagnostics.push(Diagnostic::invalid_textbox_argument(
-                    constructor,
-                    name,
-                    EXPECTED,
-                    origin,
-                ));
-                return None;
-            }
-        };
-        Some(value)
+        let value = (!expression.is_negative())
+            .then(|| expression.scalar_token())
+            .flatten()
+            .filter(|token| token.kind() == syntax::SyntaxKind::Identifier)
+            .and_then(|token| match token.text() {
+                "true" => Some(true),
+                "false" => Some(false),
+                _ => None,
+            });
+        if value.is_none() {
+            diagnostics.push(Diagnostic::invalid_textbox_argument(
+                constructor,
+                name,
+                EXPECTED,
+                origin,
+            ));
+        }
+        value
     }
 
     fn lower_textbox_string(
@@ -735,73 +734,6 @@ impl SurfaceDesugar {
             Ok((text, _)) => Some(text),
             Err(diagnostic) => {
                 diagnostics.push(diagnostic);
-                None
-            }
-        }
-    }
-
-    fn textbox_scalar(
-        constructor: &str,
-        name: &str,
-        expected: &str,
-        expression: syntax::Expression,
-        diagnostics: &mut Vec<Diagnostic>,
-    ) -> Option<&'static str> {
-        let origin = expression.origin();
-        if expression.is_negative() || expression.list().is_some() || expression.record().is_some()
-        {
-            diagnostics.push(Diagnostic::invalid_textbox_argument(
-                constructor,
-                name,
-                expected,
-                origin,
-            ));
-            return None;
-        }
-        let Some(token) = expression.scalar_token() else {
-            diagnostics.push(Diagnostic::invalid_textbox_argument(
-                constructor,
-                name,
-                expected,
-                origin,
-            ));
-            return None;
-        };
-        if !matches!(
-            token.kind(),
-            syntax::SyntaxKind::Identifier | syntax::SyntaxKind::NoneKeyword
-        ) {
-            diagnostics.push(Diagnostic::invalid_textbox_argument(
-                constructor,
-                name,
-                expected,
-                origin,
-            ));
-            return None;
-        }
-        match token.text() {
-            "page" => Some("page"),
-            "margin" => Some("margin"),
-            "column" => Some("column"),
-            "character" => Some("character"),
-            "paragraph" => Some("paragraph"),
-            "line" => Some("line"),
-            "none" => Some("none"),
-            "square" => Some("square"),
-            "tight" => Some("tight"),
-            "through" => Some("through"),
-            "top_and_bottom" => Some("top_and_bottom"),
-            "behind_text" => Some("behind_text"),
-            "in_front_of_text" => Some("in_front_of_text"),
-            "true" => Some("true"),
-            "false" => Some("false"),
-            _ => {
-                diagnostics.push(Diagnostic::invalid_textbox_argument(
-                    constructor,
-                    name,
-                    expected,
-                    origin,
-                ));
                 None
             }
         }

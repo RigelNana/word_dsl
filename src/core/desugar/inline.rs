@@ -1,3 +1,4 @@
+use super::font::{FontDiagnosticTarget, FontPropertyAccumulator};
 use super::*;
 
 impl SurfaceDesugar {
@@ -182,6 +183,9 @@ impl SurfaceDesugar {
                     let mut value = String::new();
                     let mut provenance = TextProvenance::new();
                     for token in text.tokens() {
+                        if token.kind() == syntax::SyntaxKind::Escape {
+                            continue;
+                        }
                         let output_start = value.len();
                         value.push_str(token.text());
                         provenance.push(
@@ -402,11 +406,14 @@ impl SurfaceDesugar {
                         revisions,
                         story,
                     ) {
-                        Ok((style, span_content, span_origin)) => content.push(Inline::Span {
-                            style,
-                            content: span_content,
-                            origin: span_origin,
-                        }),
+                        Ok((style, properties, span_content, span_origin)) => {
+                            content.push(Inline::Span {
+                                style,
+                                properties,
+                                content: span_content,
+                                origin: span_origin,
+                            });
+                        }
                         Err(mut span_diagnostics) => diagnostics.append(&mut span_diagnostics),
                     }
                 }
@@ -493,6 +500,30 @@ impl SurfaceDesugar {
                         }
                     }
                 }
+                syntax::Inline::Break(inline_break) => match Self::lower_inline_break(inline_break)
+                {
+                    Ok((kind, origin)) => content.push(Inline::Break { kind, origin }),
+                    Err(mut break_diagnostics) => diagnostics.append(&mut break_diagnostics),
+                },
+                syntax::Inline::Tab(inline_tab) => match Self::lower_inline_tab(inline_tab) {
+                    Ok(origin) => content.push(Inline::Tab { origin }),
+                    Err(mut tab_diagnostics) => diagnostics.append(&mut tab_diagnostics),
+                },
+                syntax::Inline::Link(link) => {
+                    match Self::lower_link(
+                        link,
+                        style_names,
+                        content_controls,
+                        notes,
+                        bookmarks,
+                        comments,
+                        revisions,
+                        story,
+                    ) {
+                        Ok(link) => content.push(Inline::Link(link)),
+                        Err(mut link_diagnostics) => diagnostics.append(&mut link_diagnostics),
+                    }
+                }
             }
         }
         if diagnostics.is_empty() {
@@ -511,21 +542,25 @@ impl SurfaceDesugar {
         comments: &mut CommentCatalog,
         revisions: &mut RevisionCatalog,
         story: ContentStory,
-    ) -> Result<(CharacterStyleId, InlineSequence, SourceSpan), Vec<Diagnostic>> {
+    ) -> Result<
+        (
+            Option<CharacterStyleId>,
+            CharacterStyleProperties,
+            InlineSequence,
+            SourceSpan,
+        ),
+        Vec<Diagnostic>,
+    > {
         let mut diagnostics = Vec::new();
         let origin = span.origin();
         let mut style = None;
+        let mut font = FontPropertyAccumulator::default();
+        let mut color = None;
         let mut style_seen = false;
-        for argument in span.arguments() {
+        let mut font_seen = false;
+        let mut color_seen = false;
+        for argument in span.call_arguments() {
             let argument_origin = argument.origin();
-            let Some(name_token) = argument.name() else {
-                diagnostics.push(Diagnostic::internal_invariant(
-                    "parsed span argument has no name",
-                    argument_origin,
-                ));
-                continue;
-            };
-            let name = name_token.text();
             let Some(value) = argument.value() else {
                 diagnostics.push(Diagnostic::internal_invariant(
                     "parsed span argument has no value",
@@ -533,16 +568,63 @@ impl SurfaceDesugar {
                 ));
                 continue;
             };
+            let Some(name_token) = argument.name() else {
+                if style_seen {
+                    diagnostics.push(Diagnostic::duplicate_span_argument(
+                        "style",
+                        argument_origin,
+                    ));
+                    continue;
+                }
+                style_seen = true;
+                style = Self::lower_span_style_reference(value, style_names, &mut diagnostics);
+                continue;
+            };
+            let name = name_token.text();
+            if FontPropertyAccumulator::is_field_name(name) {
+                font.apply_field(
+                    name,
+                    value,
+                    argument_origin,
+                    "",
+                    style_names.has_theme,
+                    FontDiagnosticTarget::Span,
+                    &mut diagnostics,
+                );
+                continue;
+            }
             match name {
                 "style" => {
                     if style_seen {
                         diagnostics
                             .push(Diagnostic::duplicate_span_argument(name, argument_origin));
-                    } else {
-                        style_seen = true;
-                        style =
-                            Self::lower_span_style_reference(value, style_names, &mut diagnostics);
+                        continue;
                     }
+                    style_seen = true;
+                    style = Self::lower_span_style_reference(value, style_names, &mut diagnostics);
+                }
+                "font" => {
+                    if font_seen {
+                        diagnostics
+                            .push(Diagnostic::duplicate_span_argument(name, argument_origin));
+                        continue;
+                    }
+                    font_seen = true;
+                    font.apply_record(
+                        value,
+                        style_names.has_theme,
+                        FontDiagnosticTarget::Span,
+                        &mut diagnostics,
+                    );
+                }
+                "color" => {
+                    if color_seen {
+                        diagnostics
+                            .push(Diagnostic::duplicate_span_argument(name, argument_origin));
+                        continue;
+                    }
+                    color_seen = true;
+                    color = Self::lower_style_color(value, style_names.has_theme, &mut diagnostics);
                 }
                 unsupported => diagnostics.push(Diagnostic::unsupported_span_argument(
                     unsupported,
@@ -550,8 +632,10 @@ impl SurfaceDesugar {
                 )),
             }
         }
-        if !style_seen {
-            diagnostics.push(Diagnostic::missing_span_style_argument(origin));
+        let has_font_field = font.has_any_field();
+        let font = font.finish(origin, &mut diagnostics);
+        if !style_seen && !font_seen && !color_seen && !has_font_field {
+            diagnostics.push(Diagnostic::missing_span_formatting_argument(origin));
         }
 
         let content = match span.content() {
@@ -578,7 +662,12 @@ impl SurfaceDesugar {
         }
 
         if diagnostics.is_empty() {
-            Ok((style.expect("validated span has a style"), content, origin))
+            Ok((
+                style,
+                CharacterStyleProperties::new(font, color),
+                content,
+                origin,
+            ))
         } else {
             Err(diagnostics)
         }
@@ -635,13 +724,22 @@ impl SurfaceDesugar {
         story: ContentStory,
     ) -> Result<RevisionRange, Vec<Diagnostic>> {
         let origin = revision.origin();
-        let mut kind = None;
+        let mut diagnostics = Vec::new();
+        let kind = match revision.kind_token().as_ref().map(|token| token.text()) {
+            Some("ins") => Some(RevisionKind::Insert),
+            Some("del") => Some(RevisionKind::Delete),
+            _ => {
+                diagnostics.push(Diagnostic::internal_invariant(
+                    "parsed revision has no `@ins` or `@del` kind",
+                    origin,
+                ));
+                None
+            }
+        };
         let mut author = None;
         let mut date = None;
-        let mut kind_seen = false;
         let mut author_seen = false;
         let mut date_seen = false;
-        let mut diagnostics = Vec::new();
 
         for argument in revision.arguments() {
             let argument_origin = argument.origin();
@@ -654,7 +752,6 @@ impl SurfaceDesugar {
             };
             let name = name_token.text();
             let seen = match name {
-                "kind" => &mut kind_seen,
                 "author" => &mut author_seen,
                 "date" => &mut date_seen,
                 unsupported => {
@@ -680,23 +777,6 @@ impl SurfaceDesugar {
                 ));
                 continue;
             };
-            if name == "kind" {
-                kind = match value.scalar_token().filter(|token| {
-                    !value.is_negative() && token.kind() == syntax::SyntaxKind::Identifier
-                }) {
-                    Some(token) if token.text() == "insert" => Some(RevisionKind::Insert),
-                    Some(token) if token.text() == "delete" => Some(RevisionKind::Delete),
-                    _ => {
-                        diagnostics.push(Diagnostic::invalid_revision_argument(
-                            name,
-                            "`insert` or `delete`",
-                            value.origin(),
-                        ));
-                        None
-                    }
-                };
-                continue;
-            }
             let Some(token) = value.scalar_token().filter(|token| {
                 !value.is_negative() && token.kind() == syntax::SyntaxKind::StringLiteral
             }) else {
@@ -745,9 +825,6 @@ impl SurfaceDesugar {
             }
         }
 
-        if !kind_seen {
-            diagnostics.push(Diagnostic::missing_revision_argument("kind", origin));
-        }
         if !author_seen {
             diagnostics.push(Diagnostic::missing_revision_argument("author", origin));
         }
@@ -814,7 +891,10 @@ impl SurfaceDesugar {
     ) {
         for inline in content.items() {
             match inline {
-                syntax::Inline::Text(_) | syntax::Inline::Value(_) => {}
+                syntax::Inline::Text(_)
+                | syntax::Inline::Value(_)
+                | syntax::Inline::Break(_)
+                | syntax::Inline::Tab(_) => {}
                 syntax::Inline::Strong(span)
                 | syntax::Inline::Emphasis(span)
                 | syntax::Inline::Underline(span)
@@ -848,6 +928,9 @@ impl SurfaceDesugar {
                 syntax::Inline::ContentControl(control) => diagnostics.push(
                     Diagnostic::unsupported_revision_content("content controls", control.origin()),
                 ),
+                syntax::Inline::Link(link) => diagnostics.push(
+                    Diagnostic::unsupported_revision_content("links", link.origin()),
+                ),
             }
         }
     }
@@ -867,28 +950,23 @@ impl SurfaceDesugar {
         let mut name = None;
         let mut name_seen = false;
         let mut diagnostics = Vec::new();
-        for argument in bookmark.arguments() {
+        for argument in bookmark.call_arguments() {
             let argument_origin = argument.origin();
-            let Some(name_token) = argument.name() else {
-                diagnostics.push(Diagnostic::internal_invariant(
-                    "parsed bookmark argument has no name",
-                    argument_origin,
-                ));
-                continue;
+            let span = if let Some(name_token) = argument.name() {
+                let argument_name = name_token.text();
+                if argument_name != "name" {
+                    diagnostics.push(Diagnostic::unsupported_bookmark_argument(
+                        argument_name,
+                        SourceSpan::from_range(name_token.text_range()),
+                    ));
+                    continue;
+                }
+                SourceSpan::from_range(name_token.text_range())
+            } else {
+                argument_origin
             };
-            let argument_name = name_token.text();
-            if argument_name != "name" {
-                diagnostics.push(Diagnostic::unsupported_bookmark_argument(
-                    argument_name,
-                    SourceSpan::from_range(name_token.text_range()),
-                ));
-                continue;
-            }
             if name_seen {
-                diagnostics.push(Diagnostic::duplicate_bookmark_argument(
-                    argument_name,
-                    SourceSpan::from_range(name_token.text_range()),
-                ));
+                diagnostics.push(Diagnostic::duplicate_bookmark_argument("name", span));
                 continue;
             }
             name_seen = true;
@@ -903,7 +981,7 @@ impl SurfaceDesugar {
                 !value.is_negative() && token.kind() == syntax::SyntaxKind::StringLiteral
             }) else {
                 diagnostics.push(Diagnostic::invalid_bookmark_argument(
-                    argument_name,
+                    "name",
                     "a non-empty string",
                     value.origin(),
                 ));
@@ -915,7 +993,7 @@ impl SurfaceDesugar {
                     name = Some(BookmarkName::new(value, name_origin));
                 }
                 Ok(_) => diagnostics.push(Diagnostic::invalid_bookmark_argument(
-                    argument_name,
+                    "name",
                     "a non-empty string",
                     value.origin(),
                 )),
@@ -1134,6 +1212,7 @@ impl SurfaceDesugar {
         }
 
         let diagnostics_before_body = diagnostics.len();
+        let previous_nesting = content_controls.replace_list_nesting(None);
         let blocks = Self::lower_blocks(
             comment.blocks(),
             style_names,
@@ -1142,6 +1221,7 @@ impl SurfaceDesugar {
             ContentStory::CommentBody,
             &mut diagnostics,
         );
+        content_controls.replace_list_nesting(previous_nesting);
         if blocks.is_empty() && diagnostics.len() == diagnostics_before_body {
             diagnostics.push(Diagnostic::empty_comment_body(origin));
         }
@@ -1194,61 +1274,30 @@ impl SurfaceDesugar {
             }
         }
 
-        let mut kind = None;
-        let mut kind_seen = false;
         let mut diagnostics = Vec::new();
+        let kind = match note.kind_token().as_ref().map(|token| token.text()) {
+            Some("footnote") => Some(NoteKind::Footnote),
+            Some("endnote") => Some(NoteKind::Endnote),
+            _ => {
+                diagnostics.push(Diagnostic::internal_invariant(
+                    "parsed note has no `@footnote` or `@endnote` kind",
+                    origin,
+                ));
+                None
+            }
+        };
         for argument in note.arguments() {
             let argument_origin = argument.origin();
-            let Some(name_token) = argument.name() else {
-                diagnostics.push(Diagnostic::internal_invariant(
-                    "parsed note argument has no name",
-                    argument_origin,
-                ));
-                continue;
-            };
-            let name = name_token.text();
-            if name != "kind" {
-                diagnostics.push(Diagnostic::unsupported_note_argument(
-                    name,
-                    SourceSpan::from_range(name_token.text_range()),
-                ));
-                continue;
-            }
-            if kind_seen {
-                diagnostics.push(Diagnostic::duplicate_note_argument(
-                    name,
-                    SourceSpan::from_range(name_token.text_range()),
-                ));
-                continue;
-            }
-            kind_seen = true;
-            let Some(value) = argument.value() else {
-                diagnostics.push(Diagnostic::internal_invariant(
-                    "parsed note argument has no value",
-                    argument_origin,
-                ));
-                continue;
-            };
-            kind = value
-                .scalar_token()
-                .filter(|token| token.kind() == syntax::SyntaxKind::Identifier)
-                .and_then(|token| match token.text() {
-                    "footnote" => Some(NoteKind::Footnote),
-                    "endnote" => Some(NoteKind::Endnote),
-                    _ => None,
-                });
-            if kind.is_none() {
-                diagnostics.push(Diagnostic::invalid_note_argument(
-                    name,
-                    "`footnote` or `endnote`",
-                    value.origin(),
-                ));
-            }
-        }
-        if !kind_seen {
-            diagnostics.push(Diagnostic::missing_note_argument(origin));
+            let name = argument
+                .name()
+                .map_or_else(|| "<unnamed>".to_owned(), |token| token.text().to_owned());
+            diagnostics.push(Diagnostic::unsupported_note_argument(
+                &name,
+                argument_origin,
+            ));
         }
 
+        let previous_nesting = content_controls.replace_list_nesting(None);
         let blocks = Self::lower_blocks(
             note.blocks(),
             style_names,
@@ -1257,6 +1306,7 @@ impl SurfaceDesugar {
             ContentStory::Note,
             &mut diagnostics,
         );
+        content_controls.replace_list_nesting(previous_nesting);
         if blocks.is_empty() {
             diagnostics.push(Diagnostic::empty_note(origin));
         }
@@ -1295,8 +1345,8 @@ impl SurfaceDesugar {
         };
         let call_name = format!("{}.{}", namespace.text(), method.text());
         let reference_kind = match call_name.as_str() {
-            "word.page_number" => {
-                if let Some(argument) = call.arguments().next() {
+            "word.page" => {
+                if let Some(argument) = call.call_arguments().next() {
                     let name = argument
                         .name()
                         .map_or_else(|| "<unnamed>".to_owned(), |token| token.text().to_owned());
@@ -1308,8 +1358,8 @@ impl SurfaceDesugar {
                 }
                 return Ok(InlineFieldIntent::new(InlineFieldKind::PageNumber, origin));
             }
-            "word.page_count" => {
-                if let Some(argument) = call.arguments().next() {
+            "word.pages" => {
+                if let Some(argument) = call.call_arguments().next() {
                     let name = argument
                         .name()
                         .map_or_else(|| "<unnamed>".to_owned(), |token| token.text().to_owned());
@@ -1331,29 +1381,25 @@ impl SurfaceDesugar {
         let mut name = None;
         let mut name_seen = false;
         let mut diagnostics = Vec::new();
-        for argument in call.arguments() {
+        for argument in call.call_arguments() {
             let argument_origin = argument.origin();
-            let Some(name_token) = argument.name() else {
-                diagnostics.push(Diagnostic::internal_invariant(
-                    "parsed field argument has no name",
-                    argument_origin,
-                ));
-                continue;
+            let span = if let Some(name_token) = argument.name() {
+                let argument_name = name_token.text();
+                if argument_name != "name" {
+                    diagnostics.push(Diagnostic::unsupported_field_argument(
+                        &call_name,
+                        argument_name,
+                        SourceSpan::from_range(name_token.text_range()),
+                    ));
+                    continue;
+                }
+                SourceSpan::from_range(name_token.text_range())
+            } else {
+                argument_origin
             };
-            let argument_name = name_token.text();
-            if argument_name != "name" {
-                diagnostics.push(Diagnostic::unsupported_field_argument(
-                    &call_name,
-                    argument_name,
-                    SourceSpan::from_range(name_token.text_range()),
-                ));
-                continue;
-            }
             if name_seen {
                 diagnostics.push(Diagnostic::duplicate_field_argument(
-                    &call_name,
-                    argument_name,
-                    SourceSpan::from_range(name_token.text_range()),
+                    &call_name, "name", span,
                 ));
                 continue;
             }
@@ -1370,7 +1416,7 @@ impl SurfaceDesugar {
             }) else {
                 diagnostics.push(Diagnostic::invalid_field_argument(
                     &call_name,
-                    argument_name,
+                    "name",
                     "a non-empty string",
                     value.origin(),
                 ));
@@ -1383,7 +1429,7 @@ impl SurfaceDesugar {
                 }
                 Ok(_) => diagnostics.push(Diagnostic::invalid_field_argument(
                     &call_name,
-                    argument_name,
+                    "name",
                     "a non-empty string",
                     value.origin(),
                 )),
@@ -1407,5 +1453,460 @@ impl SurfaceDesugar {
             InlineFieldKind::Reference(name)
         };
         Ok(InlineFieldIntent::new(kind, origin))
+    }
+
+    pub(super) fn lower_break_block(
+        break_block: syntax::BreakBlock,
+    ) -> Result<(BlockBreakKind, SourceSpan), Vec<Diagnostic>> {
+        let origin = break_block.origin();
+        let Some(kind_token) = break_block.kind_token() else {
+            return Err(vec![Diagnostic::internal_invariant(
+                "parsed break block has no directive name",
+                origin,
+            )]);
+        };
+        let directive = kind_token.text();
+        let kind = match directive {
+            "page_break" => BlockBreakKind::Page,
+            "column_break" => BlockBreakKind::Column,
+            _ => {
+                return Err(vec![Diagnostic::internal_invariant(
+                    "parsed break block has unknown directive name",
+                    origin,
+                )]);
+            }
+        };
+        let mut diagnostics = Vec::new();
+        for argument in break_block.call_arguments() {
+            let name = argument
+                .name()
+                .map_or_else(|| "<positional>".to_owned(), |t| t.text().to_owned());
+            let span = argument.name().map_or_else(
+                || argument.origin(),
+                |t| SourceSpan::from_range(t.text_range()),
+            );
+            diagnostics.push(Diagnostic::unsupported_break_argument(
+                directive, &name, span,
+            ));
+        }
+        if diagnostics.is_empty() {
+            Ok((kind, origin))
+        } else {
+            Err(diagnostics)
+        }
+    }
+
+    fn lower_inline_break(
+        inline_break: syntax::InlineBreak,
+    ) -> Result<(InlineBreakKind, SourceSpan), Vec<Diagnostic>> {
+        let origin = inline_break.origin();
+        let Some(kind_token) = inline_break.kind_token() else {
+            return Err(vec![Diagnostic::internal_invariant(
+                "parsed inline break has no directive name",
+                origin,
+            )]);
+        };
+        let directive = kind_token.text();
+        let mut diagnostics = Vec::new();
+        match directive {
+            "page_break" | "column_break" => {
+                for argument in inline_break.call_arguments() {
+                    let name = argument
+                        .name()
+                        .map_or_else(|| "<positional>".to_owned(), |t| t.text().to_owned());
+                    let span = argument.name().map_or_else(
+                        || argument.origin(),
+                        |t| SourceSpan::from_range(t.text_range()),
+                    );
+                    diagnostics.push(Diagnostic::unsupported_break_argument(
+                        directive, &name, span,
+                    ));
+                }
+                if diagnostics.is_empty() {
+                    let kind = if directive == "page_break" {
+                        InlineBreakKind::Page
+                    } else {
+                        InlineBreakKind::Column
+                    };
+                    Ok((kind, origin))
+                } else {
+                    Err(diagnostics)
+                }
+            }
+            "br" => {
+                let mut clear = None;
+                let mut clear_seen = false;
+                for argument in inline_break.call_arguments() {
+                    let argument_origin = argument.origin();
+                    let Some(name_token) = argument.name() else {
+                        diagnostics.push(Diagnostic::unsupported_break_argument(
+                            "br",
+                            "<positional>",
+                            argument_origin,
+                        ));
+                        continue;
+                    };
+                    let name = name_token.text();
+                    let name_span = SourceSpan::from_range(name_token.text_range());
+                    if name != "clear" {
+                        diagnostics.push(Diagnostic::unsupported_break_argument(
+                            "br", name, name_span,
+                        ));
+                        continue;
+                    }
+                    if clear_seen {
+                        diagnostics.push(Diagnostic::duplicate_break_argument("clear", name_span));
+                        continue;
+                    }
+                    clear_seen = true;
+                    let Some(value) = argument.value() else {
+                        diagnostics.push(Diagnostic::internal_invariant(
+                            "parsed break argument has no value",
+                            argument_origin,
+                        ));
+                        continue;
+                    };
+                    let parsed = value.dot_variant().and_then(|token| match token.text() {
+                        "none" => Some(BreakClear::None),
+                        "left" => Some(BreakClear::Left),
+                        "right" => Some(BreakClear::Right),
+                        "all" => Some(BreakClear::All),
+                        _ => None,
+                    });
+                    if let Some(parsed) = parsed {
+                        clear = Some(parsed);
+                    } else {
+                        diagnostics.push(Diagnostic::invalid_break_argument(
+                            "clear",
+                            "`.none`, `.left`, `.right`, or `.all`",
+                            value.origin(),
+                        ));
+                    }
+                }
+                if diagnostics.is_empty() {
+                    Ok((InlineBreakKind::Line { clear }, origin))
+                } else {
+                    Err(diagnostics)
+                }
+            }
+            _ => Err(vec![Diagnostic::internal_invariant(
+                "parsed inline break has unknown directive name",
+                origin,
+            )]),
+        }
+    }
+
+    fn lower_inline_tab(inline_tab: syntax::InlineTab) -> Result<SourceSpan, Vec<Diagnostic>> {
+        let origin = inline_tab.origin();
+        let mut diagnostics = Vec::new();
+        for argument in inline_tab.call_arguments() {
+            let name = argument
+                .name()
+                .map_or_else(|| "<positional>".to_owned(), |t| t.text().to_owned());
+            let span = argument.name().map_or_else(
+                || argument.origin(),
+                |t| SourceSpan::from_range(t.text_range()),
+            );
+            diagnostics.push(Diagnostic::unsupported_break_argument("tab", &name, span));
+        }
+        if diagnostics.is_empty() {
+            Ok(origin)
+        } else {
+            Err(diagnostics)
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn lower_link(
+        link: syntax::Link,
+        style_names: StyleNames<'_>,
+        content_controls: &mut ContentControlContext<'_>,
+        notes: &mut NoteCatalog,
+        bookmarks: &mut BookmarkCatalog,
+        comments: &mut CommentCatalog,
+        revisions: &mut RevisionCatalog,
+        story: ContentStory,
+    ) -> Result<Hyperlink, Vec<Diagnostic>> {
+        let origin = link.origin();
+        let mut url = None;
+        let mut url_seen = false;
+        let mut bookmark = None;
+        let mut bookmark_seen = false;
+        let mut tooltip = None;
+        let mut tooltip_seen = false;
+        let mut diagnostics = Vec::new();
+
+        for argument in link.call_arguments() {
+            let argument_origin = argument.origin();
+            let Some(value) = argument.value() else {
+                diagnostics.push(Diagnostic::internal_invariant(
+                    "parsed link argument has no value",
+                    argument_origin,
+                ));
+                continue;
+            };
+            match argument.name() {
+                None => {
+                    if url_seen {
+                        diagnostics
+                            .push(Diagnostic::duplicate_link_argument("url", argument_origin));
+                        continue;
+                    }
+                    url_seen = true;
+                    url = Self::lower_link_url(value, &mut diagnostics);
+                }
+                Some(name_token) => {
+                    let name = name_token.text();
+                    let name_span = SourceSpan::from_range(name_token.text_range());
+                    match name {
+                        "url" => {
+                            if url_seen {
+                                diagnostics
+                                    .push(Diagnostic::duplicate_link_argument("url", name_span));
+                                continue;
+                            }
+                            url_seen = true;
+                            url = Self::lower_link_url(value, &mut diagnostics);
+                        }
+                        "bookmark" => {
+                            if bookmark_seen {
+                                diagnostics.push(Diagnostic::duplicate_link_argument(
+                                    "bookmark", name_span,
+                                ));
+                                continue;
+                            }
+                            bookmark_seen = true;
+                            let Some(token) = value.scalar_token().filter(|token| {
+                                !value.is_negative()
+                                    && token.kind() == syntax::SyntaxKind::StringLiteral
+                            }) else {
+                                diagnostics.push(Diagnostic::invalid_link_argument(
+                                    "bookmark",
+                                    "a non-empty bookmark name string",
+                                    value.origin(),
+                                ));
+                                continue;
+                            };
+                            let token_origin = SourceSpan::from_range(token.text_range());
+                            match Self::decode_string_literal(token.text(), token_origin) {
+                                Ok((text, _)) if !text.is_empty() => {
+                                    bookmark = Some(BookmarkName::new(text, token_origin));
+                                }
+                                Ok(_) => diagnostics.push(Diagnostic::invalid_link_argument(
+                                    "bookmark",
+                                    "a non-empty bookmark name string",
+                                    value.origin(),
+                                )),
+                                Err(error) => diagnostics.push(error),
+                            }
+                        }
+                        "tooltip" => {
+                            if tooltip_seen {
+                                diagnostics.push(Diagnostic::duplicate_link_argument(
+                                    "tooltip", name_span,
+                                ));
+                                continue;
+                            }
+                            tooltip_seen = true;
+                            let Some(token) = value.scalar_token().filter(|token| {
+                                !value.is_negative()
+                                    && token.kind() == syntax::SyntaxKind::StringLiteral
+                            }) else {
+                                diagnostics.push(Diagnostic::invalid_link_argument(
+                                    "tooltip",
+                                    "a non-empty string",
+                                    value.origin(),
+                                ));
+                                continue;
+                            };
+                            let token_origin = SourceSpan::from_range(token.text_range());
+                            match Self::decode_string_literal(token.text(), token_origin) {
+                                Ok((text, provenance)) if !text.is_empty() => {
+                                    tooltip = Some(TextFragment::from_source(
+                                        text,
+                                        provenance,
+                                        token_origin,
+                                    ));
+                                }
+                                Ok(_) => diagnostics.push(Diagnostic::invalid_link_argument(
+                                    "tooltip",
+                                    "a non-empty string",
+                                    value.origin(),
+                                )),
+                                Err(error) => diagnostics.push(error),
+                            }
+                        }
+                        unsupported => {
+                            diagnostics.push(Diagnostic::unsupported_link_argument(
+                                unsupported,
+                                name_span,
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+
+        if url_seen && bookmark_seen {
+            diagnostics.push(Diagnostic::invalid_link_argument(
+                "url",
+                "specified without `bookmark` (choose either `url` or `bookmark`)",
+                origin,
+            ));
+        } else if !url_seen && !bookmark_seen {
+            diagnostics.push(Diagnostic::missing_link_argument(origin));
+        }
+
+        let content = match link.content() {
+            Some(content) if content.items().next().is_some() => {
+                let diagnostics_before = diagnostics.len();
+                Self::validate_link_content(&content, &mut diagnostics);
+                if diagnostics.len() == diagnostics_before {
+                    match Self::lower_inline_sequence(
+                        content,
+                        style_names,
+                        content_controls,
+                        notes,
+                        bookmarks,
+                        comments,
+                        revisions,
+                        story,
+                    ) {
+                        Ok(content) => content,
+                        Err(mut errors) => {
+                            diagnostics.append(&mut errors);
+                            InlineSequence::new()
+                        }
+                    }
+                } else {
+                    InlineSequence::new()
+                }
+            }
+            _ => {
+                diagnostics.push(Diagnostic::empty_link(origin));
+                InlineSequence::new()
+            }
+        };
+
+        if !diagnostics.is_empty() {
+            return Err(diagnostics);
+        }
+        let target = if let Some(url) = url {
+            LinkTarget::Url(url)
+        } else if let Some(bookmark) = bookmark {
+            LinkTarget::Bookmark(bookmark)
+        } else {
+            return Err(vec![Diagnostic::missing_link_argument(origin)]);
+        };
+        Ok(Hyperlink::new(target, tooltip, content, origin))
+    }
+
+    fn lower_link_url(
+        value: syntax::Expression,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) -> Option<TextFragment> {
+        const EXPECTED: &str =
+            "a valid `http://`, `https://`, `mailto:`, or `tel:` URL without whitespace";
+        let Some(token) = value.scalar_token().filter(|token| {
+            !value.is_negative() && token.kind() == syntax::SyntaxKind::StringLiteral
+        }) else {
+            diagnostics.push(Diagnostic::invalid_link_argument(
+                "url",
+                EXPECTED,
+                value.origin(),
+            ));
+            return None;
+        };
+        let token_origin = SourceSpan::from_range(token.text_range());
+        let (decoded, provenance) = match Self::decode_string_literal(token.text(), token_origin) {
+            Ok(decoded) => decoded,
+            Err(error) => {
+                diagnostics.push(error);
+                return None;
+            }
+        };
+        if !Self::is_supported_link_url(&decoded) {
+            diagnostics.push(Diagnostic::invalid_link_argument(
+                "url",
+                EXPECTED,
+                value.origin(),
+            ));
+            return None;
+        }
+        Some(TextFragment::from_source(decoded, provenance, token_origin))
+    }
+
+    fn is_supported_link_url(url: &str) -> bool {
+        if url.is_empty() || url.bytes().any(|byte| byte <= 0x20 || byte == 0x7F) {
+            return false;
+        }
+        let Some((scheme, rest)) = url.split_once(':') else {
+            return false;
+        };
+        if scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https") {
+            let Some(after_slashes) = rest.strip_prefix("//") else {
+                return false;
+            };
+            let host = after_slashes
+                .split(['/', '?', '#'])
+                .next()
+                .unwrap_or_default();
+            !host.is_empty()
+        } else if scheme.eq_ignore_ascii_case("mailto") || scheme.eq_ignore_ascii_case("tel") {
+            !rest.is_empty()
+        } else {
+            false
+        }
+    }
+
+    fn validate_link_content(content: &syntax::InlineSequence, diagnostics: &mut Vec<Diagnostic>) {
+        for inline in content.items() {
+            match inline {
+                syntax::Inline::Link(nested) => {
+                    diagnostics.push(Diagnostic::nested_link(nested.origin()));
+                }
+                syntax::Inline::Strong(span)
+                | syntax::Inline::Emphasis(span)
+                | syntax::Inline::Underline(span)
+                | syntax::Inline::Superscript(span)
+                | syntax::Inline::Subscript(span)
+                | syntax::Inline::Strikethrough(span) => {
+                    if let Some(inner) = span.content() {
+                        Self::validate_link_content(&inner, diagnostics);
+                    }
+                }
+                syntax::Inline::Span(span) => {
+                    if let Some(inner) = span.content() {
+                        Self::validate_link_content(&inner, diagnostics);
+                    }
+                }
+                syntax::Inline::Bookmark(bookmark) => {
+                    if let Some(inner) = bookmark.content() {
+                        Self::validate_link_content(&inner, diagnostics);
+                    }
+                }
+                syntax::Inline::Comment(comment) => {
+                    if let Some(inner) = comment.content() {
+                        Self::validate_link_content(&inner, diagnostics);
+                    }
+                }
+                syntax::Inline::Revision(revision) => {
+                    if let Some(inner) = revision.content() {
+                        Self::validate_link_content(&inner, diagnostics);
+                    }
+                }
+                syntax::Inline::ContentControl(control) => {
+                    if let Some(inner) = control.content() {
+                        Self::validate_link_content(&inner, diagnostics);
+                    }
+                }
+                syntax::Inline::Text(_)
+                | syntax::Inline::Value(_)
+                | syntax::Inline::Field(_)
+                | syntax::Inline::Note(_)
+                | syntax::Inline::Break(_)
+                | syntax::Inline::Tab(_) => {}
+            }
+        }
     }
 }

@@ -1,48 +1,100 @@
 use super::*;
 
-impl SurfaceDesugar {
-    pub(super) fn lower_style_font(
+#[derive(Clone, Copy)]
+pub(super) enum FontDiagnosticTarget {
+    Style,
+    Span,
+}
+
+impl FontDiagnosticTarget {
+    fn duplicate(self, name: &str, span: SourceSpan) -> Diagnostic {
+        match self {
+            Self::Style => Diagnostic::duplicate_style_property(name, span),
+            Self::Span => Diagnostic::duplicate_span_argument(name, span),
+        }
+    }
+}
+
+#[derive(Default)]
+pub(super) struct FontPropertyAccumulator {
+    family: Option<FontFamilyPlan>,
+    size: Option<FontSize>,
+    bold: Option<bool>,
+    italic: Option<bool>,
+    underline: Option<UnderlineStyle>,
+    baseline: Option<BaselinePosition>,
+    strikethrough: Option<bool>,
+    emphasis_mark: Option<EmphasisMark>,
+    scale: Option<FontScalePercent>,
+    spacing: Option<CharSpacing>,
+    position: Option<BaselineOffset>,
+    double_strikethrough: Option<bool>,
+    all_caps: Option<bool>,
+    small_caps: Option<bool>,
+    outline: Option<bool>,
+    shadow: Option<bool>,
+    emboss: Option<bool>,
+    imprint: Option<bool>,
+    hidden: Option<bool>,
+    kerning: Option<Kerning>,
+    underline_color: Option<UnderlineColor>,
+    underline_color_origin: Option<SourceSpan>,
+    highlight: Option<HighlightColor>,
+    double_strikethrough_origin: Option<SourceSpan>,
+    imprint_origin: Option<SourceSpan>,
+    position_origin: Option<SourceSpan>,
+    seen: IndexMap<String, ()>,
+}
+
+impl FontPropertyAccumulator {
+    pub(super) fn is_field_name(name: &str) -> bool {
+        matches!(
+            name,
+            "family"
+                | "size"
+                | "bold"
+                | "italic"
+                | "underline"
+                | "baseline"
+                | "strikethrough"
+                | "emphasis_mark"
+                | "scale"
+                | "spacing"
+                | "position"
+                | "double_strikethrough"
+                | "all_caps"
+                | "small_caps"
+                | "outline"
+                | "shadow"
+                | "emboss"
+                | "imprint"
+                | "hidden"
+                | "kerning"
+                | "underline_color"
+                | "highlight"
+        )
+    }
+
+    pub(super) fn has_any_field(&self) -> bool {
+        !self.seen.is_empty()
+    }
+
+    pub(super) fn apply_record(
+        &mut self,
         expression: syntax::Expression,
         has_theme: bool,
+        duplicate_target: FontDiagnosticTarget,
         diagnostics: &mut Vec<Diagnostic>,
-    ) -> FontProperties {
+    ) {
         let origin = expression.origin();
         let Some(record) = expression.record() else {
             diagnostics.push(Diagnostic::invalid_style_property(
-            "font",
-            "`(family: ..., size: ..., bold: ..., italic: ..., underline: ..., baseline: ..., strikethrough: ..., emphasis_mark: ..., scale: ..., spacing: ..., position: ...)`",
-            origin,
-        ));
-            return FontProperties::default();
+                "font",
+                "`{ family: ..., size: ..., bold: ..., italic: ..., underline: ..., baseline: ..., strikethrough: ..., emphasis_mark: ..., scale: ..., spacing: ..., position: ... }`",
+                origin,
+            ));
+            return;
         };
-        let mut family = None;
-        let mut size = None;
-        let mut bold = None;
-        let mut italic = None;
-        let mut underline = None;
-        let mut baseline = None;
-        let mut strikethrough = None;
-        let mut emphasis_mark = None;
-        let mut scale = None;
-        let mut spacing = None;
-        let mut position = None;
-        let mut double_strikethrough = None;
-        let mut all_caps = None;
-        let mut small_caps = None;
-        let mut outline = None;
-        let mut shadow = None;
-        let mut emboss = None;
-        let mut imprint = None;
-        let mut hidden = None;
-        let mut kerning = None;
-        let mut underline_color = None;
-        let mut underline_color_origin = None;
-        let mut highlight = None;
-        let mut double_strikethrough_origin = None;
-        let mut imprint_origin = None;
-        let mut position_origin = None;
-        let mut seen = IndexMap::<String, ()>::new();
-
         for field in record.arguments() {
             let field_origin = field.origin();
             let Some(name_token) = field.name() else {
@@ -53,14 +105,6 @@ impl SurfaceDesugar {
                 continue;
             };
             let name = name_token.text();
-            let qualified = format!("font.{name}");
-            if seen.insert(name.to_owned(), ()).is_some() {
-                diagnostics.push(Diagnostic::duplicate_style_property(
-                    &qualified,
-                    field_origin,
-                ));
-                continue;
-            }
             let Some(value) = field.value() else {
                 diagnostics.push(Diagnostic::internal_invariant(
                     "parsed font field has no value",
@@ -68,134 +112,218 @@ impl SurfaceDesugar {
                 ));
                 continue;
             };
-            match name {
-            "family" => {
-                family = Self::lower_style_font_family(value, has_theme, diagnostics);
+            if !self.apply_field(
+                name,
+                value,
+                field_origin,
+                "font.",
+                has_theme,
+                duplicate_target,
+                diagnostics,
+            ) {
+                diagnostics.push(Diagnostic::invalid_style_property(
+                    &format!("font.{name}"),
+                    "`family`, `size`, `bold`, `italic`, `underline`, `baseline`, `strikethrough`, `emphasis_mark`, `scale`, `spacing`, `position`, `double_strikethrough`, `all_caps`, `small_caps`, `outline`, `shadow`, `emboss`, `imprint`, `hidden`, `kerning`, `underline_color`, or `highlight`",
+                    field_origin,
+                ));
             }
-            "size" => size = Self::lower_font_size(value, diagnostics),
-            "bold" => bold = Self::lower_style_boolean(value, &qualified, diagnostics),
-            "italic" => italic = Self::lower_style_boolean(value, &qualified, diagnostics),
-            "underline" => underline = Self::lower_underline_style(value, diagnostics),
-            "baseline" => baseline = Self::lower_baseline_position(value, diagnostics),
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn apply_field(
+        &mut self,
+        name: &str,
+        value: syntax::Expression,
+        field_origin: SourceSpan,
+        prefix: &str,
+        has_theme: bool,
+        duplicate_target: FontDiagnosticTarget,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) -> bool {
+        if !Self::is_field_name(name) {
+            return false;
+        }
+        let qualified = format!("{prefix}{name}");
+        if self.seen.insert(name.to_owned(), ()).is_some() {
+            diagnostics.push(duplicate_target.duplicate(&qualified, field_origin));
+            return true;
+        }
+        let diag_name = format!("font.{name}");
+        match name {
+            "family" => {
+                self.family =
+                    SurfaceDesugar::lower_style_font_family(value, has_theme, diagnostics);
+            }
+            "size" => self.size = SurfaceDesugar::lower_font_size(value, diagnostics),
+            "bold" => {
+                self.bold = SurfaceDesugar::lower_style_boolean(value, &diag_name, diagnostics)
+            }
+            "italic" => {
+                self.italic = SurfaceDesugar::lower_style_boolean(value, &diag_name, diagnostics);
+            }
+            "underline" => {
+                self.underline = SurfaceDesugar::lower_underline_style(value, diagnostics);
+            }
+            "baseline" => {
+                self.baseline = SurfaceDesugar::lower_baseline_position(value, diagnostics);
+            }
             "strikethrough" => {
-                strikethrough = Self::lower_style_boolean(value, &qualified, diagnostics);
+                self.strikethrough =
+                    SurfaceDesugar::lower_style_boolean(value, &diag_name, diagnostics);
             }
             "emphasis_mark" => {
-                emphasis_mark = Self::lower_emphasis_mark(value, diagnostics);
+                self.emphasis_mark = SurfaceDesugar::lower_emphasis_mark(value, diagnostics);
             }
-            "scale" => scale = Self::lower_font_scale(value, diagnostics),
-            "spacing" => spacing = Self::lower_char_spacing(value, diagnostics),
+            "scale" => self.scale = SurfaceDesugar::lower_font_scale(value, diagnostics),
+            "spacing" => self.spacing = SurfaceDesugar::lower_char_spacing(value, diagnostics),
             "position" => {
-                position = Self::lower_baseline_offset(value, diagnostics);
-                if position.is_some() {
-                    position_origin = Some(field_origin);
+                self.position = SurfaceDesugar::lower_baseline_offset(value, diagnostics);
+                if self.position.is_some() {
+                    self.position_origin = Some(field_origin);
                 }
             }
             "double_strikethrough" => {
-                double_strikethrough =
-                    Self::lower_style_boolean(value, &qualified, diagnostics);
-                if double_strikethrough.is_some() {
-                    double_strikethrough_origin = Some(field_origin);
+                self.double_strikethrough =
+                    SurfaceDesugar::lower_style_boolean(value, &diag_name, diagnostics);
+                if self.double_strikethrough.is_some() {
+                    self.double_strikethrough_origin = Some(field_origin);
                 }
             }
-            "all_caps" => all_caps = Self::lower_style_boolean(value, &qualified, diagnostics),
+            "all_caps" => {
+                self.all_caps = SurfaceDesugar::lower_style_boolean(value, &diag_name, diagnostics);
+            }
             "small_caps" => {
-                small_caps = Self::lower_style_boolean(value, &qualified, diagnostics);
+                self.small_caps =
+                    SurfaceDesugar::lower_style_boolean(value, &diag_name, diagnostics);
             }
-            "outline" => outline = Self::lower_style_boolean(value, &qualified, diagnostics),
-            "shadow" => shadow = Self::lower_style_boolean(value, &qualified, diagnostics),
-            "emboss" => emboss = Self::lower_style_boolean(value, &qualified, diagnostics),
+            "outline" => {
+                self.outline = SurfaceDesugar::lower_style_boolean(value, &diag_name, diagnostics);
+            }
+            "shadow" => {
+                self.shadow = SurfaceDesugar::lower_style_boolean(value, &diag_name, diagnostics);
+            }
+            "emboss" => {
+                self.emboss = SurfaceDesugar::lower_style_boolean(value, &diag_name, diagnostics);
+            }
             "imprint" => {
-                imprint = Self::lower_style_boolean(value, &qualified, diagnostics);
-                if imprint.is_some() {
-                    imprint_origin = Some(field_origin);
+                self.imprint = SurfaceDesugar::lower_style_boolean(value, &diag_name, diagnostics);
+                if self.imprint.is_some() {
+                    self.imprint_origin = Some(field_origin);
                 }
             }
-            "hidden" => hidden = Self::lower_style_boolean(value, &qualified, diagnostics),
-            "kerning" => kerning = Self::lower_kerning(value, diagnostics),
-            "underline_color" => {
-                underline_color = Self::lower_underline_color(value, diagnostics);
-                underline_color_origin = underline_color.map(|_| field_origin);
+            "hidden" => {
+                self.hidden = SurfaceDesugar::lower_style_boolean(value, &diag_name, diagnostics);
             }
-            "highlight" => highlight = Self::lower_highlight_color(value, diagnostics),
-            unsupported => diagnostics.push(Diagnostic::invalid_style_property(
-                &format!("font.{unsupported}"),
-                "`family`, `size`, `bold`, `italic`, `underline`, `baseline`, `strikethrough`, `emphasis_mark`, `scale`, `spacing`, `position`, `double_strikethrough`, `all_caps`, `small_caps`, `outline`, `shadow`, `emboss`, `imprint`, `hidden`, `kerning`, `underline_color`, or `highlight`",
-                field_origin,
-            )),
+            "kerning" => self.kerning = SurfaceDesugar::lower_kerning(value, diagnostics),
+            "underline_color" => {
+                self.underline_color = SurfaceDesugar::lower_underline_color(value, diagnostics);
+                self.underline_color_origin = self.underline_color.map(|_| field_origin);
+            }
+            "highlight" => {
+                self.highlight = SurfaceDesugar::lower_highlight_color(value, diagnostics);
+            }
+            _ => unreachable!("checked by Self::is_field_name"),
         }
-        }
-        if underline.is_none()
-            && let Some(origin) = underline_color_origin
+        true
+    }
+
+    pub(super) fn finish(
+        mut self,
+        origin: SourceSpan,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) -> FontProperties {
+        if self.underline.is_none()
+            && let Some(origin) = self.underline_color_origin
         {
             diagnostics.push(Diagnostic::invalid_style_property(
                 "font.underline_color",
                 "only together with an `underline` value",
                 origin,
             ));
-            underline_color = None;
+            self.underline_color = None;
         }
-        if strikethrough == Some(true) && double_strikethrough == Some(true) {
+        if self.strikethrough == Some(true) && self.double_strikethrough == Some(true) {
             diagnostics.push(Diagnostic::invalid_style_property(
                 "font.double_strikethrough",
                 "not together with `strikethrough: true`",
-                double_strikethrough_origin.unwrap_or(origin),
+                self.double_strikethrough_origin.unwrap_or(origin),
             ));
-            double_strikethrough = None;
+            self.double_strikethrough = None;
         }
-        if emboss == Some(true) && imprint == Some(true) {
+        if self.emboss == Some(true) && self.imprint == Some(true) {
             diagnostics.push(Diagnostic::invalid_style_property(
                 "font.imprint",
                 "not together with `emboss: true`",
-                imprint_origin.unwrap_or(origin),
+                self.imprint_origin.unwrap_or(origin),
             ));
-            imprint = None;
+            self.imprint = None;
         }
         if matches!(
-            baseline,
+            self.baseline,
             Some(BaselinePosition::Superscript) | Some(BaselinePosition::Subscript)
-        ) && position.is_some_and(|position| position.half_points() != 0)
+        ) && self
+            .position
+            .is_some_and(|position| position.half_points() != 0)
         {
             diagnostics.push(Diagnostic::invalid_style_property(
                 "font.position",
-                "not together with `baseline: superscript` or `baseline: subscript`",
-                position_origin.unwrap_or(origin),
+                "not together with `baseline: .superscript` or `baseline: .subscript`",
+                self.position_origin.unwrap_or(origin),
             ));
-            position = None;
+            self.position = None;
         }
         FontProperties::new((
-            family,
-            size,
-            bold,
-            italic,
-            underline,
-            baseline,
-            strikethrough,
-            emphasis_mark,
-            scale,
-            spacing,
-            position,
-            double_strikethrough,
-            all_caps,
-            small_caps,
-            outline,
-            shadow,
-            emboss,
-            imprint,
-            hidden,
-            kerning,
-            underline_color,
-            highlight,
+            self.family,
+            self.size,
+            self.bold,
+            self.italic,
+            self.underline,
+            self.baseline,
+            self.strikethrough,
+            self.emphasis_mark,
+            self.scale,
+            self.spacing,
+            self.position,
+            self.double_strikethrough,
+            self.all_caps,
+            self.small_caps,
+            self.outline,
+            self.shadow,
+            self.emboss,
+            self.imprint,
+            self.hidden,
+            self.kerning,
+            self.underline_color,
+            self.highlight,
         ))
+    }
+}
+
+impl SurfaceDesugar {
+    pub(super) fn lower_style_font(
+        expression: syntax::Expression,
+        has_theme: bool,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) -> FontProperties {
+        let origin = expression.origin();
+        let mut accumulator = FontPropertyAccumulator::default();
+        accumulator.apply_record(
+            expression,
+            has_theme,
+            FontDiagnosticTarget::Style,
+            diagnostics,
+        );
+        accumulator.finish(origin, diagnostics)
     }
     pub(super) fn lower_underline_style(
         expression: syntax::Expression,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Option<UnderlineStyle> {
-        Self::lower_style_identifier(
+        Self::lower_style_variant(
             expression,
             "font.underline",
-            "`none`, `single`, `words`, `double`, `thick`, `dotted`, `dotted_heavy`, `dash`, `dashed_heavy`, `dash_long`, `dash_long_heavy`, `dot_dash`, `dash_dot_heavy`, `dot_dot_dash`, `dash_dot_dot_heavy`, `wave`, `wavy_heavy`, or `wavy_double`",
+            "`.none`, `.single`, `.words`, `.double`, `.thick`, `.dotted`, `.dotted_heavy`, `.dash`, `.dashed_heavy`, `.dash_long`, `.dash_long_heavy`, `.dot_dash`, `.dash_dot_heavy`, `.dot_dot_dash`, `.dash_dot_dot_heavy`, `.wave`, `.wavy_heavy`, or `.wavy_double`",
             |value| match value {
                 "none" => Some(UnderlineStyle::None),
                 "single" => Some(UnderlineStyle::Single),
@@ -224,10 +352,10 @@ impl SurfaceDesugar {
         expression: syntax::Expression,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Option<BaselinePosition> {
-        Self::lower_style_identifier(
+        Self::lower_style_variant(
             expression,
             "font.baseline",
-            "`normal`, `superscript`, or `subscript`",
+            "`.normal`, `.superscript`, or `.subscript`",
             |value| match value {
                 "normal" => Some(BaselinePosition::Normal),
                 "superscript" => Some(BaselinePosition::Superscript),
@@ -241,10 +369,10 @@ impl SurfaceDesugar {
         expression: syntax::Expression,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Option<EmphasisMark> {
-        Self::lower_style_identifier(
+        Self::lower_style_variant(
             expression,
             "font.emphasis_mark",
-            "`none`, `dot`, `comma`, `circle`, or `under_dot`",
+            "`.none`, `.dot`, `.comma`, `.circle`, or `.under_dot`",
             |value| match value {
                 "none" => Some(EmphasisMark::None),
                 "dot" => Some(EmphasisMark::Dot),
@@ -256,22 +384,15 @@ impl SurfaceDesugar {
             diagnostics,
         )
     }
-    pub(super) fn lower_style_identifier<T>(
+    pub(super) fn lower_style_variant<T>(
         expression: syntax::Expression,
         name: &str,
         expected: &str,
         parse: impl FnOnce(&str) -> Option<T>,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Option<T> {
-        let value = (!expression.is_negative())
-            .then(|| expression.scalar_token())
-            .flatten()
-            .filter(|token| {
-                matches!(
-                    token.kind(),
-                    syntax::SyntaxKind::Identifier | syntax::SyntaxKind::NoneKeyword
-                )
-            })
+        let value = expression
+            .dot_variant()
             .and_then(|token| parse(token.text()));
         if value.is_none() {
             diagnostics.push(Diagnostic::invalid_style_property(
@@ -465,11 +586,7 @@ impl SurfaceDesugar {
             ("八号", 10),
         ];
         let origin = expression.origin();
-        let size = if let Some(token) = (!expression.is_negative())
-            .then(|| expression.scalar_token())
-            .flatten()
-            .filter(|token| token.kind() == syntax::SyntaxKind::Identifier)
-        {
+        let size = if let Some(token) = expression.dot_variant() {
             CHINESE_SIZES
                 .iter()
                 .find(|(name, _)| *name == token.text())
@@ -493,7 +610,7 @@ impl SurfaceDesugar {
         if size.is_none() {
             diagnostics.push(Diagnostic::invalid_style_property(
                 "font.size",
-                "a positive `pt` length from 1pt through 1638.5pt exactly representable in half-points, or a Chinese type size (`初号` through `八号`)",
+                "a positive `pt` length from 1pt through 1638.5pt exactly representable in half-points, or a Chinese type size (`.初号` through `.八号`)",
                 origin,
             ));
         }
@@ -614,11 +731,7 @@ impl SurfaceDesugar {
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Option<UnderlineColor> {
         let origin = expression.origin();
-        let color = if let Some(token) = (!expression.is_negative())
-            .then(|| expression.scalar_token())
-            .flatten()
-            .filter(|token| token.kind() == syntax::SyntaxKind::Identifier)
-        {
+        let color = if let Some(token) = expression.dot_variant() {
             (token.text() == "auto").then_some(UnderlineColor::Auto)
         } else {
             (!expression.is_negative())
@@ -637,7 +750,7 @@ impl SurfaceDesugar {
         if color.is_none() {
             diagnostics.push(Diagnostic::invalid_style_property(
                 "font.underline_color",
-                "`auto` or a `#RRGGBB` color",
+                "`.auto` or a `#RRGGBB` color",
                 origin,
             ));
         }
@@ -647,10 +760,10 @@ impl SurfaceDesugar {
         expression: syntax::Expression,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Option<HighlightColor> {
-        Self::lower_style_identifier(
+        Self::lower_style_variant(
             expression,
             "font.highlight",
-            "`none`, `black`, `blue`, `cyan`, `green`, `magenta`, `red`, `yellow`, `white`, `dark_blue`, `dark_cyan`, `dark_green`, `dark_magenta`, `dark_red`, `dark_yellow`, `dark_gray`, or `light_gray`",
+            "`.none`, `.black`, `.blue`, `.cyan`, `.green`, `.magenta`, `.red`, `.yellow`, `.white`, `.dark_blue`, `.dark_cyan`, `.dark_green`, `.dark_magenta`, `.dark_red`, `.dark_yellow`, `.dark_gray`, or `.light_gray`",
             |value| match value {
                 "none" => Some(HighlightColor::None),
                 "black" => Some(HighlightColor::Black),

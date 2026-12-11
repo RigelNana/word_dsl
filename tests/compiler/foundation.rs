@@ -1,7 +1,7 @@
 use super::*;
 #[test]
 fn compiler_matches_the_hand_built_lir_and_is_deterministic() -> Result<(), Box<dyn Error>> {
-    let source = "document {\n  paragraph [Hello, & Word <1>.]\n}\n";
+    let source = "@document {\n  @p [Hello, & Word <1>.]\n}\n";
     let compiler = Compiler::new();
 
     let first = compiler.build(source, Cursor::new(Vec::new()))?;
@@ -36,12 +36,14 @@ fn compiler_matches_the_hand_built_lir_and_is_deterministic() -> Result<(), Box<
 #[test]
 fn metadata_emits_deterministic_schema_valid_core_properties() -> Result<(), Box<dyn Error>> {
     let source = concat!(
+        "---\n",
         "metadata {\n",
         "  title: \"季度 & 销售报告\"\n",
         "  author: [\"销售部\", \"财务部\"]\n",
         "  language: \"zh-CN\"\n",
         "}\n",
-        "document { paragraph [Metadata contract] }\n",
+        "---\n",
+        "@document { @p [Metadata contract] }\n",
     );
     let compiler = Compiler::new();
     let first = compiler.build(source, Cursor::new(Vec::new()))?;
@@ -96,6 +98,7 @@ fn invalid_metadata_reports_all_diagnostics_without_writing() -> Result<(), Box<
     let cases: [(&str, &[DiagnosticCode]); 2] = [
         (
             concat!(
+                "---\n",
                 "metadata {\n",
                 "  title: 1\n",
                 "  title: \"duplicate\"\n",
@@ -103,7 +106,8 @@ fn invalid_metadata_reports_all_diagnostics_without_writing() -> Result<(), Box<
                 "  language: \"not_a_tag\"\n",
                 "  company: \"unsupported\"\n",
                 "}\n",
-                "paragraph [Must not emit]\n",
+                "---\n",
+                "@p [Must not emit]\n",
             ),
             &[
                 DiagnosticCode::InvalidMetadataProperty,
@@ -115,9 +119,11 @@ fn invalid_metadata_reports_all_diagnostics_without_writing() -> Result<(), Box<
         ),
         (
             concat!(
+                "---\n",
                 "metadata { title: \"first\" }\n",
                 "metadata { title: \"second\" }\n",
-                "paragraph [Must not emit]\n",
+                "---\n",
+                "@p [Must not emit]\n",
             ),
             &[DiagnosticCode::DuplicateMetadata],
         ),
@@ -149,7 +155,7 @@ fn invalid_metadata_reports_all_diagnostics_without_writing() -> Result<(), Box<
 }
 #[test]
 fn syntax_errors_leave_the_destination_empty() -> Result<(), Box<dyn Error>> {
-    let source = "document {\n  paragraph [Hello\n}";
+    let source = "@document {\n  @p [Hello\n}";
     let result = Compiler::new().build(source, Cursor::new(Vec::new()));
     let failure = match result {
         Err(BuildError::InvalidSource(failure)) => failure,
@@ -218,8 +224,8 @@ fn source_file_maps_crlf_and_unicode_without_splitting_utf8() -> Result<(), Box<
 }
 #[test]
 fn implicit_and_explicit_documents_emit_identical_docx() -> Result<(), Box<dyn Error>> {
-    let explicit = CompiledDocx::compile("document {\n  paragraph [相同内容]\n}\n")?;
-    let implicit = CompiledDocx::compile("paragraph [相同内容]\n")?;
+    let explicit = CompiledDocx::compile("@document {\n  @p [相同内容]\n}\n")?;
+    let implicit = CompiledDocx::compile("@p [相同内容]\n")?;
 
     assert_eq!(explicit.bytes(), implicit.bytes());
     Ok(())

@@ -55,21 +55,28 @@ impl<W: Write + Seek> Emitter<W> {
         xml.write_event(Event::Start(relationships))?;
 
         for (index, relationship) in package.relationships_from(source).enumerate() {
-            let RelationshipTarget::Internal(target) = relationship.target();
-            let target = match source {
-                RelationshipSource::PackageRoot => {
-                    package.part(target).name().zip_name().to_owned()
-                }
-                RelationshipSource::Part(source) => package
-                    .part(target)
-                    .name()
-                    .relative_target_from(package.part(source).name()),
-            };
             let id = format!("rId{}", index + 1);
             let mut element = BytesStart::new("Relationship");
             element.push_attribute(("Id", id.as_str()));
             element.push_attribute(("Type", relationship.kind().type_uri()));
-            element.push_attribute(("Target", target.as_str()));
+            match relationship.target() {
+                RelationshipTarget::Internal(target) => {
+                    let target = match source {
+                        RelationshipSource::PackageRoot => {
+                            package.part(*target).name().zip_name().to_owned()
+                        }
+                        RelationshipSource::Part(source) => package
+                            .part(*target)
+                            .name()
+                            .relative_target_from(package.part(source).name()),
+                    };
+                    element.push_attribute(("Target", target.as_str()));
+                }
+                RelationshipTarget::External(url) => {
+                    element.push_attribute(("Target", url.as_str()));
+                    element.push_attribute(("TargetMode", "External"));
+                }
+            }
             xml.write_event(Event::Empty(element))?;
         }
 

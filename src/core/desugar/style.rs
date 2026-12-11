@@ -1,3 +1,4 @@
+use super::font::{FontDiagnosticTarget, FontPropertyAccumulator};
 use super::paragraph::DiagnosticReporter;
 use super::*;
 
@@ -77,7 +78,7 @@ impl SurfaceDesugar {
         has_theme: bool,
     ) -> Result<CharacterStyle, Vec<Diagnostic>> {
         let origin = declaration.origin();
-        let mut font = FontProperties::default();
+        let mut font = FontPropertyAccumulator::default();
         let mut color = None;
         let mut seen = IndexMap::<String, ()>::new();
         let mut diagnostics = Vec::new();
@@ -92,13 +93,6 @@ impl SurfaceDesugar {
                 continue;
             };
             let property_name = name_token.text();
-            if seen.insert(property_name.to_owned(), ()).is_some() {
-                diagnostics.push(Diagnostic::duplicate_style_property(
-                    property_name,
-                    property_origin,
-                ));
-                continue;
-            }
             let Some(value) = property.value() else {
                 diagnostics.push(Diagnostic::internal_invariant(
                     "parsed style property has no value",
@@ -106,20 +100,45 @@ impl SurfaceDesugar {
                 ));
                 continue;
             };
+            if FontPropertyAccumulator::is_field_name(property_name) {
+                font.apply_field(
+                    property_name,
+                    value,
+                    property_origin,
+                    "",
+                    has_theme,
+                    FontDiagnosticTarget::Style,
+                    &mut diagnostics,
+                );
+                continue;
+            }
+            if seen.insert(property_name.to_owned(), ()).is_some() {
+                diagnostics.push(Diagnostic::duplicate_style_property(
+                    property_name,
+                    property_origin,
+                ));
+                continue;
+            }
             match property_name {
                 "font" => {
-                    font = Self::lower_style_font(value, has_theme, &mut diagnostics);
+                    font.apply_record(
+                        value,
+                        has_theme,
+                        FontDiagnosticTarget::Style,
+                        &mut diagnostics,
+                    );
                 }
                 "color" => {
                     color = Self::lower_style_color(value, has_theme, &mut diagnostics);
                 }
                 unsupported => diagnostics.push(Diagnostic::invalid_style_property(
                     unsupported,
-                    "`font` or `color` in a character style",
+                    "`font`, `color`, or a font property in a character style",
                     property_origin,
                 )),
             }
         }
+        let font = font.finish(origin, &mut diagnostics);
 
         if diagnostics.is_empty() {
             Ok(CharacterStyle::new(

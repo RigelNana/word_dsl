@@ -172,7 +172,7 @@ pub enum DiagnosticCode {
     NestedRevision,
     /// A revision contained an inline construct outside the v0.16 contract.
     UnsupportedRevisionContent,
-    /// A span omitted its required `style` argument.
+    /// A span omitted every supported formatting argument.
     MissingSpanStyleArgument,
     /// A span argument appeared more than once.
     DuplicateSpanArgument,
@@ -322,6 +322,48 @@ pub enum DiagnosticCode {
     UnreachableMatchPattern,
     /// A match pattern did not fit the scrutinee's nominal shape.
     InvalidMatchPattern,
+    /// A break or tab directive argument appeared more than once.
+    DuplicateBreakArgument,
+    /// A break or tab directive argument had the wrong value shape or value.
+    InvalidBreakArgument,
+    /// A break or tab directive argument is not supported.
+    UnsupportedBreakArgument,
+    /// A link omitted its required `url` or `bookmark` target.
+    MissingLinkArgument,
+    /// A link argument appeared more than once.
+    DuplicateLinkArgument,
+    /// A link argument had the wrong value shape, scheme, or conflicting target.
+    InvalidLinkArgument,
+    /// A link argument is not supported.
+    UnsupportedLinkArgument,
+    /// A link contained no inline content.
+    EmptyLink,
+    /// A link appeared inside another link.
+    NestedLink,
+    /// Two numbering declarations used the same name.
+    DuplicateNumbering,
+    /// A numbering property appeared more than once.
+    DuplicateNumberingProperty,
+    /// A numbering property had the wrong value shape or value.
+    InvalidNumberingProperty,
+    /// A numbering property is not supported.
+    UnsupportedNumberingProperty,
+    /// A list referenced no declared numbering definition.
+    UnknownNumbering,
+    /// More than one numbering declaration enabled `apply_to_headings`.
+    DuplicateHeadingNumbering,
+    /// A list argument appeared more than once.
+    DuplicateListArgument,
+    /// A list argument had the wrong value shape or conflicting combination.
+    InvalidListArgument,
+    /// A list argument is not supported.
+    UnsupportedListArgument,
+    /// Two lists declared the same continuation id.
+    DuplicateListId,
+    /// A list `continue_from` referenced no earlier list id in the same story.
+    UnknownListId,
+    /// A nested list exceeded Word's 9-level limit or its numbering definition's levels.
+    ListDepthExceeded,
     /// A compiler invariant failed without writing output.
     InternalInvariant,
 }
@@ -488,6 +530,27 @@ impl DiagnosticCode {
             Self::NonExhaustiveMatch => "WD1313",
             Self::UnreachableMatchPattern => "WD1314",
             Self::InvalidMatchPattern => "WD1315",
+            Self::DuplicateBreakArgument => "WD1320",
+            Self::InvalidBreakArgument => "WD1321",
+            Self::UnsupportedBreakArgument => "WD4024",
+            Self::MissingLinkArgument => "WD1322",
+            Self::DuplicateLinkArgument => "WD1323",
+            Self::InvalidLinkArgument => "WD1324",
+            Self::EmptyLink => "WD1325",
+            Self::UnsupportedLinkArgument => "WD4025",
+            Self::NestedLink => "WD4026",
+            Self::DuplicateNumbering => "WD1330",
+            Self::DuplicateNumberingProperty => "WD1331",
+            Self::InvalidNumberingProperty => "WD1332",
+            Self::UnsupportedNumberingProperty => "WD4027",
+            Self::UnknownNumbering => "WD1333",
+            Self::DuplicateHeadingNumbering => "WD1334",
+            Self::DuplicateListArgument => "WD1335",
+            Self::InvalidListArgument => "WD1336",
+            Self::UnsupportedListArgument => "WD4028",
+            Self::DuplicateListId => "WD1337",
+            Self::UnknownListId => "WD1338",
+            Self::ListDepthExceeded => "WD1339",
             Self::InvalidXmlCharacter => "WD5001",
             Self::InternalInvariant => "WD6001",
         }

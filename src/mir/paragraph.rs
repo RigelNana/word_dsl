@@ -99,6 +99,12 @@ impl WordParagraphFormat {
         }
     }
 
+    pub(crate) fn set_default_start_indent(&mut self, start: Twips) {
+        if self.indentation.start.is_none() && self.indentation.start_chars.is_none() {
+            self.indentation.start = Some(start);
+        }
+    }
+
     pub(crate) fn into_parts(self) -> WordParagraphFormatParts {
         (
             self.alignment,
@@ -238,11 +244,30 @@ impl WordParagraphTypography {
 pub(crate) enum WordBorderStyle {
     None,
     Single,
+    Thick,
     Double,
     Dotted,
     Dashed,
-    Thick,
+    DotDash,
+    DotDotDash,
+    Triple,
+    ThinThickSmallGap,
+    ThickThinSmallGap,
+    ThinThickThinSmallGap,
+    ThinThickMediumGap,
+    ThickThinMediumGap,
+    ThinThickThinMediumGap,
+    ThinThickLargeGap,
+    ThickThinLargeGap,
+    ThinThickThinLargeGap,
     Wave,
+    DoubleWave,
+    DashSmallGap,
+    DashDotStroked,
+    ThreeDEmboss,
+    ThreeDEngrave,
+    Outset,
+    Inset,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

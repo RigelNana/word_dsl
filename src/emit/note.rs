@@ -33,10 +33,16 @@ impl<W: Write + Seek> Emitter<W> {
             WordNoteBody::Content(blocks) => blocks.iter().any(Self::block_has_textbox),
             WordNoteBody::Separator | WordNoteBody::ContinuationSeparator => false,
         });
+        let has_external_hyperlinks = notes.entries().iter().any(|entry| match entry.body() {
+            WordNoteBody::Content(blocks) => blocks.iter().any(Self::block_has_external_hyperlinks),
+            WordNoteBody::Separator | WordNoteBody::ContinuationSeparator => false,
+        });
         let mut root = BytesStart::new(root_name);
         root.push_attribute(("xmlns:w", WORDPROCESSINGML_NAMESPACE));
-        if has_images {
+        if has_images || has_external_hyperlinks {
             root.push_attribute(("xmlns:r", OFFICE_DOCUMENT_RELATIONSHIPS_NAMESPACE));
+        }
+        if has_images {
             Self::write_drawing_namespaces(&mut root);
         } else if has_textboxes {
             Self::write_wordprocessing_drawing_namespaces(&mut root);

@@ -3,7 +3,8 @@ use super::*;
 #[test]
 fn content_controls_and_data_stores_emit_deterministic_schema_valid_ooxml()
 -> Result<(), Box<dyn Error>> {
-    let source = r#"data_store project {
+    let source = r#"---
+data_store project {
   item_id: "{b0e1f2a3-4c5d-4e6f-8a9b-0c1d2e3f4a5b}"
   xml: "<project><customer>Acme</customer><row>R1</row></project>"
   schemas: ["http://example.com/project.xsd"]
@@ -16,30 +17,28 @@ data_store declared {
   item_id: "{22222222-3333-4444-5555-666666666666}"
   xml: "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><declared/>"
 }
-paragraph [Customer: content_control(kind: plain_text, multiline: true, alias: "Customer", tag: "customer", placeholder: "Type here", temporary: true, lock: content, appearance: tags, color: #FF0000, store: project, xpath: "/project/customer", prefix_mappings: "xmlns:p='http://example.com/project'")[Acme]]
-content_control(kind: rich_text) { paragraph [Rich body] }
-content_control(kind: combo_box, items: ["Red", (display: "Green", value: "g")], last_value: "g") { paragraph [Pick a color] }
-content_control(kind: drop_down_list, items: ["A", "B"]) { paragraph [Pick one] }
-content_control(kind: date, full_date: "2024-01-15T10:30:00Z", date_format: "yyyy-MM-dd", language: "en-US") { paragraph [Date field] }
-content_control(kind: picture) { paragraph [Picture field] }
-content_control(kind: checkbox, checked: true, checked_symbol: "☒", checked_font: "Wingdings", unchecked_symbol: "☐", unchecked_font: "Wingdings") { paragraph [I agree] }
-content_control(kind: group) { paragraph [Grouped] }
-content_control(kind: building_block, gallery: "Custom Gallery", category: "General", id: 7) { paragraph [Block field] }
-content_control(kind: equation) { paragraph [E = mc2] }
-content_control(kind: citation) { paragraph [Cite me] }
-content_control(kind: bibliography) { paragraph [Bibliography] }
-content_control(kind: repeating_section, section_title: "Repeat this", allow_insert_delete: true) {
-  content_control(kind: repeating_section_item) { paragraph [Repeat item] }
+---
+@p [Customer: @sdt.plain_text(multiline: true, alias: "Customer", tag: "customer", placeholder: "Type here", temporary: true, lock: .content, appearance: .tags, color: #FF0000, store: project, xpath: "/project/customer", prefix_mappings: "xmlns:p='http://example.com/project'")[Acme]]
+@sdt.rich_text { @p [Rich body] }
+@sdt.combo_box(items: ["Red", { display: "Green", value: "g" }], last_value: "g") { @p [Pick a color] }
+@sdt.drop_down_list(items: ["A", "B"]) { @p [Pick one] }
+@sdt.date(full_date: "2024-01-15T10:30:00Z", date_format: "yyyy-MM-dd", language: "en-US") { @p [Date field] }
+@sdt.picture { @p [Picture field] }
+@sdt.checkbox(checked: true, checked_symbol: "☒", checked_font: "Wingdings", unchecked_symbol: "☐", unchecked_font: "Wingdings") { @p [I agree] }
+@sdt.group { @p [Grouped] }
+@sdt.building_block(gallery: "Custom Gallery", category: "General", id: 7) { @p [Block field] }
+@sdt.equation { @p [E = mc2] }
+@sdt.citation { @p [Cite me] }
+@sdt.bibliography { @p [Bibliography] }
+@sdt.repeating_section(section_title: "Repeat this", allow_insert_delete: true) {
+  @sdt.repeating_section_item { @p [Repeat item] }
 }
-table(
-  columns: [1in, 1in],
-  rows: [
-    (content_control: (kind: plain_text, alias: "Row Control", store: project, xpath: "/project/row"), cells: [
-      (content_control: (kind: plain_text, alias: "Cell Control"), text: "cell text"),
-      "plain cell",
-    ]),
-  ],
-)
+@table(columns: [1in, 1in]) {
+  @row(sdt: { kind: .plain_text, alias: "Row Control", store: project, xpath: "/project/row" }) {
+    @cell(sdt: { kind: .plain_text, alias: "Cell Control" }) [cell text]
+    @cell [plain cell]
+  }
+}
 "#;
     let compiler = Compiler::new();
     let first = compiler.build(source, Cursor::new(Vec::new()))?;
@@ -284,23 +283,23 @@ table(
 fn content_controls_work_in_every_supported_story_with_story_local_mce()
 -> Result<(), Box<dyn Error>> {
     let source = concat!(
-        "section {\n",
-        "  header(kind: default) {\n",
-        "    content_control(kind: checkbox, checked: true, checked_symbol: \"☒\") { ",
-        "paragraph [Header checkbox] }\n",
+        "@section {\n",
+        "  @header {\n",
+        "    @sdt.checkbox(checked: true, checked_symbol: \"☒\") { ",
+        "@p [Header checkbox] }\n",
         "  }\n",
-        "  footer(kind: default) {\n",
-        "    paragraph [Foot content_control(kind: checkbox, checked: false)[□]]\n",
+        "  @footer {\n",
+        "    @p [Foot @sdt.checkbox(checked: false)[□]]\n",
         "  }\n",
-        "  paragraph [Body note(kind: footnote) {\n",
-        "    content_control(kind: plain_text, appearance: hidden) { paragraph [Note field] }\n",
-        "  } note(kind: endnote) {\n",
-        "    paragraph [End content_control(kind: rich_text, appearance: tags)[rich]]\n",
-        "  } [[comment(author: \"A\") [anchor] {\n",
-        "    content_control(kind: picture, color: #00FF00) { paragraph [Comment picture] }\n",
-        "  }]]\n",
-        "  textbox(width: 100pt, height: 50pt) {\n",
-        "    content_control(kind: checkbox, checked: false) { paragraph [Boxed checkbox] }\n",
+        "  @p [Body @footnote {\n",
+        "    @sdt.plain_text(appearance: .hidden) { @p [Note field] }\n",
+        "  } @endnote {\n",
+        "    @p [End @sdt.rich_text(appearance: .tags)[rich]]\n",
+        "  } @comment(author: \"A\") [anchor] {\n",
+        "    @sdt.picture(color: #00FF00) { @p [Comment picture] }\n",
+        "  }]\n",
+        "  @textbox(width: 100pt, height: 50pt) {\n",
+        "    @sdt.checkbox(checked: false) { @p [Boxed checkbox] }\n",
         "  }\n",
         "}\n",
     );
@@ -391,7 +390,7 @@ fn content_controls_work_in_every_supported_story_with_story_local_mce()
 #[test]
 fn packages_without_data_stores_add_no_custom_xml_parts_or_extension_namespaces()
 -> Result<(), Box<dyn Error>> {
-    let source = "paragraph [Plain]\n";
+    let source = "@p [Plain]\n";
     let compiler = Compiler::new();
     let first = compiler.build(source, Cursor::new(Vec::new()))?;
     assert_eq!(
@@ -417,129 +416,137 @@ fn packages_without_data_stores_add_no_custom_xml_parts_or_extension_namespaces(
 fn invalid_content_controls_and_data_stores_fail_without_writing() -> Result<(), Box<dyn Error>> {
     let cases = [
         (
-            "content_control(kind: bogus) { paragraph [x] }\n",
+            "@sdt.bogus { @p [x] }\n",
             DiagnosticCode::InvalidContentControlKind,
         ),
         (
             concat!(
-                "content_control(kind: plain_text, alias: \"a\", alias: \"b\") { ",
-                "paragraph [x] }\n",
+                "@sdt.plain_text(alias: \"a\", alias: \"b\") { ",
+                "@p [x] }\n",
             ),
             DiagnosticCode::DuplicateContentControlProperty,
         ),
         (
-            "content_control(kind: plain_text, color: \"red\") { paragraph [x] }\n",
+            "@sdt.plain_text(color: \"red\") { @p [x] }\n",
             DiagnosticCode::InvalidContentControlProperty,
         ),
         (
-            "content_control(kind: picture, multiline: true) { paragraph [x] }\n",
+            "@sdt.picture(multiline: true) { @p [x] }\n",
             DiagnosticCode::UnsupportedContentControlProperty,
         ),
         (
-            "content_control(kind: rich_text, multiline: true) { paragraph [x] }\n",
+            "@sdt.rich_text(multiline: true) { @p [x] }\n",
             DiagnosticCode::UnsupportedContentControlProperty,
         ),
         (
-            concat!(
-                "content_control(kind: building_block, section_title: \"t\") { ",
-                "paragraph [x] }\n",
-            ),
+            concat!("@sdt.building_block(section_title: \"t\") { ", "@p [x] }\n",),
             DiagnosticCode::UnsupportedContentControlProperty,
         ),
         (
-            "content_control(kind: checkbox, checked_font: \"Wingdings\") { paragraph [x] }\n",
+            "@sdt.checkbox(checked_font: \"Wingdings\") { @p [x] }\n",
             DiagnosticCode::InvalidContentControlProperty,
         ),
         (
             concat!(
-                "content_control(kind: plain_text, prefix_mappings: \"p='x'\") { ",
-                "paragraph [x] }\n",
+                "@sdt.plain_text(prefix_mappings: \"p='x'\") { ",
+                "@p [x] }\n",
             ),
             DiagnosticCode::MissingDataStoreBinding,
         ),
         (
-            "content_control() { paragraph [x] }\n",
+            "@table(columns: [1in]) { @row(sdt: {}) { @cell [x] } }\n",
             DiagnosticCode::MissingContentControlArgument,
         ),
         (
             concat!(
-                "content_control(kind: plain_text, id: 9) { paragraph [a] }\n",
-                "content_control(kind: plain_text, id: 9) { paragraph [b] }\n",
+                "@sdt.plain_text(id: 9) { @p [a] }\n",
+                "@sdt.plain_text(id: 9) { @p [b] }\n",
             ),
             DiagnosticCode::DuplicateContentControlId,
         ),
         (
-            "paragraph [content_control(kind: repeating_section)[x]]\n",
+            "@p [@sdt.repeating_section[x]]\n",
+            DiagnosticCode::InvalidContentControlProperty,
+        ),
+        (
+            "@table(columns: [1in]) { @row { @cell(sdt: { kind: .repeating_section }) [x] } }\n",
             DiagnosticCode::InvalidContentControlProperty,
         ),
         (
             concat!(
-                "table(columns: [1in], rows: [[",
-                "(content_control: (kind: repeating_section), text: \"x\")]])\n",
-            ),
-            DiagnosticCode::InvalidContentControlProperty,
-        ),
-        (
-            concat!(
+                "---\n",
                 "data_store s { item_id: \"{11111111-2222-3333-4444-555555555555}\", ",
                 "xml: \"<a/>\" }\n",
-                "content_control(kind: plain_text, store: ghost, xpath: \"/a\") { ",
-                "paragraph [x] }\n",
+                "---\n",
+                "@sdt.plain_text(store: ghost, xpath: \"/a\") { ",
+                "@p [x] }\n",
             ),
             DiagnosticCode::UnknownDataStore,
         ),
         (
             concat!(
+                "---\n",
                 "data_store s { item_id: \"{11111111-2222-3333-4444-555555555555}\", ",
                 "xml: \"<a/>\" }\n",
-                "content_control(kind: plain_text, store: s) { paragraph [x] }\n",
+                "---\n",
+                "@sdt.plain_text(store: s) { @p [x] }\n",
             ),
             DiagnosticCode::MissingDataStoreBinding,
         ),
         (
-            "data_store x { xml: \"<a/>\" }\n",
+            "---\ndata_store x { xml: \"<a/>\" }\n---\n",
             DiagnosticCode::MissingDataStoreArgument,
         ),
         (
             concat!(
+                "---\n",
                 "data_store x { item_id: \"{11111111-2222-3333-4444-555555555555}\", ",
                 "item_id: \"{22222222-3333-4444-5555-666666666666}\", xml: \"<a/>\" }\n",
+                "---\n",
             ),
             DiagnosticCode::DuplicateDataStoreArgument,
         ),
         (
-            "data_store x { item_id: \"nope\", xml: \"<a/>\" }\n",
+            "---\ndata_store x { item_id: \"nope\", xml: \"<a/>\" }\n---\n",
             DiagnosticCode::InvalidDataStoreArgument,
         ),
         (
             concat!(
+                "---\n",
                 "data_store s { item_id: \"{11111111-2222-3333-4444-555555555555}\", ",
                 "xml: \"<a/>\" }\n",
                 "data_store t { item_id: \"{11111111-2222-3333-4444-555555555555}\", ",
                 "xml: \"<b/>\" }\n",
+                "---\n",
             ),
             DiagnosticCode::DuplicateDataStoreItemId,
         ),
         (
             concat!(
+                "---\n",
                 "data_store s { item_id: \"{11111111-2222-3333-4444-555555555555}\", ",
                 "xml: \"<!DOCTYPE a><a/>\" }\n",
+                "---\n",
             ),
             DiagnosticCode::InvalidCustomXml,
         ),
         (
             concat!(
+                "---\n",
                 "data_store s { item_id: \"{11111111-2222-3333-4444-555555555555}\", ",
                 "xml: \"<a/>\", extra: 1 }\n",
+                "---\n",
             ),
             DiagnosticCode::UnsupportedDataStoreArgument,
         ),
         (
             concat!(
+                "---\n",
                 "data_store s { item_id: \"{11111111-2222-3333-4444-555555555555}\", ",
                 "xml: \"<a/>\" }\n",
                 "data_store s { item_id: \"{22222222-3333-4444-5555-666666666666}\", ",
                 "xml: \"<b/>\" }\n",
+                "---\n",
             ),
             DiagnosticCode::DuplicateDataStore,
         ),

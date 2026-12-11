@@ -2,7 +2,30 @@
 
 ## Unreleased
 
+### Changed
+
+- Redesigned the Word DSL surface syntax with a direct cutover while preserving Core/HIR/MIR/LIR semantics, deterministic DOCX bytes, no-write diagnostics, and OOXML schema validity:
+  - Split documents cleanly into an optional leading `--- ... ---` Code preamble (`params`, `enum`, `metadata`, `theme`, `style`, `data_store`, `let`, `fn`, `component`) and an `@`-triggered Markup body, eliminating keyword collisions in prose, enabling all inline `@` constructs everywhere in prose/headings/lists/cells, supporting balanced `[...]` inside inline brackets, and keeping email addresses (`alice@example.com`) and inline escapes (`\@`, `\[`, `\]`, etc.) unambiguous.
+  - Standardized all built-in enum options on `.variant` dot-shorthand (`.a4`, `.center`, `.fixed`, `.single`, `.auto`, `.小四`, etc.) and enabled contextual `.variant` shorthand alongside qualified `Enum.variant` for user-defined enums across defaults, expressions, `==`/`!=`, `??`, calls, `if`, and `match`/`@match`.
+  - Unified all records on `{ key: value }` syntax (`(...)` is strictly grouping and argument lists).
+  - Simplified directive ergonomics: `@p`, `@heading(3)[...]`, `@list(.ordered)`, `@header { ... }` / `@footer { ... }` (defaulting to `.default`), `@footnote` / `@endnote`, `@ins` / `@del`, `@comment(...) [...] { ... }`, `@bookmark("...")[...]`, `@word.page()` / `@word.pages()` / `@word.ref("...")` / `@word.page_ref("...")`, `@sdt.<kind>`, flat font properties on character styles and `@span`, and unified `@table(...) { @thead { ... } @row { @cell[...] } }` body syntax with `sdt: { ... }` on rows/cells.
+  - Unified `\u{...}` Unicode string literal escapes across both the Pure Frontend evaluator and Core desugaring, and enabled typed equality (`==`/`!=`) on user-defined enums.
+
 ### Added
+
+- Completed the breaks, tabs, and hyperlinks vertical slice:
+  - Added lossless block and inline `@page_break` / `@column_break`, inline `@br` (with optional `clear: .none|.left|.right|.all`), inline `@tab`, and external/internal `@link("url" | url: "..." | bookmark: "...", tooltip: "...")[...]` across Surface, Core, HIR, MIR, LIR, and OOXML emission.
+  - Added strict URL scheme allowlist validation (`http://`, `https://`, `mailto:`, `tel:`), forward-resolved internal bookmark anchors (`w:anchor`), part-local deduplicated external hyperlink relationships (`TargetMode="External"` across main, header, footer, footnote, endnote, and comment stories), and schema-valid `<w:br>`, `<w:tab>`, and `<w:hyperlink>` serialization.
+  - Added end-to-end deterministic, no-write diagnostic, control-flow expansion, and `ooxmlsdk` schema validation tests.
+
+- Completed the v0.27 multilevel lists and numbering vertical slice:
+  - Added preamble `numbering <name> { apply_to_headings: ..., levels: [...] }` declarations supporting 1–9 levels, 13 OOXML numbering formats (including Chinese counting/legal and circled ideographs), level text templates (`%1`..`%k` validated against level depth), start values, alignment, suffix (`.tab`/`.space`/`.nothing`), physical indent/hanging, and `restart: false | <parent level>`.
+  - Added indented Markdown multilevel lists, explicit nested `@list` with parameter inheritance, multi-block `@item { ... }` bodies with automatic continuation indentation and table-leading anchors, `@if`/`@for`/`@match` control flow inside `@list`, inline `@list(format:, text:, start:)` shorthand, story-scoped `id:`/`continue_from:` list continuation, and on-demand `apply_to_headings: true` heading auto-numbering binding `Heading1..HeadingN` in `word/styles.xml` and `word/numbering.xml`.
+  - Preserved byte-for-byte single-level list output and added deterministic, no-write diagnostic, and `ooxmlsdk` schema validation coverage across all numbering features.
+
+- Expanded `span` from required named-character-style references to optional `style` plus direct `font`/`color` run formatting, with field-wise nested overrides and schema-ordered `w:rStyle`/direct `w:rPr` emission.
+- Added the full non-art geometric `ST_Border` line set, including triple, asymmetric thin/thick gap families, double wave, dash-dot, 3D, outset, and inset values across paragraph, table, and cell borders.
+- Added deterministic DOCX, nesting/override, table/cell reuse, no-write diagnostic, and OOXML schema-validation coverage for direct spans and compound borders.
 
 - Completed the v0.14 bookmark/reference vertical slice.
 - Added lossless `[[bookmark(name: "...") [inline content]]` ranges in main, header, and footer stories, with note-story declarations rejected before emission.
@@ -92,3 +115,4 @@
 - Updated the DSL language design, DSL/IR architecture, and IR model with the v0.24 table/header/row/cell grammar, context-aware finite expansion model, rich-cell block propagation, legacy cutover rules, occupancy allocation cap, zero-row semantics, and Core-erasure invariant.
 - Updated the DSL language design, DSL/IR architecture, and IR model with the v0.25 table/row/cell format grammar, typed per-layer format propagation, MIR twips/continuation normalization, schema-ordered OOXML mappings, direct-format limits, and next page/section slice.
 - Updated the DSL language design, DSL/IR architecture, and IR model with the v0.26 page/section grammar, per-layer `SectionFormat` seam, page/column value domains, MIR twips/orientation normalization, schema-ordered OOXML mappings, equal-column limit, compatibility defaults, and next numbering slice.
+- Reworked the root README around an audience-first overview, capability map, verified quick starts, progressive DSL guide, compact constructor/style reference, Rust API, compiler guarantees, explicit limitations, and architecture navigation.

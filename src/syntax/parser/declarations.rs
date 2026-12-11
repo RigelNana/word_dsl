@@ -1,73 +1,95 @@
 use super::*;
 
 impl<'source, 'tokens> Parser<'source, 'tokens> {
-    pub(super) fn parse_metadata(&mut self) {
-        self.start(SyntaxKind::Metadata);
-        self.expect(SyntaxKind::MetadataKeyword);
-        self.eat_horizontal_whitespace();
-        if !self.expect(SyntaxKind::LeftBrace) {
-            self.finish();
-            return;
-        }
-        self.eat_expression_layout();
-        while !self.at_end() && !self.at(SyntaxKind::RightBrace) {
-            if self.at(SyntaxKind::Identifier) {
-                self.start(SyntaxKind::MetadataProperty);
-                self.bump();
-                self.eat_expression_layout();
-                self.expect(SyntaxKind::Colon);
-                self.eat_expression_layout();
-                self.parse_expression();
-                self.finish();
+    pub(super) fn parse_preamble(&mut self) {
+        self.start(SyntaxKind::Preamble);
+        self.expect(SyntaxKind::PreambleFence);
+        self.eat_root_layout();
+        while !self.at_end() && !self.at(SyntaxKind::PreambleFence) {
+            if self.at_identifier_text("metadata") {
+                self.parse_metadata();
+            } else if self.at_identifier_text("theme") {
+                self.parse_theme();
+            } else if self.at_identifier_text("style") {
+                self.parse_style();
+            } else if self.at_identifier_text("data_store") {
+                self.parse_data_store();
+            } else if self.at_identifier_text("numbering") {
+                self.parse_numbering();
+            } else if self.at_identifier_text("params") {
+                self.parse_params();
+            } else if self.at_identifier_text("enum") {
+                self.parse_enum_declaration();
+            } else if self.at_identifier_text("let") {
+                self.parse_let();
+            } else if self.at_identifier_text("fn") {
+                self.parse_function_declaration();
+            } else if self.at_identifier_text("component") {
+                self.parse_component_declaration();
             } else {
                 self.unexpected_current();
                 self.bump();
             }
-            self.eat_expression_layout();
-            if self.at(SyntaxKind::Comma) {
-                self.bump();
-                self.eat_expression_layout();
-            }
+            self.eat_root_layout();
         }
-        self.expect(SyntaxKind::RightBrace);
+        self.expect(SyntaxKind::PreambleFence);
         self.finish();
     }
+
+    pub(super) fn parse_metadata(&mut self) {
+        self.start(SyntaxKind::Metadata);
+        self.bump();
+        self.eat_expression_layout();
+        self.parse_property_block(SyntaxKind::MetadataProperty);
+        self.finish();
+    }
+
     pub(super) fn parse_theme(&mut self) {
         self.start(SyntaxKind::Theme);
-        self.expect(SyntaxKind::ThemeKeyword);
-        self.eat_horizontal_whitespace();
+        self.bump();
+        self.eat_expression_layout();
         self.parse_property_block(SyntaxKind::ThemeProperty);
         self.finish();
     }
 
     pub(super) fn parse_style(&mut self) {
         self.start(SyntaxKind::Style);
-        self.expect(SyntaxKind::StyleKeyword);
-        self.eat_horizontal_whitespace();
+        self.bump();
+        self.eat_expression_layout();
         self.expect(SyntaxKind::Identifier);
-        self.eat_horizontal_whitespace();
+        self.eat_expression_layout();
         self.expect(SyntaxKind::Colon);
-        self.eat_horizontal_whitespace();
+        self.eat_expression_layout();
         self.expect(SyntaxKind::Identifier);
-        self.eat_horizontal_whitespace();
+        self.eat_expression_layout();
         self.parse_property_block(SyntaxKind::StyleProperty);
         self.finish();
     }
 
     pub(super) fn parse_data_store(&mut self) {
         self.start(SyntaxKind::DataStore);
-        self.expect(SyntaxKind::DataStoreKeyword);
-        self.eat_horizontal_whitespace();
+        self.bump();
+        self.eat_expression_layout();
         self.expect(SyntaxKind::Identifier);
-        self.eat_horizontal_whitespace();
+        self.eat_expression_layout();
         self.parse_property_block(SyntaxKind::DataStoreProperty);
+        self.finish();
+    }
+
+    pub(super) fn parse_numbering(&mut self) {
+        self.start(SyntaxKind::Numbering);
+        self.bump();
+        self.eat_expression_layout();
+        self.expect(SyntaxKind::Identifier);
+        self.eat_expression_layout();
+        self.parse_property_block(SyntaxKind::NumberingProperty);
         self.finish();
     }
 
     pub(super) fn parse_params(&mut self) {
         self.start(SyntaxKind::Params);
-        self.expect(SyntaxKind::ParamsKeyword);
-        self.eat_horizontal_whitespace();
+        self.bump();
+        self.eat_expression_layout();
         if !self.expect(SyntaxKind::LeftBrace) {
             self.finish();
             return;
@@ -92,8 +114,12 @@ impl<'source, 'tokens> Parser<'source, 'tokens> {
                 self.unexpected_current();
                 self.bump();
             }
-            self.eat_expression_layout();
+            let saw_newline = self.eat_expression_layout_tracking_newline();
             if self.at(SyntaxKind::Comma) {
+                self.bump();
+                self.eat_expression_layout();
+            } else if !saw_newline && !self.at_end() && !self.at(SyntaxKind::RightBrace) {
+                self.unexpected_current();
                 self.bump();
                 self.eat_expression_layout();
             }
@@ -104,7 +130,7 @@ impl<'source, 'tokens> Parser<'source, 'tokens> {
 
     pub(super) fn parse_enum_declaration(&mut self) {
         self.start(SyntaxKind::EnumDeclaration);
-        self.expect(SyntaxKind::EnumKeyword);
+        self.bump();
         self.eat_expression_layout();
         self.expect(SyntaxKind::Identifier);
         self.eat_expression_layout();
@@ -114,11 +140,11 @@ impl<'source, 'tokens> Parser<'source, 'tokens> {
                 self.start(SyntaxKind::EnumVariant);
                 self.expect(SyntaxKind::Identifier);
                 self.finish();
-                self.eat_expression_layout();
+                let saw_newline = self.eat_expression_layout_tracking_newline();
                 if self.at(SyntaxKind::Comma) {
                     self.bump();
                     self.eat_expression_layout();
-                } else if !self.at_end() && !self.at(SyntaxKind::RightBrace) {
+                } else if !saw_newline && !self.at_end() && !self.at(SyntaxKind::RightBrace) {
                     self.unexpected_current();
                     self.bump();
                     self.eat_expression_layout();
@@ -131,19 +157,19 @@ impl<'source, 'tokens> Parser<'source, 'tokens> {
 
     pub(super) fn parse_let(&mut self) {
         self.start(SyntaxKind::LetDeclaration);
-        self.expect(SyntaxKind::LetKeyword);
-        self.eat_horizontal_whitespace();
+        self.bump();
+        self.eat_expression_layout();
         self.expect(SyntaxKind::Identifier);
-        self.eat_horizontal_whitespace();
+        self.eat_expression_layout();
         self.expect(SyntaxKind::Equals);
-        self.eat_horizontal_whitespace();
+        self.eat_expression_layout();
         self.parse_expression();
         self.finish();
     }
 
     pub(super) fn parse_function_declaration(&mut self) {
         self.start(SyntaxKind::FunctionDeclaration);
-        self.expect(SyntaxKind::FnKeyword);
+        self.bump();
         self.eat_expression_layout();
         self.expect(SyntaxKind::Identifier);
         self.eat_expression_layout();
@@ -161,7 +187,7 @@ impl<'source, 'tokens> Parser<'source, 'tokens> {
 
     pub(super) fn parse_component_declaration(&mut self) {
         self.start(SyntaxKind::ComponentDeclaration);
-        self.expect(SyntaxKind::ComponentKeyword);
+        self.bump();
         self.eat_expression_layout();
         self.expect(SyntaxKind::Identifier);
         self.eat_expression_layout();
@@ -252,11 +278,11 @@ impl<'source, 'tokens> Parser<'source, 'tokens> {
                 self.eat_expression_layout();
                 self.parse_type_expression();
                 self.finish();
-                self.eat_expression_layout();
+                let saw_newline = self.eat_expression_layout_tracking_newline();
                 if self.at(SyntaxKind::Comma) {
                     self.bump();
                     self.eat_expression_layout();
-                } else if !self.at_end() && !self.at(SyntaxKind::RightBrace) {
+                } else if !saw_newline && !self.at_end() && !self.at(SyntaxKind::RightBrace) {
                     self.unexpected_current();
                     self.bump();
                     self.eat_expression_layout();
@@ -287,8 +313,12 @@ impl<'source, 'tokens> Parser<'source, 'tokens> {
                 self.unexpected_current();
                 self.bump();
             }
-            self.eat_expression_layout();
+            let saw_newline = self.eat_expression_layout_tracking_newline();
             if self.at(SyntaxKind::Comma) {
+                self.bump();
+                self.eat_expression_layout();
+            } else if !saw_newline && !self.at_end() && !self.at(SyntaxKind::RightBrace) {
+                self.unexpected_current();
                 self.bump();
                 self.eat_expression_layout();
             }

@@ -46,6 +46,7 @@ fn invalid_codes(
 fn params_bindings_operators_interpolation_and_if_are_deterministic_and_schema_valid()
 -> Result<(), Box<dyn Error>> {
     let source = concat!(
+        "---\n",
         "params {\n",
         "  customer: string,\n",
         "  approved: bool = false,\n",
@@ -54,15 +55,16 @@ fn params_bindings_operators_interpolation_and_if_are_deterministic_and_schema_v
         "}\n",
         "let title = \"Customer: \" + params.customer\n",
         "let eligible = params.approved && params.count >= 2\n",
-        "document {\n",
-        "  if eligible {\n",
-        "    paragraph [{{ title }}]\n",
-        "  } else {\n",
-        "    paragraph [Rejected]\n",
+        "---\n",
+        "@document {\n",
+        "  @if eligible {\n",
+        "    @p [@title]\n",
+        "  } @else {\n",
+        "    @p [Rejected]\n",
         "  }\n",
-        "  paragraph [Amount {{ params.amount }}]\n",
-        "  content_control(kind: checkbox, checked: eligible) {\n",
-        "    paragraph [Signed]\n",
+        "  @p [Amount @params.amount]\n",
+        "  @sdt.checkbox(checked: eligible) {\n",
+        "    @p [Signed]\n",
         "  }\n",
         "}\n",
     );
@@ -105,6 +107,7 @@ fn params_bindings_operators_interpolation_and_if_are_deterministic_and_schema_v
 fn defaults_overrides_and_every_v019_operator_share_one_exact_evaluator()
 -> Result<(), Box<dyn Error>> {
     let source = concat!(
+        "---\n",
         "params {\n",
         "  name: string = \"Default\",\n",
         "  count: int = 2,\n",
@@ -116,9 +119,10 @@ fn defaults_overrides_and_every_v019_operator_share_one_exact_evaluator()
         " && params.count > 1 && params.count >= 2",
         " && (params.price + 0.75 == 2.00)\n",
         "let label = \"Name \" + params.name\n",
-        "document {\n",
-        "  if valid || false { paragraph [{{ label }}] } else { paragraph [invalid] }\n",
-        "  paragraph [{{ -5 }} {{ -1.25 }}]\n",
+        "---\n",
+        "@document {\n",
+        "  @if valid || false { @p [@label] } @else { @p [invalid] }\n",
+        "  @p [@{ -5 } @{ -1.25 }]\n",
         "}\n",
     );
 
@@ -141,18 +145,20 @@ fn defaults_overrides_and_every_v019_operator_share_one_exact_evaluator()
 fn nested_if_expands_inside_content_control_and_textbox_before_core_lowering()
 -> Result<(), Box<dyn Error>> {
     let source = concat!(
+        "---\n",
         "params { show: bool }\n",
-        "document {\n",
-        "  content_control(kind: rich_text) {\n",
-        "    if params.show { paragraph [Control yes] } else { paragraph [Control no] }\n",
+        "---\n",
+        "@document {\n",
+        "  @sdt.rich_text {\n",
+        "    @if params.show { @p [Control yes] } @else { @p [Control no] }\n",
         "  }\n",
-        "  textbox(width: 100pt, height: 50pt) {\n",
-        "    if !params.show { paragraph [Textbox no] } else { paragraph [Textbox yes] }\n",
+        "  @textbox(width: 100pt, height: 50pt) {\n",
+        "    @if !params.show { @p [Textbox no] } @else { @p [Textbox yes] }\n",
         "  }\n",
-        "  if params.show {\n",
-        "    table(columns: [1in], rows: [[\"Table yes\"]])\n",
-        "  } else {\n",
-        "    image(source: \"must-not-be-loaded.png\")\n",
+        "  @if params.show {\n",
+        "    @table(columns: [1in]) { @row { @cell [Table yes] } }\n",
+        "  } @else {\n",
+        "    @image(source: \"must-not-be-loaded.png\")\n",
         "  }\n",
         "}\n",
     );
@@ -171,7 +177,8 @@ fn nested_if_expands_inside_content_control_and_textbox_before_core_lowering()
 }
 #[test]
 fn expression_diagnostic_points_at_the_failing_source_name() -> Result<(), Box<dyn Error>> {
-    let source = "params { present: string = \"ok\" }\nlet value = params.missing\nparagraph [x]";
+    let source =
+        "---\nparams { present: string = \"ok\" }\nlet value = params.missing\n---\n@p [x]";
     let failure = match Compiler::new().build_with_inputs(
         source,
         &InputValues::new(),
@@ -231,101 +238,96 @@ fn parameter_and_expression_failures_have_stable_codes_and_never_write()
     let mut unknown = InputValues::new();
     unknown.insert("unknown", "value");
     let duplicate_json = InputValues::from_json_str(r#"{"name":"first","name":"second"}"#)?;
-    let long_condition = format!(
-        "document {{ if {}true {{ paragraph [yes] }} }}",
-        "!".repeat(513)
-    );
+    let long_condition = format!("@document {{ @if {}true {{ @p [yes] }} }}", "!".repeat(513));
     let empty = InputValues::new();
     let cases: Vec<(&str, &InputValues, Vec<DiagnosticCode>)> = vec![
         (
-            "params { name: string }\nparams { other: string }\nparagraph [x]",
+            "---\nparams { name: string }\nparams { other: string }\n---\n@p [x]",
             &named_string,
             vec![DiagnosticCode::DuplicateParams],
         ),
         (
-            "params { name: unsupported }\nparagraph [x]",
+            "---\nparams { name: unsupported }\n---\n@p [x]",
             &empty,
             vec![DiagnosticCode::UnknownType],
         ),
         (
-            "params { name: string, name: string }\nparagraph [x]",
+            "---\nparams { name: string, name: string }\n---\n@p [x]",
             &named_string,
             vec![DiagnosticCode::DuplicateParameter],
         ),
         (
-            "params { name: string }\nparagraph [x]",
+            "---\nparams { name: string }\n---\n@p [x]",
             &empty,
             vec![DiagnosticCode::MissingInput],
         ),
+        ("@p [x]", &unknown, vec![DiagnosticCode::UnknownInput]),
         (
-            "paragraph [x]",
-            &unknown,
-            vec![DiagnosticCode::UnknownInput],
-        ),
-        (
-            "params { name: string }\nparagraph [x]",
+            "---\nparams { name: string }\n---\n@p [x]",
             &duplicate_name,
             vec![DiagnosticCode::DuplicateInput],
         ),
         (
-            "params { name: string }\nparagraph [x]",
+            "---\nparams { name: string }\n---\n@p [x]",
             &duplicate_json,
             vec![DiagnosticCode::DuplicateInput],
         ),
         (
-            "params { name: int }\nparagraph [x]",
+            "---\nparams { name: int }\n---\n@p [x]",
             &wrong_name_type,
             vec![DiagnosticCode::InputTypeMismatch],
         ),
         (
-            "params { name: int = \"wrong\" }\nparagraph [x]",
+            "---\nparams { name: int = \"wrong\" }\n---\n@p [x]",
             &empty,
             vec![DiagnosticCode::DefaultTypeMismatch],
         ),
         (
-            "params { name: string = params.name }\nparagraph [x]",
+            "---\nparams { name: string = params.name }\n---\n@p [x]",
             &empty,
             vec![DiagnosticCode::RuntimeDefaultReference],
         ),
         (
-            "let value = 1\nlet value = 2\nparagraph [x]",
+            "---\nlet value = 1\nlet value = 2\n---\n@p [x]",
             &empty,
             vec![DiagnosticCode::DuplicateBinding],
         ),
         (
-            "let value = missing\nparagraph [x]",
+            "---\nlet value = missing\n---\n@p [x]",
             &empty,
             vec![DiagnosticCode::UndefinedName],
         ),
         (
-            "params { name: string = \"ok\" }\nlet value = params.missing\nparagraph [x]",
+            "---\nparams { name: string = \"ok\" }\nlet value = params.missing\n---\n@p [x]",
             &empty,
             vec![DiagnosticCode::UnknownMember],
         ),
         (
-            "let value = 1 + \"wrong\"\nparagraph [x]",
+            "---\nlet value = 1 + \"wrong\"\n---\n@p [x]",
             &empty,
             vec![DiagnosticCode::InvalidExpressionType],
         ),
         (
-            "let value = 9223372036854775807 + 1\nparagraph [x]",
+            "---\nlet value = 9223372036854775807 + 1\n---\n@p [x]",
             &empty,
             vec![DiagnosticCode::ExpressionOverflow],
         ),
         (
-            "document { if 1 { paragraph [x] } }",
+            "@document { @if 1 { @p [x] } }",
             &empty,
             vec![DiagnosticCode::NonBooleanCondition],
         ),
         (
-            "paragraph [{{ true }}]",
+            "@p [@{ true }]",
             &empty,
             vec![DiagnosticCode::InvalidInterpolationType],
         ),
         (
             concat!(
+                "---\n",
                 "params { name: string = \"alias\" }\n",
-                "content_control(kind: rich_text, alias: params.name) { paragraph [x] }",
+                "---\n",
+                "@sdt.rich_text(alias: params.name) { @p [x] }",
             ),
             &empty,
             vec![DiagnosticCode::UnsupportedRuntimeExpression],
@@ -347,6 +349,7 @@ fn parameter_and_expression_failures_have_stable_codes_and_never_write()
 fn recursive_inputs_nested_for_and_loop_local_expressions_are_deterministic()
 -> Result<(), Box<dyn Error>> {
     let source = concat!(
+        "---\n",
         "params {\n",
         "  groups: list<{\n",
         "    name: string,\n",
@@ -355,21 +358,22 @@ fn recursive_inputs_nested_for_and_loop_local_expressions_are_deterministic()
         "  }>\n",
         "}\n",
         "let marks = [\"!\", \"?\"]\n",
-        "document {\n",
-        "  for group in params.groups {\n",
-        "    content_control(kind: checkbox, checked: group.enabled) {\n",
-        "      paragraph [Group {{ group.name }}]\n",
+        "---\n",
+        "@document {\n",
+        "  @for group in params.groups {\n",
+        "    @sdt.checkbox(checked: group.enabled) {\n",
+        "      @p [Group @group.name]\n",
         "    }\n",
-        "    if group.enabled {\n",
-        "      for item in group.items {\n",
-        "        paragraph [Item {{ item.label }}]\n",
-        "        for item in item.values { paragraph [Value {{ item }}] }\n",
-        "        paragraph [After {{ item.label }}]\n",
+        "    @if group.enabled {\n",
+        "      @for item in group.items {\n",
+        "        @p [Item @item.label]\n",
+        "        @for item in item.values { @p [Value @item] }\n",
+        "        @p [After @item.label]\n",
         "      }\n",
-        "    } else { paragraph [Disabled {{ group.name }}] }\n",
+        "    } @else { @p [Disabled @group.name] }\n",
         "  }\n",
-        "  textbox(width: 100pt, height: 50pt) {\n",
-        "    for mark in marks { paragraph [Mark {{ mark }}] }\n",
+        "  @textbox(width: 100pt, height: 50pt) {\n",
+        "    @for mark in marks { @p [Mark @mark] }\n",
         "  }\n",
         "}\n",
     );
@@ -418,30 +422,32 @@ fn recursive_inputs_nested_for_and_loop_local_expressions_are_deterministic()
 #[test]
 fn for_expands_in_every_block_story_before_core_lowering() -> Result<(), Box<dyn Error>> {
     let source = concat!(
+        "---\n",
         "params { labels: list<string> }\n",
-        "section {\n",
-        "  header(kind: default) {\n",
-        "    for label in params.labels { paragraph [Header {{ label }}] }\n",
+        "---\n",
+        "@section {\n",
+        "  @header {\n",
+        "    @for label in params.labels { @p [Header @label] }\n",
         "  }\n",
-        "  footer(kind: default) {\n",
-        "    for label in params.labels { paragraph [Footer {{ label }}] }\n",
+        "  @footer {\n",
+        "    @for label in params.labels { @p [Footer @label] }\n",
         "  }\n",
-        "  for label in params.labels { paragraph [Body {{ label }}] }\n",
-        "  content_control(kind: rich_text) {\n",
-        "    for label in params.labels { paragraph [Control {{ label }}] }\n",
+        "  @for label in params.labels { @p [Body @label] }\n",
+        "  @sdt.rich_text {\n",
+        "    @for label in params.labels { @p [Control @label] }\n",
         "  }\n",
-        "  textbox(width: 100pt, height: 50pt) {\n",
-        "    for label in params.labels { paragraph [Textbox {{ label }}] }\n",
+        "  @textbox(width: 100pt, height: 50pt) {\n",
+        "    @for label in params.labels { @p [Textbox @label] }\n",
         "  }\n",
-        "  paragraph [Note note(kind: footnote) {\n",
-        "    for label in params.labels { paragraph [Footnote {{ label }}] }\n",
+        "  @p [Note @footnote {\n",
+        "    @for label in params.labels { @p [Footnote @label] }\n",
         "  }]\n",
-        "  paragraph [Note note(kind: endnote) {\n",
-        "    for label in params.labels { paragraph [Endnote {{ label }}] }\n",
+        "  @p [Note @endnote {\n",
+        "    @for label in params.labels { @p [Endnote @label] }\n",
         "  }]\n",
-        "  paragraph [[[comment(author: \"A\") [anchor] {\n",
-        "    for label in params.labels { paragraph [Comment {{ label }}] }\n",
-        "  }]]\n",
+        "  @p [@comment(author: \"A\") [anchor] {\n",
+        "    @for label in params.labels { @p [Comment @label] }\n",
+        "  }]\n",
         "}\n",
     );
     let inputs = InputValues::from_json_str(r#"{"labels":["A","B"]}"#)?;
@@ -481,10 +487,12 @@ fn for_expands_in_every_block_story_before_core_lowering() -> Result<(), Box<dyn
 fn recursive_input_for_and_expansion_budget_failures_have_stable_codes()
 -> Result<(), Box<dyn Error>> {
     let schema = concat!(
+        "---\n",
         "params {\n",
         "  groups: list<{ name: string, enabled: bool, items: list<int> }>\n",
         "}\n",
-        "for group in params.groups { paragraph [{{ group.name }}] }\n",
+        "---\n",
+        "@for group in params.groups { @p [@group.name] }\n",
     );
     let malformed = InputValues::from_json_str(
         r#"{"groups":[{"enabled":"yes","items":[],"items":[],"extra":1}]}"#,
@@ -500,7 +508,7 @@ fn recursive_input_for_and_expansion_budget_failures_have_stable_codes()
     );
 
     assert_eq!(
-        invalid_codes("for item in 1 { paragraph [x] }", &InputValues::new())?,
+        invalid_codes("@for item in 1 { @p [x] }", &InputValues::new())?,
         [DiagnosticCode::NonIterableExpression]
     );
 
@@ -508,8 +516,10 @@ fn recursive_input_for_and_expansion_budget_failures_have_stable_codes()
     assert_eq!(
         invalid_codes(
             concat!(
+                "---\n",
                 "params { rows: list<{ name: string }> }\n",
-                "for row in params.rows { paragraph [{{ row.missing }}] }\n",
+                "---\n",
+                "@for row in params.rows { @p [@row.missing] }\n",
             ),
             &local_member_inputs,
         )?,
@@ -517,8 +527,8 @@ fn recursive_input_for_and_expansion_budget_failures_have_stable_codes()
     );
 
     let nested_for = format!(
-        "params {{ items: list<int> }}\n{}paragraph [x]\n{}",
-        "for item in params.items {\n".repeat(129),
+        "---\nparams {{ items: list<int> }}\n---\n{}@p [x]\n{}",
+        "@for item in params.items {\n".repeat(129),
         "}\n".repeat(129),
     );
     let mut nested_inputs = InputValues::new();
@@ -535,7 +545,7 @@ fn recursive_input_for_and_expansion_budget_failures_have_stable_codes()
     );
     assert_eq!(
         invalid_codes(
-            "params { items: list<int> }\nfor item in params.items { paragraph [x] }",
+            "---\nparams { items: list<int> }\n---\n@for item in params.items { @p [x] }",
             &oversized,
         )?,
         [DiagnosticCode::CollectionBudgetExceeded]
@@ -549,9 +559,11 @@ fn recursive_input_for_and_expansion_budget_failures_have_stable_codes()
     assert_eq!(
         invalid_codes(
             concat!(
+                "---\n",
                 "params { rows: list<int>, columns: list<int> }\n",
-                "for row in params.rows {\n",
-                "  for column in params.columns { paragraph [x] }\n",
+                "---\n",
+                "@for row in params.rows {\n",
+                "  @for column in params.columns { @p [x] }\n",
                 "}\n",
             ),
             &expansion,
@@ -565,24 +577,26 @@ fn recursive_input_for_and_expansion_budget_failures_have_stable_codes()
 fn comprehensions_ranges_callables_and_shadowing_are_deterministic_and_schema_valid()
 -> Result<(), Box<dyn Error>> {
     let source = concat!(
+        "---\n",
         "params {\n",
         "  offices: list<{ name: string, active: bool, seats: int }>\n",
         "}\n",
         "fn double(value: int) -> int = value * 2\n",
         "fn keep(value: bool) -> bool = value\n",
         "fn empty() -> list<int> = [item for item in []]\n",
-        "component badge(label: string, amount: int) -> inline [**{{ label }}**={{ amount }}]\n",
+        "component badge(label: string, amount: int) -> inline [**@label**=@amount]\n",
         "let item = \"outer\"\n",
         "let active = [office for office in params.offices if keep(office.active)]\n",
         "let doubled = [double(item) for item in 1..=3]\n",
         "let empty_values = empty()\n",
-        "document {\n",
-        "  paragraph [Scope {{ item }}]\n",
-        "  for office in active {\n",
-        "    paragraph [{{ badge(label: office.name, amount: double(office.seats)) }}]\n",
+        "---\n",
+        "@document {\n",
+        "  @p [Scope @item]\n",
+        "  @for office in active {\n",
+        "    @p [@badge(label: office.name, amount: double(office.seats))]\n",
         "  }\n",
-        "  for item in doubled { paragraph [Number {{ item }}] }\n",
-        "  for item in empty_values { paragraph [Never {{ item }}] }\n",
+        "  @for item in doubled { @p [Number @item] }\n",
+        "  @for item in empty_values { @p [Never @item] }\n",
         "}\n",
     );
     let inputs = InputValues::from_json_str(concat!(
@@ -626,19 +640,19 @@ fn comprehension_type_and_budget_failures_have_stable_codes_and_never_write()
 -> Result<(), Box<dyn Error>> {
     let cases = [
         (
-            "let bad = [item for item in 1]\nparagraph [x]",
+            "---\nlet bad = [item for item in 1]\n---\n@p [x]",
             DiagnosticCode::NonIterableExpression,
         ),
         (
-            "let bad = [item for item in [1] if item]\nparagraph [x]",
+            "---\nlet bad = [item for item in [1] if item]\n---\n@p [x]",
             DiagnosticCode::NonBooleanCondition,
         ),
         (
-            "fn bad(values: list<int>) -> list<int> = [\"x\" for item in values]\nparagraph [x]",
+            "---\nfn bad(values: list<int>) -> list<int> = [\"x\" for item in values]\n---\n@p [x]",
             DiagnosticCode::CallableReturnTypeMismatch,
         ),
         (
-            "let too_many = [item for item in 1..=100000]\nparagraph [x]",
+            "---\nlet too_many = [item for item in 1..=100000]\n---\n@p [x]",
             DiagnosticCode::CollectionBudgetExceeded,
         ),
     ];
@@ -656,13 +670,14 @@ fn comprehension_type_and_budget_failures_have_stable_codes_and_never_write()
 fn enums_options_match_and_optional_access_are_deterministic_and_schema_valid()
 -> Result<(), Box<dyn Error>> {
     let source = concat!(
+        "---\n",
         "enum Trend { up, flat, down }\n",
         "params {\n",
         "  trend: Trend,\n",
         "  nickname: option<string>,\n",
         "  profile: option<{ name: option<string> }>,\n",
         "  salutation: option<string> = \"friend\",\n",
-        "  default_trend: Trend = Trend.flat,\n",
+        "  default_trend: Trend = .flat,\n",
         "  lazy_value: option<int> = 1\n",
         "}\n",
         "fn present_or(value: option<string>, fallback: string) -> string =\n",
@@ -675,18 +690,22 @@ fn enums_options_match_and_optional_access_are_deterministic_and_schema_valid()
         "let profile_name = params.profile?.name ?? \"unknown\"\n",
         "let shown_salutation = params.salutation ?? \"none\"\n",
         "let lazy_probe = params.lazy_value ?? overflow(1)\n",
+        "let is_rising = params.trend == .up && .up == params.trend && params.default_trend != .down\n",
         "let default_state = match params.default_trend {\n",
-        "  Trend.flat => \"D-flat\"\n",
+        "  .flat => \"D-flat\"\n",
         "  _ => \"D-other\"\n",
         "}\n",
-        "document {\n",
-        "  match params.trend {\n",
-        "    Trend.up => {\n",
-        "      paragraph [Rising: {{ shown_name }} / {{ profile_name }} / {{ shown_salutation }} / {{ default_state }} / {{ lazy_probe }}]\n",
+        "---\n",
+        "@document {\n",
+        "  @match params.trend {\n",
+        "    .up => {\n",
+        "      @if is_rising {\n",
+        "        @p [Rising: @shown_name / @profile_name / @shown_salutation / @default_state / @lazy_probe]\n",
+        "      }\n",
         "    }\n",
-        "    Trend.flat => { paragraph [Steady] }\n",
-        "    Trend.down => {\n",
-        "      paragraph [Falling: {{ shown_name }} / {{ profile_name }} / {{ shown_salutation }} / {{ default_state }} / {{ lazy_probe }}]\n",
+        "    Trend.flat => { @p [Steady] }\n",
+        "    .down => {\n",
+        "      @p [Falling: @shown_name / @profile_name / @shown_salutation / @default_state / @lazy_probe]\n",
         "    }\n",
         "  }\n",
         "}\n",
@@ -725,54 +744,56 @@ fn enums_options_match_and_optional_access_are_deterministic_and_schema_valid()
 fn block_match_expands_only_the_selected_arm_in_every_existing_story() -> Result<(), Box<dyn Error>>
 {
     let source = concat!(
+        "---\n",
         "enum Flag { on, off }\n",
         "params { flag: Flag }\n",
-        "section {\n",
-        "  header(kind: default) {\n",
-        "    match params.flag {\n",
-        "      Flag.on => { paragraph [Header on] }\n",
-        "      _ => { paragraph [Header off] }\n",
+        "---\n",
+        "@section {\n",
+        "  @header {\n",
+        "    @match params.flag {\n",
+        "      .on => { @p [Header on] }\n",
+        "      _ => { @p [Header off] }\n",
         "    }\n",
         "  }\n",
-        "  footer(kind: default) {\n",
-        "    match params.flag {\n",
-        "      Flag.on => { paragraph [Footer on] }\n",
-        "      _ => { paragraph [Footer off] }\n",
+        "  @footer {\n",
+        "    @match params.flag {\n",
+        "      Flag.on => { @p [Footer on] }\n",
+        "      _ => { @p [Footer off] }\n",
         "    }\n",
         "  }\n",
-        "  match params.flag {\n",
-        "    Flag.on => { paragraph [Body on] }\n",
-        "    _ => { paragraph [Body off] }\n",
+        "  @match params.flag {\n",
+        "    .on => { @p [Body on] }\n",
+        "    _ => { @p [Body off] }\n",
         "  }\n",
-        "  content_control(kind: rich_text) {\n",
-        "    match params.flag {\n",
-        "      Flag.on => { paragraph [Control on] }\n",
-        "      _ => { paragraph [Control off] }\n",
+        "  @sdt.rich_text {\n",
+        "    @match params.flag {\n",
+        "      .on => { @p [Control on] }\n",
+        "      _ => { @p [Control off] }\n",
         "    }\n",
         "  }\n",
-        "  textbox(width: 100pt, height: 50pt) {\n",
-        "    match params.flag {\n",
-        "      Flag.on => { paragraph [Textbox on] }\n",
-        "      _ => { paragraph [Textbox off] }\n",
+        "  @textbox(width: 100pt, height: 50pt) {\n",
+        "    @match params.flag {\n",
+        "      .on => { @p [Textbox on] }\n",
+        "      _ => { @p [Textbox off] }\n",
         "    }\n",
         "  }\n",
-        "  paragraph [Foot note(kind: footnote) {\n",
-        "    match params.flag {\n",
-        "      Flag.on => { paragraph [Footnote on] }\n",
-        "      _ => { paragraph [Footnote off] }\n",
+        "  @p [Foot @footnote {\n",
+        "    @match params.flag {\n",
+        "      .on => { @p [Footnote on] }\n",
+        "      _ => { @p [Footnote off] }\n",
         "    }\n",
-        "  } End note(kind: endnote) {\n",
-        "    match params.flag {\n",
-        "      Flag.on => { paragraph [Endnote on] }\n",
-        "      _ => { paragraph [Endnote off] }\n",
+        "  } End @endnote {\n",
+        "    @match params.flag {\n",
+        "      .on => { @p [Endnote on] }\n",
+        "      _ => { @p [Endnote off] }\n",
         "    }\n",
         "  }]\n",
-        "  paragraph [[[comment(author: \"A\") [anchor] {\n",
-        "    match params.flag {\n",
-        "      Flag.on => { paragraph [Comment on] }\n",
-        "      _ => { paragraph [Comment off] }\n",
+        "  @p [@comment(author: \"A\") [anchor] {\n",
+        "    @match params.flag {\n",
+        "      .on => { @p [Comment on] }\n",
+        "      _ => { @p [Comment off] }\n",
         "    }\n",
-        "  }]]\n",
+        "  }]\n",
         "}\n",
     );
     let inputs = InputValues::from_json_str(r#"{"flag":"on"}"#)?;
@@ -836,53 +857,61 @@ fn enum_option_and_match_failures_have_stable_codes_and_never_write() -> Result<
     let cases = [
         (
             concat!(
+                "---\n",
                 "enum Trend { up }\n",
                 "enum Trend { down }\n",
                 "params { trend: Trend }\n",
-                "paragraph [x]\n",
+                "---\n",
+                "@p [x]\n",
             ),
             &trend_up,
             DiagnosticCode::DuplicateEnum,
         ),
         (
             concat!(
+                "---\n",
                 "enum Trend { up, up }\n",
                 "params { trend: Trend }\n",
-                "paragraph [x]\n",
+                "---\n",
+                "@p [x]\n",
             ),
             &trend_up,
             DiagnosticCode::DuplicateEnumVariant,
         ),
         (
-            "params { value: option<option<string>> }\nparagraph [x]\n",
+            "---\nparams { value: option<option<string>> }\n---\n@p [x]\n",
             &InputValues::new(),
             DiagnosticCode::InvalidParameter,
         ),
         (
-            "params { value: Missing }\nparagraph [x]\n",
+            "---\nparams { value: Missing }\n---\n@p [x]\n",
             &InputValues::new(),
             DiagnosticCode::UnknownType,
         ),
         (
             concat!(
+                "---\n",
                 "enum Trend { up }\n",
                 "params { trend: Trend }\n",
-                "paragraph [x]\n",
+                "---\n",
+                "@p [x]\n",
             ),
             &trend_missing,
             DiagnosticCode::InvalidEnumValue,
         ),
         (
-            "params { count: int }\nparagraph [x]\n",
+            "---\nparams { count: int }\n---\n@p [x]\n",
             &null_count,
             DiagnosticCode::InputTypeMismatch,
         ),
         (
             concat!(
+                "---\n",
                 "enum Trend { up, down }\n",
                 "params { trend: Trend }\n",
-                "match params.trend {\n",
-                "  Trend.up => { paragraph [x] }\n",
+                "---\n",
+                "@match params.trend {\n",
+                "  .up => { @p [x] }\n",
                 "}\n",
             ),
             &trend_up,
@@ -890,9 +919,11 @@ fn enum_option_and_match_failures_have_stable_codes_and_never_write() -> Result<
         ),
         (
             concat!(
+                "---\n",
                 "params { name: option<string> }\n",
-                "match params.name {\n",
-                "  none => { paragraph [x] }\n",
+                "---\n",
+                "@match params.name {\n",
+                "  none => { @p [x] }\n",
                 "}\n",
             ),
             &InputValues::new(),
@@ -900,12 +931,14 @@ fn enum_option_and_match_failures_have_stable_codes_and_never_write() -> Result<
         ),
         (
             concat!(
+                "---\n",
                 "enum Trend { up, down }\n",
                 "params { trend: Trend }\n",
-                "match params.trend {\n",
-                "  Trend.up => { paragraph [x] }\n",
-                "  Trend.up => { paragraph [duplicate] }\n",
-                "  _ => { paragraph [fallback] }\n",
+                "---\n",
+                "@match params.trend {\n",
+                "  Trend.up => { @p [x] }\n",
+                "  .up => { @p [duplicate] }\n",
+                "  _ => { @p [fallback] }\n",
                 "}\n",
             ),
             &trend_up,
@@ -913,11 +946,13 @@ fn enum_option_and_match_failures_have_stable_codes_and_never_write() -> Result<
         ),
         (
             concat!(
+                "---\n",
                 "enum Trend { up }\n",
                 "params { trend: Trend }\n",
-                "match params.trend {\n",
-                "  up => { paragraph [x] }\n",
-                "  _ => { paragraph [fallback] }\n",
+                "---\n",
+                "@match params.trend {\n",
+                "  up => { @p [x] }\n",
+                "  _ => { @p [fallback] }\n",
                 "}\n",
             ),
             &trend_up,
@@ -925,11 +960,26 @@ fn enum_option_and_match_failures_have_stable_codes_and_never_write() -> Result<
         ),
         (
             concat!(
+                "---\n",
+                "params { name: option<string> }\n",
+                "---\n",
+                "@match params.name {\n",
+                "  .none => { @p [x] }\n",
+                "  _ => { @p [fallback] }\n",
+                "}\n",
+            ),
+            &InputValues::new(),
+            DiagnosticCode::InvalidMatchPattern,
+        ),
+        (
+            concat!(
+                "---\n",
                 "enum Trend { up }\n",
                 "params { trend: Trend }\n",
-                "match params.trend {\n",
-                "  Trend.missing => { paragraph [x] }\n",
-                "  _ => { paragraph [fallback] }\n",
+                "---\n",
+                "@match params.trend {\n",
+                "  .missing => { @p [x] }\n",
+                "  _ => { @p [fallback] }\n",
                 "}\n",
             ),
             &trend_up,
@@ -937,11 +987,13 @@ fn enum_option_and_match_failures_have_stable_codes_and_never_write() -> Result<
         ),
         (
             concat!(
+                "---\n",
                 "enum Trend { up }\n",
                 "params { trend: Trend }\n",
-                "match params.trend {\n",
-                "  _ => { paragraph [fallback] }\n",
-                "  Trend.up => { paragraph [unreachable] }\n",
+                "---\n",
+                "@match params.trend {\n",
+                "  _ => { @p [fallback] }\n",
+                "  .up => { @p [unreachable] }\n",
                 "}\n",
             ),
             &trend_up,
@@ -949,22 +1001,26 @@ fn enum_option_and_match_failures_have_stable_codes_and_never_write() -> Result<
         ),
         (
             concat!(
+                "---\n",
                 "params { name: option<string> }\n",
                 "let label = match params.name {\n",
                 "  none => \"none\"\n",
                 "  value => value\n",
                 "}\n",
                 "let leaked = value\n",
-                "paragraph [{{ label }}]\n",
+                "---\n",
+                "@p [@label]\n",
             ),
             &InputValues::new(),
             DiagnosticCode::UndefinedName,
         ),
         (
             concat!(
+                "---\n",
                 "params { count: int }\n",
-                "match params.count {\n",
-                "  _ => { paragraph [x] }\n",
+                "---\n",
+                "@match params.count {\n",
+                "  _ => { @p [x] }\n",
                 "}\n",
             ),
             &count,
@@ -972,11 +1028,13 @@ fn enum_option_and_match_failures_have_stable_codes_and_never_write() -> Result<
         ),
         (
             concat!(
+                "---\n",
                 "enum Trend { up, down }\n",
                 "params { trend: Trend, enabled: bool = false }\n",
-                "if params.enabled {\n",
-                "  match params.trend {\n",
-                "    Trend.up => { paragraph [x] }\n",
+                "---\n",
+                "@if params.enabled {\n",
+                "  @match params.trend {\n",
+                "    .up => { @p [x] }\n",
                 "  }\n",
                 "}\n",
             ),

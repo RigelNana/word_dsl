@@ -311,9 +311,14 @@ impl CallableCatalog {
                     .iter()
                     .map(|parameter| (parameter.name.clone(), parameter.kind.clone())),
             );
-            if let Some(found) =
-                infer_expression_type(&function.body, parameters, &values, self, diagnostics)
-                && !type_compatible(&function.return_type, &found)
+            if let Some(found) = infer_expression_type(
+                &function.body,
+                parameters,
+                &values,
+                self,
+                Some(&function.return_type),
+                diagnostics,
+            ) && !type_compatible(&function.return_type, &found)
             {
                 diagnostics.push(Diagnostic::callable_return_type_mismatch(
                     &function.name,
@@ -338,8 +343,14 @@ impl CallableCatalog {
         let empty_parameters = IndexMap::new();
         for parameter in parameters {
             if let Some(default) = &parameter.default
-                && let Some(found) =
-                    infer_expression_type(default, &empty_parameters, &earlier, self, diagnostics)
+                && let Some(found) = infer_expression_type(
+                    default,
+                    &empty_parameters,
+                    &earlier,
+                    self,
+                    Some(&parameter.kind),
+                    diagnostics,
+                )
                 && !type_compatible(&parameter.kind, &found)
             {
                 diagnostics.push(Diagnostic::callable_argument_type_mismatch(
@@ -487,9 +498,14 @@ fn validate_argument_types(
         let Some(argument) = argument else {
             continue;
         };
-        if let Some(found) =
-            infer_expression_type(argument, root_parameters, values, catalog, diagnostics)
-            && !type_compatible(&parameter.kind, &found)
+        if let Some(found) = infer_expression_type(
+            argument,
+            root_parameters,
+            values,
+            catalog,
+            Some(&parameter.kind),
+            diagnostics,
+        ) && !type_compatible(&parameter.kind, &found)
         {
             diagnostics.push(Diagnostic::callable_argument_type_mismatch(
                 callable,
@@ -525,9 +541,14 @@ fn add_lexical_loop_types(
         {
             continue;
         }
-        if let Some(InputType::List(item)) =
-            infer_expression_type(&iterable, root_parameters, values, catalog, diagnostics)
-        {
+        if let Some(InputType::List(item)) = infer_expression_type(
+            &iterable,
+            root_parameters,
+            values,
+            catalog,
+            None,
+            diagnostics,
+        ) {
             values.insert(binding.text().to_owned(), *item);
         }
     }
@@ -547,9 +568,14 @@ fn add_lexical_loop_types(
         {
             continue;
         }
-        if let Some(InputType::List(item)) =
-            infer_expression_type(&iterable, root_parameters, values, catalog, diagnostics)
-        {
+        if let Some(InputType::List(item)) = infer_expression_type(
+            &iterable,
+            root_parameters,
+            values,
+            catalog,
+            None,
+            diagnostics,
+        ) {
             values.insert(binding.text().to_owned(), *item);
         }
     }
@@ -560,6 +586,7 @@ fn infer_expression_type(
     parameters: &IndexMap<String, InputType>,
     values: &IndexMap<String, InputType>,
     catalog: &CallableCatalog,
+    expected: Option<&InputType>,
     diagnostics: &mut Vec<Diagnostic>,
 ) -> Option<InputType> {
     lower_expression(
@@ -568,6 +595,7 @@ fn infer_expression_type(
         values,
         &catalog.types,
         Some(catalog),
+        expected,
         diagnostics,
     )
     .map(|plan| plan.kind().clone())
@@ -628,10 +656,11 @@ fn callable_owner(node: &syntax::SyntaxNode) -> Option<String> {
     node.ancestors()
         .skip(1)
         .find_map(|ancestor| match ancestor.kind() {
-            SyntaxKind::FunctionDeclaration | SyntaxKind::ComponentDeclaration => ancestor
-                .children_with_tokens()
-                .filter_map(|element| element.into_token())
-                .find(|token| token.kind() == SyntaxKind::Identifier)
+            SyntaxKind::FunctionDeclaration => syntax::FunctionDeclaration::cast(ancestor)
+                .and_then(|declaration| declaration.name())
+                .map(|token| token.text().to_owned()),
+            SyntaxKind::ComponentDeclaration => syntax::ComponentDeclaration::cast(ancestor)
+                .and_then(|declaration| declaration.name())
                 .map(|token| token.text().to_owned()),
             _ => None,
         })

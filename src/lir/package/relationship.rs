@@ -21,6 +21,8 @@ const COMMENTS_RELATIONSHIP_TYPE: &str =
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments";
 const IMAGE_RELATIONSHIP_TYPE: &str =
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image";
+const HYPERLINK_RELATIONSHIP_TYPE: &str =
+    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink";
 const CUSTOM_XML_RELATIONSHIP_TYPE: &str =
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships/customXml";
 const CUSTOM_XML_PROPERTIES_RELATIONSHIP_TYPE: &str =
@@ -44,6 +46,7 @@ pub(crate) enum RelationshipKind {
     Endnotes,
     Comments,
     Image,
+    Hyperlink,
     Settings,
     CoreProperties,
     CustomXml,
@@ -62,6 +65,7 @@ impl RelationshipKind {
             Self::Endnotes => ENDNOTES_RELATIONSHIP_TYPE,
             Self::Comments => COMMENTS_RELATIONSHIP_TYPE,
             Self::Image => IMAGE_RELATIONSHIP_TYPE,
+            Self::Hyperlink => HYPERLINK_RELATIONSHIP_TYPE,
             Self::Settings => SETTINGS_RELATIONSHIP_TYPE,
             Self::CoreProperties => CORE_PROPERTIES_RELATIONSHIP_TYPE,
             Self::CustomXml => CUSTOM_XML_RELATIONSHIP_TYPE,
@@ -69,11 +73,12 @@ impl RelationshipKind {
         }
     }
 }
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum RelationshipTarget {
     Internal(PartId),
+    External(Text),
 }
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct Relationship {
     source: RelationshipSource,
     kind: RelationshipKind,
@@ -149,6 +154,14 @@ impl Relationship {
         }
     }
 
+    pub(super) const fn hyperlink(source: PartId, target: Text) -> Self {
+        Self {
+            source: RelationshipSource::Part(source),
+            kind: RelationshipKind::Hyperlink,
+            target: RelationshipTarget::External(target),
+        }
+    }
+
     pub(super) const fn footnotes(document: PartId, footnotes: PartId) -> Self {
         Self {
             source: RelationshipSource::Part(document),
@@ -188,15 +201,15 @@ impl Relationship {
         }
     }
 
-    pub(crate) const fn source(self) -> RelationshipSource {
+    pub(crate) const fn source(&self) -> RelationshipSource {
         self.source
     }
 
-    pub(crate) const fn kind(self) -> RelationshipKind {
+    pub(crate) const fn kind(&self) -> RelationshipKind {
         self.kind
     }
 
-    pub(crate) const fn target(self) -> RelationshipTarget {
-        self.target
+    pub(crate) const fn target(&self) -> &RelationshipTarget {
+        &self.target
     }
 }

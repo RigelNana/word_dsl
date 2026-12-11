@@ -1,75 +1,74 @@
 use crate::source::{SourceSpan, TextProvenance};
 
-use super::{NoteReference, WordBaselinePosition, WordCharacterStyleId, WordFieldPlan};
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+use super::{NoteReference, WordCharacterStyleId, WordCharacterStyleProperties, WordFieldPlan};
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(crate) struct RunProperties {
-    bold: bool,
-    italic: bool,
-    underline: bool,
-    baseline: Option<WordBaselinePosition>,
-    strikethrough: bool,
+    direct: WordCharacterStyleProperties,
     character_style: Option<WordCharacterStyleId>,
 }
 
 impl RunProperties {
-    pub(crate) const fn with_bold(mut self) -> Self {
-        self.bold = true;
+    pub(crate) fn with_bold(mut self) -> Self {
+        self.direct = self.direct.with_bold();
         self
     }
 
-    pub(crate) const fn with_italic(mut self) -> Self {
-        self.italic = true;
+    pub(crate) fn with_italic(mut self) -> Self {
+        self.direct = self.direct.with_italic();
         self
     }
 
-    pub(crate) const fn with_underline(mut self) -> Self {
-        self.underline = true;
+    pub(crate) fn with_underline(mut self) -> Self {
+        self.direct = self.direct.with_underline();
         self
     }
 
-    pub(crate) const fn with_superscript(mut self) -> Self {
-        self.baseline = Some(WordBaselinePosition::Superscript);
+    pub(crate) fn with_superscript(mut self) -> Self {
+        self.direct = self.direct.with_superscript();
         self
     }
 
-    pub(crate) const fn with_subscript(mut self) -> Self {
-        self.baseline = Some(WordBaselinePosition::Subscript);
+    pub(crate) fn with_subscript(mut self) -> Self {
+        self.direct = self.direct.with_subscript();
         self
     }
 
-    pub(crate) const fn with_strikethrough(mut self) -> Self {
-        self.strikethrough = true;
+    pub(crate) fn with_strikethrough(mut self) -> Self {
+        self.direct = self.direct.with_strikethrough();
         self
     }
 
-    pub(crate) const fn with_character_style(mut self, style: WordCharacterStyleId) -> Self {
-        self.character_style = Some(style);
+    pub(crate) fn with_span_format(
+        mut self,
+        style: Option<WordCharacterStyleId>,
+        direct: WordCharacterStyleProperties,
+    ) -> Self {
+        if style.is_some() {
+            self.character_style = style;
+        }
+        self.direct.overlay(direct);
         self
     }
 
-    pub(crate) const fn is_bold(self) -> bool {
-        self.bold
+    pub(crate) fn into_parts(self) -> (Option<WordCharacterStyleId>, WordCharacterStyleProperties) {
+        (self.character_style, self.direct)
     }
+}
 
-    pub(crate) const fn is_italic(self) -> bool {
-        self.italic
-    }
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum WordBreakClear {
+    None,
+    Left,
+    Right,
+    All,
+}
 
-    pub(crate) const fn is_underlined(self) -> bool {
-        self.underline
-    }
-
-    pub(crate) const fn baseline(self) -> Option<WordBaselinePosition> {
-        self.baseline
-    }
-
-    pub(crate) const fn is_strikethrough(self) -> bool {
-        self.strikethrough
-    }
-
-    pub(crate) const fn character_style(self) -> Option<WordCharacterStyleId> {
-        self.character_style
-    }
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum WordBreakKind {
+    TextWrapping { clear: Option<WordBreakClear> },
+    Page,
+    Column,
 }
 
 pub(crate) enum RunContent {
@@ -79,6 +78,8 @@ pub(crate) enum RunContent {
     },
     Field(WordFieldPlan),
     NoteReference(NoteReference),
+    Break(WordBreakKind),
+    Tab,
 }
 
 pub(crate) struct Run {
@@ -125,12 +126,32 @@ impl Run {
         }
     }
 
+    pub(crate) const fn break_run(
+        kind: WordBreakKind,
+        properties: RunProperties,
+        origin: Option<SourceSpan>,
+    ) -> Self {
+        Self {
+            content: RunContent::Break(kind),
+            properties,
+            origin,
+        }
+    }
+
+    pub(crate) const fn tab(properties: RunProperties, origin: Option<SourceSpan>) -> Self {
+        Self {
+            content: RunContent::Tab,
+            properties,
+            origin,
+        }
+    }
+
     pub(crate) fn into_parts(self) -> (RunContent, RunProperties, Option<SourceSpan>) {
         (self.content, self.properties, self.origin)
     }
 
-    pub(crate) const fn properties(&self) -> RunProperties {
-        self.properties
+    pub(crate) const fn properties(&self) -> &RunProperties {
+        &self.properties
     }
 
     pub(crate) const fn is_text(&self) -> bool {

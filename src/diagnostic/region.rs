@@ -3,18 +3,6 @@ use crate::source::SourceSpan;
 use super::{Diagnostic, DiagnosticCode};
 
 impl Diagnostic {
-    pub(crate) fn missing_header_footer_argument(
-        constructor: &str,
-        name: &str,
-        primary_span: SourceSpan,
-    ) -> Self {
-        Self {
-            code: DiagnosticCode::MissingHeaderFooterArgument,
-            message: format!("{constructor} requires `{name}`"),
-            primary_span,
-        }
-    }
-
     pub(crate) fn duplicate_header_footer_argument(
         constructor: &str,
         name: &str,
@@ -36,7 +24,7 @@ impl Diagnostic {
         Self {
             code: DiagnosticCode::InvalidHeaderFooterArgument,
             message: format!(
-                "{constructor} argument `{name}` must be `default`, `first`, or `even`, found `{found}`"
+                "{constructor} argument `{name}` must be `.default`, `.first`, or `.even`, found `{found}`"
             ),
             primary_span,
         }
@@ -61,7 +49,7 @@ impl Diagnostic {
     ) -> Self {
         Self {
             code: DiagnosticCode::DuplicateHeaderFooter,
-            message: format!("section may define {constructor}(kind: {kind}) only once"),
+            message: format!("section may define @{constructor}(.{kind}) only once"),
             primary_span,
         }
     }

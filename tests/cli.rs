@@ -17,10 +17,12 @@ fn cli_reads_parameter_json_and_emits_schema_valid_specialized_docx() -> Result<
     fs::write(
         &source_path,
         concat!(
+            "---\n",
             "params { customer: string, approved: bool }\n",
-            "document {\n",
-            "  if params.approved { paragraph [Hello {{ params.customer }}] }\n",
-            "  else { paragraph [Rejected] }\n",
+            "---\n",
+            "@document {\n",
+            "  @if params.approved { @p [Hello @params.customer] }\n",
+            "  @else { @p [Rejected] }\n",
             "}\n",
         ),
     )?;
@@ -69,7 +71,7 @@ fn cli_parameter_file_failure_does_not_create_output() -> Result<(), Box<dyn Err
     let output_path = directory.path().join("letter.docx");
     fs::write(
         &source_path,
-        "params { customer: string }\nparagraph [{{ params.customer }}]\n",
+        "---\nparams { customer: string }\n---\n@p [@params.customer]\n",
     )?;
     fs::write(&params_path, r#"{"customer":["unsupported"]}"#)?;
 
@@ -100,18 +102,18 @@ fn cli_emits_deterministic_schema_valid_page_and_column_layout() -> Result<(), B
     fs::write(
         &source_path,
         concat!(
-            "section(\n",
-            "  page: (\n",
-            "    size: a4,\n",
-            "    orientation: landscape,\n",
-            "    margin: (top: 20mm, right: 21mm, bottom: 22mm, left: 23mm),\n",
+            "@section(\n",
+            "  page: {\n",
+            "    size: .a4,\n",
+            "    orientation: .landscape,\n",
+            "    margin: { top: 20mm, right: 21mm, bottom: 22mm, left: 23mm },\n",
             "    header_distance: 12mm,\n",
             "    footer_distance: 13mm,\n",
             "    gutter: 5mm,\n",
             "    mirror_margins: true,\n",
-            "  ),\n",
-            "  columns: (count: 3, spacing: 12mm, separator: false),\n",
-            ") { paragraph [CLI layout] }\n",
+            "  },\n",
+            "  columns: { count: 3, spacing: 12mm, separator: false },\n",
+            ") { @p [CLI layout] }\n",
         ),
     )?;
 

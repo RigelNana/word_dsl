@@ -64,6 +64,13 @@ struct ImageRelationshipId {
     relationship_id: u32,
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct HyperlinkRelationshipId {
+    source: PartId,
+    url: Text,
+    relationship_id: u32,
+}
+
 /// A complete, validated plan for one minimal Word Transitional package.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PackagePlan {
@@ -71,6 +78,7 @@ pub struct PackagePlan {
     relationships: Vec<Relationship>,
     header_footer_relationship_ids: Vec<u32>,
     image_relationship_ids: Vec<ImageRelationshipId>,
+    hyperlink_relationship_ids: Vec<HyperlinkRelationshipId>,
     custom_xml_item_part_ids: Vec<PartId>,
     origin: Option<PackageSourceOrigin>,
 }
@@ -85,6 +93,7 @@ impl PackagePlan {
             origin: None,
             header_footer_relationship_ids: Vec::new(),
             image_relationship_ids: Vec::new(),
+            hyperlink_relationship_ids: Vec::new(),
             custom_xml_item_part_ids: Vec::new(),
         }
     }
@@ -109,9 +118,14 @@ impl PackagePlan {
             custom_xml,
         } = source;
         let document_images: Vec<_> = document.image_handles().collect();
+        let document_hyperlinks = document.external_hyperlinks();
         let header_footer_images: Vec<Vec<_>> = header_footers
             .iter()
             .map(|part| part.image_handles().collect())
+            .collect();
+        let header_footer_hyperlinks: Vec<Vec<_>> = header_footers
+            .iter()
+            .map(HeaderFooterPart::external_hyperlinks)
             .collect();
         let document_id = PartId::from_index(0);
         let mut parts = vec![Part::main_document(document)];
@@ -142,28 +156,35 @@ impl PackagePlan {
             relationships.push(Relationship::core_properties(core_properties_id));
         }
         let mut auxiliary_story_image_uses = Vec::new();
+        let mut auxiliary_story_hyperlink_uses = Vec::new();
         if let Some(footnotes) = footnotes {
             debug_assert_eq!(footnotes.kind(), WordNoteKind::Footnote);
             let images = footnotes.image_handles().collect();
+            let hyperlinks = footnotes.external_hyperlinks();
             let footnotes_id = PartId::from_index(parts.len() as u32);
             parts.push(Part::footnotes(footnotes));
             relationships.push(Relationship::footnotes(document_id, footnotes_id));
             auxiliary_story_image_uses.push((footnotes_id, images));
+            auxiliary_story_hyperlink_uses.push((footnotes_id, hyperlinks));
         }
         if let Some(endnotes) = endnotes {
             debug_assert_eq!(endnotes.kind(), WordNoteKind::Endnote);
             let images = endnotes.image_handles().collect();
+            let hyperlinks = endnotes.external_hyperlinks();
             let endnotes_id = PartId::from_index(parts.len() as u32);
             parts.push(Part::endnotes(endnotes));
             relationships.push(Relationship::endnotes(document_id, endnotes_id));
             auxiliary_story_image_uses.push((endnotes_id, images));
+            auxiliary_story_hyperlink_uses.push((endnotes_id, hyperlinks));
         }
         if let Some(comments) = comments {
             let images = comments.image_handles().collect();
+            let hyperlinks = comments.external_hyperlinks();
             let comments_id = PartId::from_index(parts.len() as u32);
             parts.push(Part::comments(comments));
             relationships.push(Relationship::comments(document_id, comments_id));
             auxiliary_story_image_uses.push((comments_id, images));
+            auxiliary_story_hyperlink_uses.push((comments_id, hyperlinks));
         }
 
         let mut header_count = 0;
@@ -218,7 +239,12 @@ impl PackagePlan {
         }
         let mut image_relationship_ids = Vec::new();
         let uses = std::iter::once((document_id, document_images))
-            .chain(header_footer_part_ids.into_iter().zip(header_footer_images))
+            .chain(
+                header_footer_part_ids
+                    .iter()
+                    .copied()
+                    .zip(header_footer_images),
+            )
             .chain(auxiliary_story_image_uses);
         for (source, image_handles) in uses {
             for image in image_handles {
@@ -245,11 +271,45 @@ impl PackagePlan {
                 });
             }
         }
+        let mut hyperlink_relationship_ids = Vec::new();
+        let hyperlink_uses = std::iter::once((document_id, document_hyperlinks))
+            .chain(
+                header_footer_part_ids
+                    .into_iter()
+                    .zip(header_footer_hyperlinks),
+            )
+            .chain(auxiliary_story_hyperlink_uses);
+        for (source, urls) in hyperlink_uses {
+            for url in urls {
+                if hyperlink_relationship_ids
+                    .iter()
+                    .any(|entry: &HyperlinkRelationshipId| {
+                        entry.source == source && entry.url == url
+                    })
+                {
+                    continue;
+                }
+                let relationship_id = relationships
+                    .iter()
+                    .filter(|relationship| {
+                        relationship.source() == RelationshipSource::Part(source)
+                    })
+                    .count() as u32
+                    + 1;
+                relationships.push(Relationship::hyperlink(source, url.clone()));
+                hyperlink_relationship_ids.push(HyperlinkRelationshipId {
+                    source,
+                    url,
+                    relationship_id,
+                });
+            }
+        }
         Self {
             parts,
             relationships,
             header_footer_relationship_ids,
             image_relationship_ids,
+            hyperlink_relationship_ids,
             custom_xml_item_part_ids,
             origin: Some(PackageSourceOrigin {
                 span: origin,
@@ -307,6 +367,16 @@ impl PackagePlan {
             .iter()
             .find(|entry| entry.source == source && entry.image == image)
             .expect("every emitted image must have a relationship from its owning story")
+            .relationship_id
+    }
+
+    pub(crate) fn hyperlink_relationship_id(&self, source: PartId, url: &Text) -> u32 {
+        self.hyperlink_relationship_ids
+            .iter()
+            .find(|entry| entry.source == source && entry.url == *url)
+            .expect(
+                "every emitted external hyperlink must have a relationship from its owning story",
+            )
             .relationship_id
     }
 

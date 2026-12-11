@@ -77,9 +77,7 @@ impl<'source, 'tokens> Parser<'source, 'tokens> {
             Some(SyntaxKind::IfKeyword) => self.parse_if_expression(),
             Some(SyntaxKind::MatchKeyword) => self.parse_match_expression(),
             Some(SyntaxKind::LeftBracket) => self.parse_list_expression(),
-            Some(SyntaxKind::LeftParen) if self.looks_like_record_expression() => {
-                self.parse_record_expression();
-            }
+            Some(SyntaxKind::LeftBrace) => self.parse_record_expression(),
             Some(SyntaxKind::LeftParen) => {
                 self.bump();
                 self.eat_expression_layout();
@@ -87,6 +85,7 @@ impl<'source, 'tokens> Parser<'source, 'tokens> {
                 self.eat_expression_layout();
                 self.expect(SyntaxKind::RightParen);
             }
+            Some(SyntaxKind::Dot) => self.parse_dot_variant_expression(),
             Some(SyntaxKind::IntegerLiteral)
                 if self.kind_after_expression_layout(self.position + 1)
                     == Some(SyntaxKind::RangeInclusive) =>
@@ -126,7 +125,7 @@ impl<'source, 'tokens> Parser<'source, 'tokens> {
                                 | SyntaxKind::RightBracket
                                 | SyntaxKind::RightParen
                                 | SyntaxKind::RightBrace
-                                | SyntaxKind::InterpolationEnd
+                                | SyntaxKind::PreambleFence
                                 | SyntaxKind::Newline
                         )
                     )
@@ -135,6 +134,13 @@ impl<'source, 'tokens> Parser<'source, 'tokens> {
                 }
             }
         }
+    }
+
+    fn parse_dot_variant_expression(&mut self) {
+        self.start(SyntaxKind::DotVariantExpression);
+        self.expect(SyntaxKind::Dot);
+        self.expect_variant_name();
+        self.finish();
     }
 
     pub(super) fn parse_call_expression(&mut self) {
@@ -170,6 +176,7 @@ impl<'source, 'tokens> Parser<'source, 'tokens> {
         }
         self.finish();
     }
+
     fn parse_match_expression(&mut self) {
         self.start(SyntaxKind::MatchExpression);
         self.expect(SyntaxKind::MatchKeyword);
@@ -200,6 +207,10 @@ impl<'source, 'tokens> Parser<'source, 'tokens> {
     pub(super) fn parse_match_pattern(&mut self) {
         self.start(SyntaxKind::MatchPattern);
         match self.current_kind() {
+            Some(SyntaxKind::Dot) => {
+                self.bump();
+                self.expect_variant_name();
+            }
             Some(SyntaxKind::Identifier)
                 if self.kind_after_expression_layout(self.position + 1)
                     == Some(SyntaxKind::Dot) =>
@@ -208,7 +219,7 @@ impl<'source, 'tokens> Parser<'source, 'tokens> {
                 self.eat_expression_layout();
                 self.expect(SyntaxKind::Dot);
                 self.eat_expression_layout();
-                self.expect(SyntaxKind::Identifier);
+                self.expect_variant_name();
             }
             Some(SyntaxKind::Identifier | SyntaxKind::NoneKeyword | SyntaxKind::Underscore) => {
                 self.bump();
@@ -221,33 +232,6 @@ impl<'source, 'tokens> Parser<'source, 'tokens> {
             }
         }
         self.finish();
-    }
-
-    fn looks_like_record_expression(&self) -> bool {
-        let first = self.kind_after_expression_layout(self.position + 1);
-        if first == Some(SyntaxKind::RightParen) {
-            return true;
-        }
-        first == Some(SyntaxKind::Identifier)
-            && self.kind_after_expression_layout(
-                self.position_after_kind_and_layout(self.position + 1, SyntaxKind::Identifier),
-            ) == Some(SyntaxKind::Colon)
-    }
-
-    fn position_after_kind_and_layout(&self, mut position: usize, kind: SyntaxKind) -> usize {
-        while self
-            .tokens
-            .get(position)
-            .copied()
-            .map(super::Token::kind)
-            .is_some_and(Self::is_root_layout)
-        {
-            position += 1;
-        }
-        if self.tokens.get(position).copied().map(super::Token::kind) == Some(kind) {
-            position += 1;
-        }
-        position
     }
 
     const fn is_binary_operator(kind: SyntaxKind) -> bool {
@@ -266,7 +250,8 @@ impl<'source, 'tokens> Parser<'source, 'tokens> {
                 | SyntaxKind::Coalesce
         )
     }
-    fn parse_qualified_name_expression(&mut self) {
+
+    pub(super) fn parse_qualified_name_expression(&mut self) {
         self.start(SyntaxKind::QualifiedNameExpression);
         self.expect(SyntaxKind::Identifier);
         while matches!(
@@ -364,21 +349,21 @@ impl<'source, 'tokens> Parser<'source, 'tokens> {
 
     fn parse_record_expression(&mut self) {
         self.start(SyntaxKind::RecordExpression);
-        self.expect(SyntaxKind::LeftParen);
+        self.expect(SyntaxKind::LeftBrace);
         self.eat_expression_layout();
-        while !self.at_end() && !self.at(SyntaxKind::RightParen) {
+        while !self.at_end() && !self.at(SyntaxKind::RightBrace) {
             self.parse_named_argument();
-            self.eat_expression_layout();
+            let saw_newline = self.eat_expression_layout_tracking_newline();
             if self.at(SyntaxKind::Comma) {
                 self.bump();
                 self.eat_expression_layout();
-            } else if !self.at_end() && !self.at(SyntaxKind::RightParen) {
+            } else if !saw_newline && !self.at_end() && !self.at(SyntaxKind::RightBrace) {
                 self.unexpected_current();
                 self.bump();
                 self.eat_expression_layout();
             }
         }
-        self.expect(SyntaxKind::RightParen);
+        self.expect(SyntaxKind::RightBrace);
         self.finish();
     }
 }

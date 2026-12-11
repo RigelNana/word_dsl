@@ -182,11 +182,36 @@ impl MirLower {
             match style {
                 mir::WordBorderStyle::None => WordBorderStyle::None,
                 mir::WordBorderStyle::Single => WordBorderStyle::Single,
+                mir::WordBorderStyle::Thick => WordBorderStyle::Thick,
                 mir::WordBorderStyle::Double => WordBorderStyle::Double,
                 mir::WordBorderStyle::Dotted => WordBorderStyle::Dotted,
                 mir::WordBorderStyle::Dashed => WordBorderStyle::Dashed,
-                mir::WordBorderStyle::Thick => WordBorderStyle::Thick,
+                mir::WordBorderStyle::DotDash => WordBorderStyle::DotDash,
+                mir::WordBorderStyle::DotDotDash => WordBorderStyle::DotDotDash,
+                mir::WordBorderStyle::Triple => WordBorderStyle::Triple,
+                mir::WordBorderStyle::ThinThickSmallGap => WordBorderStyle::ThinThickSmallGap,
+                mir::WordBorderStyle::ThickThinSmallGap => WordBorderStyle::ThickThinSmallGap,
+                mir::WordBorderStyle::ThinThickThinSmallGap => {
+                    WordBorderStyle::ThinThickThinSmallGap
+                }
+                mir::WordBorderStyle::ThinThickMediumGap => WordBorderStyle::ThinThickMediumGap,
+                mir::WordBorderStyle::ThickThinMediumGap => WordBorderStyle::ThickThinMediumGap,
+                mir::WordBorderStyle::ThinThickThinMediumGap => {
+                    WordBorderStyle::ThinThickThinMediumGap
+                }
+                mir::WordBorderStyle::ThinThickLargeGap => WordBorderStyle::ThinThickLargeGap,
+                mir::WordBorderStyle::ThickThinLargeGap => WordBorderStyle::ThickThinLargeGap,
+                mir::WordBorderStyle::ThinThickThinLargeGap => {
+                    WordBorderStyle::ThinThickThinLargeGap
+                }
                 mir::WordBorderStyle::Wave => WordBorderStyle::Wave,
+                mir::WordBorderStyle::DoubleWave => WordBorderStyle::DoubleWave,
+                mir::WordBorderStyle::DashSmallGap => WordBorderStyle::DashSmallGap,
+                mir::WordBorderStyle::DashDotStroked => WordBorderStyle::DashDotStroked,
+                mir::WordBorderStyle::ThreeDEmboss => WordBorderStyle::ThreeDEmboss,
+                mir::WordBorderStyle::ThreeDEngrave => WordBorderStyle::ThreeDEngrave,
+                mir::WordBorderStyle::Outset => WordBorderStyle::Outset,
+                mir::WordBorderStyle::Inset => WordBorderStyle::Inset,
             },
             size.map(|value| WordBorderSize::from_validated(value.value())),
             space.map(|value| WordBorderSpace::from_validated(value.value())),

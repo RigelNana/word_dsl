@@ -68,9 +68,17 @@ fn hir_lists_lower_to_numbered_mir_paragraphs_and_catalogs() {
     let Block::List(unordered) = blocks.into_iter().next().expect("unordered HIR list") else {
         panic!("first HIR block was not a list");
     };
-    let (kind, start, items, _, syntax) = unordered.into_parts();
-    assert_eq!(kind, ListKind::Unordered);
-    assert_eq!(start.value(), 1);
+    let (config, id, items, _, syntax) = unordered.into_parts();
+    assert_eq!(id, None);
+    assert_eq!(
+        config,
+        crate::hir::ListConfig::Builtin {
+            kind: ListKind::Unordered,
+            format: None,
+            text: None,
+            start: crate::hir::ListStart::from_validated(1),
+        }
+    );
     assert_eq!(items.len(), 2);
     assert_eq!(syntax, ListSyntaxOrigin::Markdown);
 
@@ -81,10 +89,17 @@ fn hir_lists_lower_to_numbered_mir_paragraphs_and_catalogs() {
     let (definitions, instances) = numbering.into_parts();
     assert_eq!(definitions.len(), 2);
     assert_eq!(instances.len(), 2);
-    assert_eq!(definitions[0].into_parts().1, super::NumberingKind::Bullet);
-    assert_eq!(definitions[1].into_parts().1, super::NumberingKind::Decimal);
-    assert_eq!(instances[0].into_parts().2, None);
-    assert_eq!(instances[1].into_parts().2, Some(3));
+    let (_, def0_multi, def0_levels) = definitions[0].clone().into_parts();
+    let (_, def1_multi, def1_levels) = definitions[1].clone().into_parts();
+    assert!(!def0_multi);
+    assert!(!def1_multi);
+    assert_eq!(def0_levels[0].format(), super::WordNumberingFormat::Bullet);
+    assert_eq!(def1_levels[0].format(), super::WordNumberingFormat::Decimal);
+    assert!(instances[0].clone().into_parts().2.is_empty());
+    assert_eq!(
+        instances[1].clone().into_parts().2,
+        vec![super::NumberingLevelOverride::new(0, 3)]
+    );
 
     let paragraphs: Vec<_> = main_mir_story_blocks(stories)
         .into_iter()
@@ -122,10 +137,12 @@ fn hir_lists_lower_to_numbered_mir_paragraphs_and_catalogs() {
 #[test]
 fn fixed_table_keeps_hir_semantics_and_builds_complete_mir_grid() {
     let source = concat!(
-        "paragraph [before]\n",
-        "table(columns: [1in, 2.54cm, 25.4mm], ",
-        "header: [\"A\", \"B\", \"C\"], rows: [[\"1\", \"2\", \"3\"]])\n",
-        "paragraph [after]\n",
+        "@p [before]\n",
+        "@table(columns: [1in, 2.54cm, 25.4mm]) {\n",
+        "  @thead { @cell[A] @cell[B] @cell[C] }\n",
+        "  @row { @cell[1] @cell[2] @cell[3] }\n",
+        "}\n",
+        "@p [after]\n",
     );
     let hir_blocks = first_hir_story_blocks(lower_hir(source));
     assert_eq!(hir_blocks.len(), 3);
@@ -208,8 +225,9 @@ fn fixed_table_keeps_hir_semantics_and_builds_complete_mir_grid() {
 #[test]
 fn complex_table_width_intents_survive_hir_and_normalize_in_mir() {
     let source = concat!(
-        "table(layout: autofit, width: 75%, columns: [auto, 1in, 25%], ",
-        "rows: [[(content: \"mixed\", column_span: 2), \"percent\"]])\n",
+        "@table(layout: .autofit, width: 75%, columns: [.auto, 1in, 25%]) {\n",
+        "  @row { @cell(column_span: 2)[mixed] @cell[percent] }\n",
+        "}\n",
     );
 
     let blocks = first_hir_story_blocks(lower_hir(source));
@@ -272,8 +290,8 @@ fn complex_table_width_intents_survive_hir_and_normalize_in_mir() {
 #[test]
 fn typed_fields_lower_without_fabricated_cached_results() {
     let source = concat!(
-        "paragraph [{{ word.page_number() }} / {{ word.page_count() }}]\n",
-        "word.toc(levels: 1..=3, include_page_numbers: true, hyperlinks: true)\n",
+        "@p [@word.page() / @word.pages()]\n",
+        "@word.toc(levels: 1..=3, include_page_numbers: true, hyperlinks: true)\n",
     );
     let mir = lower_mir(source);
     let super::DocumentParts { stories, .. } = mir.into_parts();
@@ -286,7 +304,10 @@ fn typed_fields_lower_without_fabricated_cached_results() {
         .into_iter()
         .filter_map(|run| match run.into_parts().0 {
             super::RunContent::Field(field) => Some(field.into_parts()),
-            super::RunContent::Text { .. } | super::RunContent::NoteReference(_) => None,
+            super::RunContent::Text { .. }
+            | super::RunContent::NoteReference(_)
+            | super::RunContent::Break(_)
+            | super::RunContent::Tab => None,
         })
         .collect();
     assert_eq!(inline_fields.len(), 2);

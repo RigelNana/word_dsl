@@ -9,6 +9,7 @@ mod inline;
 mod lower;
 mod metadata;
 mod note;
+mod numbering;
 mod paragraph;
 mod revision;
 mod style;
@@ -25,22 +26,28 @@ pub(crate) use custom_xml::{
     CustomXmlCatalog, CustomXmlPayload, CustomXmlStore, HirCustomXmlStoreId,
 };
 pub(crate) use document::{
-    Block, ColumnCount, ColumnLayout, Document, DocumentParts, Figure, Length, LengthUnit,
-    LineNumberCountBy, LineNumberRestart, LineNumberStart, LineNumbering, ListBlock, ListItem,
-    ListKind, ListStart, OutlineLevel, PageIntent, PageMargins, PageOrientation, PageSetup,
-    PageSetupParts, PageSize, PageSizePreset, Paragraph, ParagraphRole, Section, SectionFormat,
-    SignedLength, Textbox, TextboxHorizontalRelativeTo, TextboxMargins, TextboxVerticalRelativeTo,
-    TextboxWrap,
+    Block, BlockBreakKind, ColumnCount, ColumnLayout, Document, DocumentParts, Figure, Length,
+    LengthUnit, LineNumberCountBy, LineNumberRestart, LineNumberStart, LineNumbering, ListBlock,
+    ListConfig, ListEntry, ListItem, ListItemBody, ListKind, ListStart, OutlineLevel, PageIntent,
+    PageMargins, PageOrientation, PageSetup, PageSetupParts, PageSize, PageSizePreset, Paragraph,
+    ParagraphRole, Section, SectionFormat, SignedLength, Textbox, TextboxHorizontalRelativeTo,
+    TextboxMargins, TextboxVerticalRelativeTo, TextboxWrap,
 };
 pub(crate) use field::{InlineFieldIntent, InlineFieldKind, TableOfContentsIntent, TocLevelRange};
 pub(crate) use flow::{
     Flow, FlowArena, HeaderFooterBinding, HeaderFooterKind, HeaderFooterSlot, HirFlowId, Region,
     RegionBinding, RegionCatalog,
 };
-pub(crate) use inline::{Inline, InlineSequence, TextFragment};
+pub(crate) use inline::{
+    BreakClear, Hyperlink, Inline, InlineBreakKind, InlineSequence, LinkTarget, TextFragment,
+};
 pub(crate) use lower::CoreLower;
 pub(crate) use metadata::{LanguageTag, Metadata};
 pub(crate) use note::{HirNoteId, Note, NoteCatalog, NoteKind, NoteReference};
+pub(crate) use numbering::{
+    HirListId, HirNumberingId, NumberingAlignment, NumberingCatalog, NumberingDefinition,
+    NumberingFormat, NumberingLevelParts, NumberingLevelSpec, NumberingRestart, NumberingSuffix,
+};
 pub(crate) use paragraph::{
     BorderSize, BorderSpace, BorderStyle, CharacterIndent, HyphenationMode,
     LineNumbering as ParagraphLineNumbering, LineSpacing, ParagraphBorder, ParagraphBorders,

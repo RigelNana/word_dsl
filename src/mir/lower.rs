@@ -1,9 +1,12 @@
+use indexmap::IndexMap;
+
 use crate::asset::AssetStore;
 use crate::diagnostic::Diagnostic;
 use crate::hir;
 use crate::source::{ParagraphSyntaxOrigin, SourceSpan};
 
 mod inline;
+mod numbering;
 mod paragraph;
 mod story;
 mod table;
@@ -11,21 +14,25 @@ mod table;
 use super::{
     AlternativeText, Block, BookmarkCatalog, BookmarkSymbol, Comment, CommentAuthor,
     CommentCatalog, CorePropertiesPlan, Document, DrawingParagraph, Emu, EmuSize,
-    HeaderFooterReferences, ImageFormat, ImageResourceCatalog, ImageResourceId, LanguageTag,
-    MirBookmarkId, MirCommentId, MirNoteId, MirRevisionId, Note, NoteCatalog, NoteKind,
-    NoteReference, NumberingCatalog, NumberingKind, Paragraph, ParagraphProperties, PropertyText,
-    RangeEvent, Revision, RevisionCatalog, RevisionKind, Run, RunProperties, Section,
-    SectionBreakKind, SectionPropertiesPlan, Story, StoryArena, StoryKind, Table, TableCell,
-    TableGrid, TableRow, Textbox, TocOptions, Twips, WordBaselineOffset, WordBaselinePosition,
-    WordBorderSize, WordBorderSpace, WordBorderStyle, WordCharSpacing, WordCharacterStyle,
-    WordCharacterStyleId, WordCharacterStyleProperties, WordChoiceItem, WordColor, WordColorIntent,
-    WordColumnPlan, WordContentControl, WordContentControlAppearance, WordContentControlId,
-    WordContentControlKind, WordContentControlLock, WordContentControlProperties,
-    WordCustomXmlStore, WordCustomXmlStoreCatalog, WordCustomXmlStoreId, WordDataBinding,
-    WordEmphasisMark, WordFieldPlan, WordFontFamilyIntent, WordFontFamilyPlan,
-    WordFontScalePercent, WordFontSize, WordHighlightColor, WordHorizontalRelativeTo,
-    WordHyphenation, WordKerning, WordLineNumberCountBy, WordLineNumberRestart,
-    WordLineNumberStart, WordLineNumbering, WordLineNumberingPlan, WordLineSpacing,
+    HeaderFooterReferences, HeadingNumberingBinding, HyperlinkTarget, ImageFormat,
+    ImageResourceCatalog, ImageResourceId, LanguageTag, MirBookmarkId, MirCommentId, MirNoteId,
+    MirRevisionId, Note, NoteCatalog, NoteKind, NoteReference, NumberingCatalog,
+    NumberingDefinitionId, NumberingInstanceId, NumberingLevel, NumberingLevelOverride,
+    NumberingReference, Paragraph, ParagraphProperties, PropertyText, RangeEvent, Revision,
+    RevisionCatalog, RevisionKind, Run, RunProperties, Section, SectionBreakKind,
+    SectionPropertiesPlan, Story, StoryArena, StoryKind, Table, TableCell, TableGrid, TableRow,
+    Textbox, TocOptions, Twips, WordBaselineOffset, WordBaselinePosition, WordBorderSize,
+    WordBorderSpace, WordBorderStyle, WordBreakClear, WordBreakKind, WordCharSpacing,
+    WordCharacterStyle, WordCharacterStyleId, WordCharacterStyleProperties, WordChoiceItem,
+    WordColor, WordColorIntent, WordColumnPlan, WordContentControl, WordContentControlAppearance,
+    WordContentControlId, WordContentControlKind, WordContentControlLock,
+    WordContentControlProperties, WordCustomXmlStore, WordCustomXmlStoreCatalog,
+    WordCustomXmlStoreId, WordDataBinding, WordEmphasisMark, WordFieldPlan, WordFontFamilyIntent,
+    WordFontFamilyPlan, WordFontScalePercent, WordFontSize, WordHighlightColor,
+    WordHorizontalRelativeTo, WordHyperlink, WordHyphenation, WordKerning, WordLineNumberCountBy,
+    WordLineNumberRestart, WordLineNumberStart, WordLineNumbering, WordLineNumberingPlan,
+    WordLineSpacing, WordNumberingAlignment, WordNumberingFormat, WordNumberingIndentation,
+    WordNumberingLevel, WordNumberingLevelParts, WordNumberingRestart, WordNumberingSuffix,
     WordOutlineLevel, WordPageMargins, WordPageOrientation, WordPagePlan, WordPageSize,
     WordParagraphAlignment, WordParagraphBorder, WordParagraphBorders, WordParagraphColor,
     WordParagraphDirection, WordParagraphFormat, WordParagraphIndentation, WordParagraphPagination,
@@ -38,6 +45,33 @@ use super::{
     WordTextboxMargins, WordTextboxWrap, WordTheme, WordUnderlineColor, WordUnderlineStyle,
     WordVerticalRelativeTo,
 };
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(super) enum ListKindKey {
+    BuiltinUnordered,
+    BuiltinOrdered,
+    Named(hir::HirNumberingId),
+    Custom,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct ActiveMirList {
+    pub(super) instance: NumberingInstanceId,
+    pub(super) definition: NumberingDefinitionId,
+    pub(super) kind: ListKindKey,
+    pub(super) level: u8,
+}
+
+pub(super) struct FlowLowerContext<'a> {
+    pub(super) resource_by_asset: &'a [Option<ImageResourceId>],
+    pub(super) includes_headings: &'a mut bool,
+    pub(super) hir_numberings: &'a hir::NumberingCatalog,
+    pub(super) numbering: &'a mut NumberingCatalog,
+    pub(super) story_lists: &'a mut IndexMap<hir::HirListId, ActiveMirList>,
+    pub(super) flows: &'a mut [Option<hir::Flow>],
+    pub(super) stories: &'a mut StoryArena,
+    pub(super) diagnostics: &'a mut Vec<Diagnostic>,
+}
 
 pub(crate) struct HirLower {
     document: hir::Document,
@@ -57,6 +91,7 @@ impl HirLower {
             metadata,
             theme,
             styles,
+            numberings: hir_numberings,
             flows: hir_flows,
             regions: hir_regions,
             assets: hir_assets,
@@ -142,15 +177,18 @@ impl HirLower {
                 .take()
                 .expect("each HIR note flow must have exactly one owner")
                 .into_parts();
-            let blocks = Self::lower_flow(
-                blocks,
-                &resource_by_asset,
-                &mut includes_headings,
-                &mut numbering,
-                &mut flows,
-                &mut stories,
-                &mut diagnostics,
-            );
+            let mut note_lists = IndexMap::new();
+            let mut context = FlowLowerContext {
+                resource_by_asset: &resource_by_asset,
+                includes_headings: &mut includes_headings,
+                hir_numberings: &hir_numberings,
+                numbering: &mut numbering,
+                story_lists: &mut note_lists,
+                flows: &mut flows,
+                stories: &mut stories,
+                diagnostics: &mut diagnostics,
+            };
+            let blocks = Self::lower_flow(blocks, &mut context, None);
             let (kind, story_kind) = match kind {
                 hir::NoteKind::Footnote => (NoteKind::Footnote, StoryKind::Footnotes),
                 hir::NoteKind::Endnote => (NoteKind::Endnote, StoryKind::Endnotes),
@@ -167,15 +205,18 @@ impl HirLower {
                 .take()
                 .expect("each HIR comment flow must have exactly one owner")
                 .into_parts();
-            let blocks = Self::lower_flow(
-                blocks,
-                &resource_by_asset,
-                &mut includes_headings,
-                &mut numbering,
-                &mut flows,
-                &mut stories,
-                &mut diagnostics,
-            );
+            let mut comment_lists = IndexMap::new();
+            let mut context = FlowLowerContext {
+                resource_by_asset: &resource_by_asset,
+                includes_headings: &mut includes_headings,
+                hir_numberings: &hir_numberings,
+                numbering: &mut numbering,
+                story_lists: &mut comment_lists,
+                flows: &mut flows,
+                stories: &mut stories,
+                diagnostics: &mut diagnostics,
+            };
+            let blocks = Self::lower_flow(blocks, &mut context, None);
             let story = stories.register(Story::new(StoryKind::Comments, blocks, comment_origin));
             let id = comments.register(Comment::new(
                 CommentAuthor::new(
@@ -188,6 +229,7 @@ impl HirLower {
             debug_assert_eq!(id, MirCommentId::from_index(index));
         }
         let main_story = stories.main();
+        let mut main_story_lists = IndexMap::new();
         let mut sections = Vec::with_capacity(hir_sections.len());
         for section in hir_sections {
             let (content, format, header_footer, explicit, section_origin) = section.into_parts();
@@ -195,15 +237,19 @@ impl HirLower {
                 .take()
                 .expect("each HIR flow must have exactly one owner")
                 .into_parts();
-            let main_blocks = Self::lower_flow(
-                flow,
-                &resource_by_asset,
-                &mut includes_headings,
-                &mut numbering,
-                &mut flows,
-                &mut stories,
-                &mut diagnostics,
-            );
+            let main_blocks = {
+                let mut context = FlowLowerContext {
+                    resource_by_asset: &resource_by_asset,
+                    includes_headings: &mut includes_headings,
+                    hir_numberings: &hir_numberings,
+                    numbering: &mut numbering,
+                    story_lists: &mut main_story_lists,
+                    flows: &mut flows,
+                    stories: &mut stories,
+                    diagnostics: &mut diagnostics,
+                };
+                Self::lower_flow(flow, &mut context, None)
+            };
             let block_count = stories.append_main(main_blocks);
             let (headers, footers) = header_footer.into_parts();
             let mut references = HeaderFooterReferences::inherited();
@@ -217,6 +263,7 @@ impl HirLower {
                     &mut flows,
                     &resource_by_asset,
                     &mut includes_headings,
+                    &hir_numberings,
                     &mut numbering,
                     &mut stories,
                     &mut diagnostics,
@@ -235,6 +282,7 @@ impl HirLower {
                     &mut flows,
                     &resource_by_asset,
                     &mut includes_headings,
+                    &hir_numberings,
                     &mut numbering,
                     &mut stories,
                     &mut diagnostics,
@@ -252,6 +300,20 @@ impl HirLower {
                 section_origin,
             ));
         }
+
+        let heading_numbering = if includes_headings
+            && let Some(def_id) = hir_numberings.heading_numbering()
+            && let Some(definition) = hir_numberings.get(def_id)
+        {
+            let level_count = definition.levels().len() as u8;
+            let (multilevel, levels) = Self::lower_named_numbering_levels(definition, true);
+            let abstract_id = numbering.register_definition(multilevel, levels);
+            let instance_id = numbering.register_instance(abstract_id, Vec::new());
+            Some(HeadingNumberingBinding::new(instance_id, level_count))
+        } else {
+            None
+        };
+
         if diagnostics.is_empty() {
             Ok(Document::new(super::DocumentParts {
                 core_properties,
@@ -259,6 +321,7 @@ impl HirLower {
                 stories,
                 styles: WordStyleCatalog::new(
                     includes_headings,
+                    heading_numbering,
                     theme,
                     paragraph_styles,
                     character_styles,
@@ -278,14 +341,10 @@ impl HirLower {
         }
     }
 
-    fn lower_flow(
+    pub(super) fn lower_flow(
         hir_blocks: Vec<hir::Block>,
-        resource_by_asset: &[Option<ImageResourceId>],
-        includes_headings: &mut bool,
-        numbering: &mut NumberingCatalog,
-        flows: &mut [Option<hir::Flow>],
-        stories: &mut StoryArena,
-        diagnostics: &mut Vec<Diagnostic>,
+        context: &mut FlowLowerContext<'_>,
+        active_list: Option<ActiveMirList>,
     ) -> Vec<Block> {
         let mut blocks = Vec::new();
         for block in hir_blocks {
@@ -300,7 +359,7 @@ impl HirLower {
                             })
                             .with_direct(Self::lower_paragraph_format(direct)),
                         hir::ParagraphRole::Heading(level) => {
-                            *includes_headings = true;
+                            *context.includes_headings = true;
                             ParagraphProperties::heading(level.value())
                         }
                     };
@@ -312,51 +371,21 @@ impl HirLower {
                     )));
                 }
                 hir::Block::List(list) => {
-                    let (kind, start, items, _list_origin, list_syntax) = list.into_parts();
-                    let kind = match kind {
-                        hir::ListKind::Unordered => NumberingKind::Bullet,
-                        hir::ListKind::Ordered => NumberingKind::Decimal,
-                    };
-                    let reference = numbering.register_list(kind, start.value());
-                    for item in items {
-                        let (content, item_origin) = item.into_parts();
-                        blocks.push(Block::Paragraph(Self::lower_paragraph(
-                            content,
-                            ParagraphProperties::numbered(reference),
-                            item_origin,
-                            ParagraphSyntaxOrigin::ListItem(list_syntax),
-                        )));
-                    }
+                    Self::lower_list(list, context, active_list, &mut blocks);
                 }
                 hir::Block::Table(table) => {
-                    if let Some(table) = Self::lower_table(
-                        table,
-                        resource_by_asset,
-                        includes_headings,
-                        numbering,
-                        flows,
-                        stories,
-                        diagnostics,
-                    ) {
+                    if let Some(table) = Self::lower_table(table, context) {
                         blocks.push(Block::Table(table));
                     }
                 }
                 hir::Block::ContentControl(content_control) => {
                     let (properties, content, content_control_origin) =
                         content_control.into_parts();
-                    let (content_blocks, _) = flows[content.index()]
+                    let (content_blocks, _) = context.flows[content.index()]
                         .take()
                         .expect("each HIR content control flow must have exactly one owner")
                         .into_parts();
-                    let content_blocks = Self::lower_flow(
-                        content_blocks,
-                        resource_by_asset,
-                        includes_headings,
-                        numbering,
-                        flows,
-                        stories,
-                        diagnostics,
-                    );
+                    let content_blocks = Self::lower_flow(content_blocks, context, None);
                     blocks.push(Block::ContentControl(WordContentControl::new(
                         Self::lower_content_control_properties(properties),
                         content_blocks,
@@ -365,7 +394,11 @@ impl HirLower {
                 }
                 hir::Block::Figure(figure) => {
                     let (asset, width, height, alt_text, figure_origin) = figure.into_parts();
-                    let Some(resource) = resource_by_asset.get(asset.index()).copied().flatten()
+                    let Some(resource) = context
+                        .resource_by_asset
+                        .get(asset.index())
+                        .copied()
+                        .flatten()
                     else {
                         continue;
                     };
@@ -398,20 +431,25 @@ impl HirLower {
                         content,
                         textbox_origin,
                     ) = textbox.into_parts();
-                    let (content_blocks, _) = flows[content.index()]
+                    let (content_blocks, _) = context.flows[content.index()]
                         .take()
                         .expect("each HIR textbox flow must have exactly one owner")
                         .into_parts();
-                    let content_blocks = Self::lower_flow(
-                        content_blocks,
-                        resource_by_asset,
-                        includes_headings,
-                        numbering,
-                        flows,
-                        stories,
-                        diagnostics,
-                    );
-                    let story = stories.register(Story::new(
+                    let mut textbox_lists = IndexMap::new();
+                    let content_blocks = {
+                        let mut textbox_context = FlowLowerContext {
+                            resource_by_asset: context.resource_by_asset,
+                            includes_headings: context.includes_headings,
+                            hir_numberings: context.hir_numberings,
+                            numbering: context.numbering,
+                            story_lists: &mut textbox_lists,
+                            flows: context.flows,
+                            stories: context.stories,
+                            diagnostics: context.diagnostics,
+                        };
+                        Self::lower_flow(content_blocks, &mut textbox_context, None)
+                    };
+                    let story = context.stories.register(Story::new(
                         StoryKind::TextBox,
                         content_blocks,
                         textbox_origin,
@@ -511,6 +549,23 @@ impl HirLower {
                         ParagraphProperties::default(),
                         toc_origin,
                         ParagraphSyntaxOrigin::TableOfContents,
+                    )));
+                }
+                hir::Block::Break { kind, origin } => {
+                    let break_kind = match kind {
+                        hir::BlockBreakKind::Page => WordBreakKind::Page,
+                        hir::BlockBreakKind::Column => WordBreakKind::Column,
+                    };
+                    blocks.push(Block::Paragraph(Paragraph::new(
+                        vec![Run::break_run(
+                            break_kind,
+                            RunProperties::default(),
+                            Some(origin),
+                        )],
+                        Vec::new(),
+                        ParagraphProperties::default(),
+                        origin,
+                        ParagraphSyntaxOrigin::Break,
                     )));
                 }
             }

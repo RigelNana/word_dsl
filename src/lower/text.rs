@@ -44,43 +44,77 @@ impl MirLower {
             }
         }
         run_boundaries.push(runs.len());
-        let range_markers = range_events
-            .into_iter()
-            .map(|event| {
-                let (run_boundary, kind, _) = event.into_parts();
-                let run_boundary = run_boundaries[run_boundary];
-                match kind {
-                    mir::RangeEventKind::BookmarkStart(bookmark) => {
-                        RangeMarker::bookmark_start(run_boundary, bookmarks[bookmark.index()])
-                    }
-                    mir::RangeEventKind::BookmarkEnd(bookmark) => {
-                        RangeMarker::bookmark_end(run_boundary, bookmarks[bookmark.index()].id())
-                    }
-                    mir::RangeEventKind::CommentStart(comment) => {
-                        RangeMarker::comment_start(run_boundary, comments[comment.index()])
-                    }
-                    mir::RangeEventKind::CommentEnd(comment) => {
-                        RangeMarker::comment_end(run_boundary, comments[comment.index()])
-                    }
-                    mir::RangeEventKind::RevisionStart(revision) => RangeMarker::revision_start(
-                        run_boundary,
-                        revisions[revision.index()].clone(),
-                    ),
-                    mir::RangeEventKind::RevisionEnd(revision) => {
-                        RangeMarker::revision_end(run_boundary, revisions[revision.index()].kind())
-                    }
-                    mir::RangeEventKind::ContentControlStart(properties) => {
-                        RangeMarker::content_control_start(
-                            run_boundary,
-                            Self::lower_content_control_properties(*properties),
-                        )
-                    }
-                    mir::RangeEventKind::ContentControlEnd(_) => {
-                        RangeMarker::content_control_end(run_boundary)
-                    }
+        let mut range_markers = Vec::with_capacity(range_events.len());
+        for event in range_events {
+            let (run_boundary, kind, event_origin) = event.into_parts();
+            let run_boundary = run_boundaries[run_boundary];
+            let marker = match kind {
+                mir::RangeEventKind::BookmarkStart(bookmark) => {
+                    RangeMarker::bookmark_start(run_boundary, bookmarks[bookmark.index()])
                 }
-            })
-            .collect();
+                mir::RangeEventKind::BookmarkEnd(bookmark) => {
+                    RangeMarker::bookmark_end(run_boundary, bookmarks[bookmark.index()].id())
+                }
+                mir::RangeEventKind::CommentStart(comment) => {
+                    RangeMarker::comment_start(run_boundary, comments[comment.index()])
+                }
+                mir::RangeEventKind::CommentEnd(comment) => {
+                    RangeMarker::comment_end(run_boundary, comments[comment.index()])
+                }
+                mir::RangeEventKind::RevisionStart(revision) => {
+                    RangeMarker::revision_start(run_boundary, revisions[revision.index()].clone())
+                }
+                mir::RangeEventKind::RevisionEnd(revision) => {
+                    RangeMarker::revision_end(run_boundary, revisions[revision.index()].kind())
+                }
+                mir::RangeEventKind::ContentControlStart(properties) => {
+                    RangeMarker::content_control_start(
+                        run_boundary,
+                        Self::lower_content_control_properties(*properties),
+                    )
+                }
+                mir::RangeEventKind::ContentControlEnd(_) => {
+                    RangeMarker::content_control_end(run_boundary)
+                }
+                mir::RangeEventKind::HyperlinkStart(hyperlink) => {
+                    let (target, tooltip) = hyperlink.into_parts();
+                    let target = match target {
+                        mir::HyperlinkTarget::External(url) => {
+                            let (text, provenance, url_origin) = url.into_parts();
+                            let Some(url) = Self::lower_text(
+                                text,
+                                provenance,
+                                url_origin,
+                                event_origin,
+                                diagnostics,
+                            ) else {
+                                continue;
+                            };
+                            WordHyperlinkTarget::External(url)
+                        }
+                        mir::HyperlinkTarget::Internal(bookmark) => {
+                            WordHyperlinkTarget::Internal(bookmarks[bookmark.index()].name())
+                        }
+                    };
+                    let tooltip = match tooltip {
+                        Some(tooltip) => {
+                            let (text, provenance, tooltip_origin) = tooltip.into_parts();
+                            Self::lower_text(
+                                text,
+                                provenance,
+                                tooltip_origin,
+                                event_origin,
+                                diagnostics,
+                            )
+                        }
+                        None => None,
+                    };
+                    RangeMarker::hyperlink_start(run_boundary, WordHyperlink::new(target, tooltip))
+                }
+                mir::RangeEventKind::HyperlinkEnd => RangeMarker::hyperlink_end(run_boundary),
+            };
+            range_markers.push(marker);
+        }
         if runs.is_empty() {
             runs.push(Run::from_source(Text::empty(), Some(origin)));
         }
@@ -94,7 +128,15 @@ impl MirLower {
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Option<Run> {
         let (content, properties, run_origin) = mir_run.into_parts();
-        let mut run = match content {
+        let (character_style, direct) = properties.into_parts();
+        let direct = Self::lower_character_style_properties(
+            direct,
+            run_origin.unwrap_or(paragraph_origin),
+            diagnostics,
+        )?;
+        let character_style =
+            character_style.map(|style| WordCharacterStyleId::from_validated(style.value()));
+        let run = match content {
             mir::RunContent::Text { text, provenance } => {
                 let text =
                     Self::lower_text(text, provenance, run_origin, paragraph_origin, diagnostics)?;
@@ -172,32 +214,24 @@ impl MirLower {
             mir::RunContent::NoteReference(reference) => {
                 Run::from_note_reference(note_references[reference.note().index()], run_origin)
             }
+            mir::RunContent::Break(kind) => {
+                let kind = match kind {
+                    mir::WordBreakKind::TextWrapping { clear } => {
+                        WordBreak::TextWrapping(clear.map(|value| match value {
+                            mir::WordBreakClear::None => WordBreakClear::None,
+                            mir::WordBreakClear::Left => WordBreakClear::Left,
+                            mir::WordBreakClear::Right => WordBreakClear::Right,
+                            mir::WordBreakClear::All => WordBreakClear::All,
+                        }))
+                    }
+                    mir::WordBreakKind::Page => WordBreak::Page,
+                    mir::WordBreakKind::Column => WordBreak::Column,
+                };
+                Run::from_break(kind, run_origin)
+            }
+            mir::RunContent::Tab => Run::from_tab(run_origin),
         };
-        if properties.is_bold() {
-            run = run.with_bold();
-        }
-        if properties.is_italic() {
-            run = run.with_italic();
-        }
-        if properties.is_underlined() {
-            run = run.with_underline();
-        }
-        match properties.baseline() {
-            Some(mir::WordBaselinePosition::Superscript) => {
-                run = run.with_superscript();
-            }
-            Some(mir::WordBaselinePosition::Subscript) => {
-                run = run.with_subscript();
-            }
-            Some(mir::WordBaselinePosition::Normal) | None => {}
-        }
-        if properties.is_strikethrough() {
-            run = run.with_strikethrough();
-        }
-        if let Some(style) = properties.character_style() {
-            run = run.with_character_style(WordCharacterStyleId::from_validated(style.value()));
-        }
-        Some(run)
+        Some(run.with_formatting(character_style, direct))
     }
     pub(super) fn lower_text(
         value: String,

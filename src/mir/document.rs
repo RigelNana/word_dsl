@@ -429,6 +429,14 @@ impl ParagraphProperties {
         self
     }
 
+    pub(crate) const fn set_numbering(&mut self, numbering: NumberingReference) {
+        self.numbering = Some(numbering);
+    }
+
+    pub(crate) fn set_default_start_indent(&mut self, start: Twips) {
+        self.direct.set_default_start_indent(start);
+    }
+
     pub(crate) fn into_parts(
         self,
     ) -> (
@@ -466,6 +474,14 @@ impl Paragraph {
         }
     }
 
+    pub(crate) const fn set_numbering(&mut self, numbering: NumberingReference) {
+        self.properties.set_numbering(numbering);
+    }
+
+    pub(crate) fn set_default_start_indent(&mut self, start: Twips) {
+        self.properties.set_default_start_indent(start);
+    }
+
     pub(crate) fn into_parts(
         self,
     ) -> (
@@ -485,7 +501,7 @@ impl Paragraph {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub(crate) struct Twips(u32);
 
 impl Twips {

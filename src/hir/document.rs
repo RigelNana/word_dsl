@@ -2,15 +2,17 @@ use crate::source::{DocumentSyntaxOrigin, ListSyntaxOrigin, ParagraphSyntaxOrigi
 
 use super::{
     AssetCatalog, BlockContentControl, CommentCatalog, CustomXmlCatalog, FlowArena,
-    HeaderFooterBinding, HirAssetId, HirFlowId, InlineSequence, Metadata, NoteCatalog,
-    ParagraphFormat, ParagraphStyleId, RegionCatalog, RevisionCatalog, StyleCatalog, SymbolCatalog,
-    Table, TableOfContentsIntent, Theme,
+    HeaderFooterBinding, HirAssetId, HirFlowId, HirListId, HirNumberingId, InlineSequence,
+    Metadata, NoteCatalog, NumberingCatalog, NumberingFormat, ParagraphFormat, ParagraphStyleId,
+    RegionCatalog, RevisionCatalog, StyleCatalog, SymbolCatalog, Table, TableOfContentsIntent,
+    Theme,
 };
 
 pub(crate) struct Document {
     metadata: Option<Metadata>,
     theme: Option<Theme>,
     styles: StyleCatalog,
+    numberings: NumberingCatalog,
     sections: Vec<Section>,
     flows: FlowArena,
     regions: RegionCatalog,
@@ -29,6 +31,7 @@ pub(crate) struct DocumentParts {
     pub(crate) metadata: Option<Metadata>,
     pub(crate) theme: Option<Theme>,
     pub(crate) styles: StyleCatalog,
+    pub(crate) numberings: NumberingCatalog,
     pub(crate) flows: FlowArena,
     pub(crate) regions: RegionCatalog,
     pub(crate) assets: AssetCatalog,
@@ -47,6 +50,7 @@ impl Document {
             metadata: parts.metadata,
             theme: parts.theme,
             styles: parts.styles,
+            numberings: parts.numberings,
             sections: parts.sections,
             flows: parts.flows,
             regions: parts.regions,
@@ -67,6 +71,7 @@ impl Document {
             metadata: self.metadata,
             theme: self.theme,
             styles: self.styles,
+            numberings: self.numberings,
             flows: self.flows,
             regions: self.regions,
             assets: self.assets,
@@ -366,6 +371,12 @@ impl ColumnLayout {
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum BlockBreakKind {
+    Page,
+    Column,
+}
+
 #[allow(clippy::large_enum_variant)]
 pub(crate) enum Block {
     Paragraph(Paragraph),
@@ -374,6 +385,10 @@ pub(crate) enum Block {
     Figure(Figure),
     Textbox(Textbox),
     TableOfContents(TableOfContentsIntent),
+    Break {
+        kind: BlockBreakKind,
+        origin: SourceSpan,
+    },
     ContentControl(BlockContentControl),
 }
 
@@ -396,56 +411,118 @@ impl ListStart {
     }
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) enum ListConfig {
+    Builtin {
+        kind: ListKind,
+        format: Option<NumberingFormat>,
+        text: Option<String>,
+        start: ListStart,
+    },
+    Named {
+        definition: HirNumberingId,
+        start: Option<ListStart>,
+    },
+    Inherit {
+        start: Option<ListStart>,
+    },
+    ContinueFrom {
+        target: HirListId,
+    },
+}
+
 pub(crate) struct ListBlock {
-    kind: ListKind,
-    start: ListStart,
-    items: Vec<ListItem>,
+    config: ListConfig,
+    id: Option<HirListId>,
+    entries: Vec<ListEntry>,
     origin: SourceSpan,
     syntax: ListSyntaxOrigin,
 }
 
 impl ListBlock {
     pub(crate) const fn new(
-        kind: ListKind,
-        start: ListStart,
-        items: Vec<ListItem>,
+        config: ListConfig,
+        id: Option<HirListId>,
+        entries: Vec<ListEntry>,
         origin: SourceSpan,
         syntax: ListSyntaxOrigin,
     ) -> Self {
         Self {
-            kind,
-            start,
-            items,
+            config,
+            id,
+            entries,
             origin,
             syntax,
         }
     }
 
+    pub(crate) fn has_nested_list(&self) -> bool {
+        self.entries.iter().any(ListEntry::has_nested_list)
+    }
+
     pub(crate) fn into_parts(
         self,
     ) -> (
-        ListKind,
-        ListStart,
-        Vec<ListItem>,
+        ListConfig,
+        Option<HirListId>,
+        Vec<ListEntry>,
         SourceSpan,
         ListSyntaxOrigin,
     ) {
-        (self.kind, self.start, self.items, self.origin, self.syntax)
+        (self.config, self.id, self.entries, self.origin, self.syntax)
     }
 }
 
+pub(crate) enum ListEntry {
+    Item(ListItem),
+    SubList(ListBlock),
+}
+
+impl ListEntry {
+    fn has_nested_list(&self) -> bool {
+        match self {
+            Self::SubList(_) => true,
+            Self::Item(item) => item.has_nested_list(),
+        }
+    }
+}
+
+pub(crate) enum ListItemBody {
+    Inline(InlineSequence),
+    Blocks(Vec<Block>),
+}
+
 pub(crate) struct ListItem {
-    content: InlineSequence,
+    body: ListItemBody,
     origin: SourceSpan,
 }
 
 impl ListItem {
-    pub(crate) const fn new(content: InlineSequence, origin: SourceSpan) -> Self {
-        Self { content, origin }
+    pub(crate) const fn inline(content: InlineSequence, origin: SourceSpan) -> Self {
+        Self {
+            body: ListItemBody::Inline(content),
+            origin,
+        }
     }
 
-    pub(crate) fn into_parts(self) -> (InlineSequence, SourceSpan) {
-        (self.content, self.origin)
+    pub(crate) const fn blocks(blocks: Vec<Block>, origin: SourceSpan) -> Self {
+        Self {
+            body: ListItemBody::Blocks(blocks),
+            origin,
+        }
+    }
+
+    fn has_nested_list(&self) -> bool {
+        match &self.body {
+            ListItemBody::Inline(_) => false,
+            ListItemBody::Blocks(blocks) => {
+                blocks.iter().any(|block| matches!(block, Block::List(_)))
+            }
+        }
+    }
+
+    pub(crate) fn into_parts(self) -> (ListItemBody, SourceSpan) {
+        (self.body, self.origin)
     }
 }
 

@@ -2,23 +2,25 @@ use super::*;
 #[test]
 fn typed_theme_and_paragraph_style_emit_deterministic_schema_valid_parts()
 -> Result<(), Box<dyn Error>> {
-    let source = r#"theme {
+    let source = r#"---
+theme {
   primary: #1F4E79
-  fonts: (major: "Aptos Display", minor: "Source Han Sans SC")
+  fonts: { major: "Aptos Display", minor: "Source Han Sans SC" }
 }
 
 style heading_1: paragraph {
   based_on: word.styles.normal
-  font: (family: theme.fonts.major, size: 18pt, bold: true)
+  font: { family: theme.fonts.major, size: 18pt, bold: true }
   color: theme.primary
-  alignment: center
-  spacing: (before: 12pt, after: 6pt)
+  alignment: .center
+  spacing: { before: 12pt, after: 6pt }
   keep_with_next: true
 }
+---
 
-document {
-  paragraph(style: styles.heading_1) [Styled paragraph]
-  paragraph [Plain paragraph]
+@document {
+  @p(style: styles.heading_1) [Styled paragraph]
+  @p [Plain paragraph]
 }
 "#;
     let compiler = Compiler::new();
@@ -121,40 +123,41 @@ fn character_style_extensions_emit_deterministic_schema_valid_word_values()
         ("under_dot", "underDot"),
     ];
 
-    let mut source = String::new();
+    let mut source = String::from("---\n");
     for (index, (dsl_value, _)) in UNDERLINES.into_iter().enumerate() {
         writeln!(
             source,
-            "style underline_{index}: paragraph {{ font: (underline: {dsl_value}) }}"
+            "style underline_{index}: paragraph {{ font: {{ underline: .{dsl_value} }} }}"
         )?;
     }
     for (index, (dsl_value, _)) in BASELINES.into_iter().enumerate() {
         writeln!(
             source,
-            "style baseline_{index}: paragraph {{ font: (baseline: {dsl_value}) }}"
+            "style baseline_{index}: paragraph {{ font: {{ baseline: .{dsl_value} }} }}"
         )?;
     }
     for (index, (dsl_value, _)) in EMPHASIS_MARKS.into_iter().enumerate() {
         writeln!(
             source,
-            "style emphasis_{index}: paragraph {{ font: (emphasis_mark: {dsl_value}) }}"
+            "style emphasis_{index}: paragraph {{ font: {{ emphasis_mark: .{dsl_value} }} }}"
         )?;
     }
     writeln!(
         source,
-        "style strike_on: paragraph {{ font: (strikethrough: true) }}"
+        "style strike_on: paragraph {{ font: {{ strikethrough: true }} }}"
     )?;
     writeln!(
         source,
-        "style strike_off: paragraph {{ font: (strikethrough: false) }}"
+        "style strike_off: paragraph {{ font: {{ strikethrough: false }} }}"
     )?;
     source.push_str(
-        "document {\n\
-           paragraph(style: styles.underline_17) [Underline]\n\
-           paragraph(style: styles.baseline_1) [Superscript]\n\
-           paragraph(style: styles.baseline_2) [Subscript]\n\
-           paragraph(style: styles.strike_on) [Strikethrough]\n\
-           paragraph(style: styles.emphasis_1) [Emphasis mark]\n\
+        "---\n\
+         @document {\n\
+           @p(style: styles.underline_17) [Underline]\n\
+           @p(style: styles.baseline_1) [Superscript]\n\
+           @p(style: styles.baseline_2) [Subscript]\n\
+           @p(style: styles.strike_on) [Strikethrough]\n\
+           @p(style: styles.emphasis_1) [Emphasis mark]\n\
          }\n",
     );
 
@@ -209,9 +212,9 @@ fn character_style_extensions_emit_deterministic_schema_valid_word_values()
 fn inline_formatting_sugar_emits_deterministic_schema_valid_run_properties()
 -> Result<(), Box<dyn Error>> {
     let source = concat!(
-        "document {\n",
-        "  paragraph [plain __under__ ^super^ ~sub~ ~~strike~~ **bold __nested__**]\n",
-        "  paragraph [literal _single_ ^^pair^^ ~open]\n",
+        "@document {\n",
+        "  @p [plain __under__ ^super^ ~sub~ ~~strike~~ **bold __nested__**]\n",
+        "  @p [literal _single_ ^^pair^^ ~open]\n",
         "}\n",
     );
     let compiler = Compiler::new();
@@ -266,54 +269,61 @@ fn invalid_theme_and_style_declarations_report_stable_diagnostics_without_writin
     let cases = [
         (
             concat!(
-                "theme { primary: #112233, fonts: (major: \"A\", minor: \"B\") }\n",
-                "theme { primary: #445566, fonts: (major: \"C\", minor: \"D\") }\n",
-                "paragraph [duplicate theme]\n",
+                "---\n",
+                "theme { primary: #112233, fonts: { major: \"A\", minor: \"B\" } }\n",
+                "theme { primary: #445566, fonts: { major: \"C\", minor: \"D\" } }\n",
+                "---\n",
+                "@p [duplicate theme]\n",
             ),
             DiagnosticCode::DuplicateTheme,
         ),
         (
-            "theme { primary: #12345, fonts: (major: \"A\", minor: \"B\") }\n\
-             paragraph [invalid color]\n",
+            "---\ntheme { primary: #12345, fonts: { major: \"A\", minor: \"B\" } }\n---\n\
+             @p [invalid color]\n",
             DiagnosticCode::InvalidThemeProperty,
         ),
         (
-            "style body: paragraph { keep_with_next: true }\n\
-             style body: paragraph { keep_with_next: false }\n\
-             paragraph [duplicate style]\n",
+            "---\nstyle body: paragraph { keep_with_next: true }\n\
+             style body: paragraph { keep_with_next: false }\n---\n\
+             @p [duplicate style]\n",
             DiagnosticCode::DuplicateStyle,
         ),
         (
-            "style body: table { font: (size: 12pt) }\nparagraph [unsupported]\n",
+            "---\nstyle body: table { font: { size: 12pt } }\n---\n@p [unsupported]\n",
             DiagnosticCode::UnsupportedStyleKind,
         ),
         (
-            "style body: paragraph { font: (size: 0pt) }\nparagraph [invalid size]\n",
+            "---\nstyle body: paragraph { font: { size: 0pt } }\n---\n@p [invalid size]\n",
             DiagnosticCode::InvalidStyleProperty,
         ),
         (
-            "style body: paragraph { font: (underline: blink) }\nparagraph [invalid]\n",
+            "---\nstyle body: paragraph { font: { underline: .blink } }\n---\n@p [invalid]\n",
             DiagnosticCode::InvalidStyleProperty,
         ),
         (
-            "style body: paragraph { font: (baseline: raised) }\nparagraph [invalid]\n",
+            "---\nstyle body: paragraph { font: { baseline: .raised } }\n---\n@p [invalid]\n",
             DiagnosticCode::InvalidStyleProperty,
         ),
         (
-            "style body: paragraph { font: (strikethrough: yes) }\nparagraph [invalid]\n",
+            "---\nstyle body: paragraph { font: { strikethrough: yes } }\n---\n@p [invalid]\n",
             DiagnosticCode::InvalidStyleProperty,
         ),
         (
-            "style body: paragraph { font: (emphasis_mark: triangle) }\nparagraph [invalid]\n",
+            "---\nstyle body: paragraph { font: { emphasis_mark: .triangle } }\n---\n@p [invalid]\n",
             DiagnosticCode::InvalidStyleProperty,
         ),
         (
-            "style body: paragraph { keep_with_next: true, keep_with_next: false }\n\
-             paragraph [duplicate property]\n",
+            "---\nstyle body: paragraph { keep_with_next: true, keep_with_next: false }\n---\n\
+             @p [duplicate property]\n",
             DiagnosticCode::DuplicateStyleProperty,
         ),
         (
-            "paragraph(style: styles.missing) [unknown style]\n",
+            "---\nstyle code: character { bold: true, font: { bold: false } }\n---\n\
+             @p [duplicate flat and font]\n",
+            DiagnosticCode::DuplicateStyleProperty,
+        ),
+        (
+            "@p(style: styles.missing) [unknown style]\n",
             DiagnosticCode::UnknownStyle,
         ),
     ];
@@ -344,53 +354,55 @@ fn invalid_theme_and_style_declarations_report_stable_diagnostics_without_writin
 #[test]
 fn full_character_formatting_emits_deterministic_schema_valid_run_properties()
 -> Result<(), Box<dyn Error>> {
-    let source = r#"theme {
+    let source = r#"---
+theme {
   primary: #1F4E79
-  fonts: (major: "Aptos Display", minor: "Source Han Sans SC")
+  fonts: { major: "Aptos Display", minor: "Source Han Sans SC" }
 }
 
 style chinese_sizes: paragraph {
-  font: (size: 初号, scale: 150%, spacing: -1.5pt, position: 2pt, kerning: 1.5pt)
+  font: { size: .初号, scale: 150%, spacing: -1.5pt, position: 2pt, kerning: 1.5pt }
 }
-style chinese_small: paragraph { font: (size: 小五) }
-style chinese_medium: paragraph { font: (size: 六号) }
+style chinese_small: paragraph { font: { size: .小五 } }
+style chinese_medium: paragraph { font: { size: .六号 } }
 
 style per_script: paragraph {
-  font: (family: (ascii: "Calibri", east_asia: "SimSun", complex_script: theme.fonts.minor))
+  font: { family: { ascii: "Calibri", east_asia: "SimSun", complex_script: theme.fonts.minor } }
 }
-style shorthand: paragraph { font: (family: "Times New Roman") }
+style shorthand: paragraph { font: { family: "Times New Roman" } }
 
 style effects: paragraph {
-  font: (bold: false, italic: false, all_caps: true, small_caps: false, strikethrough: true,
-         double_strikethrough: false, outline: true, shadow: false, emboss: true,
-         imprint: false, hidden: true)
+  font: { bold: false, italic: false, all_caps: true, small_caps: false, strikethrough: true,
+          double_strikethrough: false, outline: true, shadow: false, emboss: true,
+          imprint: false, hidden: true }
 }
 
 style measure_order: paragraph {
   color: #123456
-  font: (size: 12pt, scale: 100%, spacing: 1pt, position: 1pt, kerning: 0.5pt,
-         underline: single, underline_color: auto, highlight: yellow)
+  font: { size: 12pt, scale: 100%, spacing: 1pt, position: 1pt, kerning: 0.5pt,
+          underline: .single, underline_color: .auto, highlight: .yellow }
 }
 style underline_rgb: paragraph {
-  font: (underline: double, underline_color: #FF0000, highlight: dark_blue)
+  font: { underline: .double, underline_color: #FF0000, highlight: .dark_blue }
 }
-style baseline_zero: paragraph { font: (baseline: superscript, position: 0pt) }
+style baseline_zero: paragraph { font: { baseline: .superscript, position: 0pt } }
 
 style explicit_false_no_conflict: paragraph {
-  font: (strikethrough: true, double_strikethrough: false, emboss: true, imprint: false)
+  font: { strikethrough: true, double_strikethrough: false, emboss: true, imprint: false }
 }
+---
 
-document {
-  paragraph(style: styles.chinese_sizes) [Chinese sizes]
-  paragraph(style: styles.chinese_small) [Small]
-  paragraph(style: styles.chinese_medium) [Medium]
-  paragraph(style: styles.per_script) [Per script]
-  paragraph(style: styles.shorthand) [Shorthand]
-  paragraph(style: styles.effects) [Effects]
-  paragraph(style: styles.measure_order) [Measure order]
-  paragraph(style: styles.underline_rgb) [Underline rgb]
-  paragraph(style: styles.baseline_zero) [Baseline zero]
-  paragraph(style: styles.explicit_false_no_conflict) [No conflict]
+@document {
+  @p(style: styles.chinese_sizes) [Chinese sizes]
+  @p(style: styles.chinese_small) [Small]
+  @p(style: styles.chinese_medium) [Medium]
+  @p(style: styles.per_script) [Per script]
+  @p(style: styles.shorthand) [Shorthand]
+  @p(style: styles.effects) [Effects]
+  @p(style: styles.measure_order) [Measure order]
+  @p(style: styles.underline_rgb) [Underline rgb]
+  @p(style: styles.baseline_zero) [Baseline zero]
+  @p(style: styles.explicit_false_no_conflict) [No conflict]
 }
 "#;
     let compiler = Compiler::new();
@@ -480,124 +492,124 @@ fn invalid_character_formatting_values_report_stable_diagnostics_without_writing
 -> Result<(), Box<dyn Error>> {
     let cases = [
         (
-            "style body: paragraph { font: (size: 十号) }\nparagraph [invalid size name]\n",
+            "---\nstyle body: paragraph { font: { size: .十号 } }\n---\n@p [invalid size name]\n",
             DiagnosticCode::InvalidStyleProperty,
         ),
         (
-            "style body: paragraph { font: (size: 0.5pt) }\nparagraph [below half-point range]\n",
+            "---\nstyle body: paragraph { font: { size: 0.5pt } }\n---\n@p [below half-point range]\n",
             DiagnosticCode::InvalidStyleProperty,
         ),
         (
-            "style body: paragraph { font: (size: 1639pt) }\nparagraph [above half-point range]\n",
+            "---\nstyle body: paragraph { font: { size: 1639pt } }\n---\n@p [above half-point range]\n",
             DiagnosticCode::InvalidStyleProperty,
         ),
         (
-            "style body: paragraph { font: (scale: 0%) }\nparagraph [scale zero]\n",
+            "---\nstyle body: paragraph { font: { scale: 0% } }\n---\n@p [scale zero]\n",
             DiagnosticCode::InvalidStyleProperty,
         ),
         (
-            "style body: paragraph { font: (scale: 601%) }\nparagraph [scale high]\n",
+            "---\nstyle body: paragraph { font: { scale: 601% } }\n---\n@p [scale high]\n",
             DiagnosticCode::InvalidStyleProperty,
         ),
         (
-            "style body: paragraph { font: (scale: 1.5%) }\nparagraph [scale fractional]\n",
+            "---\nstyle body: paragraph { font: { scale: 1.5% } }\n---\n@p [scale fractional]\n",
             DiagnosticCode::InvalidStyleProperty,
         ),
         (
-            "style body: paragraph { font: (scale: 50) }\nparagraph [scale missing percent]\n",
+            "---\nstyle body: paragraph { font: { scale: 50 } }\n---\n@p [scale missing percent]\n",
             DiagnosticCode::InvalidStyleProperty,
         ),
         (
-            "style body: paragraph { font: (scale: -10%) }\nparagraph [scale negative]\n",
+            "---\nstyle body: paragraph { font: { scale: -10% } }\n---\n@p [scale negative]\n",
             DiagnosticCode::InvalidStyleProperty,
         ),
         (
-            "style body: paragraph { font: (spacing: 1585pt) }\nparagraph [spacing high]\n",
+            "---\nstyle body: paragraph { font: { spacing: 1585pt } }\n---\n@p [spacing high]\n",
             DiagnosticCode::InvalidStyleProperty,
         ),
         (
-            "style body: paragraph { font: (spacing: -1585pt) }\nparagraph [spacing low]\n",
+            "---\nstyle body: paragraph { font: { spacing: -1585pt } }\n---\n@p [spacing low]\n",
             DiagnosticCode::InvalidStyleProperty,
         ),
         (
-            "style body: paragraph { font: (spacing: 2) }\nparagraph [spacing no unit]\n",
+            "---\nstyle body: paragraph { font: { spacing: 2 } }\n---\n@p [spacing no unit]\n",
             DiagnosticCode::InvalidStyleProperty,
         ),
         (
-            "style body: paragraph { font: (spacing: 1mm) }\nparagraph [spacing wrong unit]\n",
+            "---\nstyle body: paragraph { font: { spacing: 1mm } }\n---\n@p [spacing wrong unit]\n",
             DiagnosticCode::InvalidStyleProperty,
         ),
         (
-            "style body: paragraph { font: (position: 16384pt) }\nparagraph [position overflow]\n",
+            "---\nstyle body: paragraph { font: { position: 16384pt } }\n---\n@p [position overflow]\n",
             DiagnosticCode::InvalidStyleProperty,
         ),
         (
-            "style body: paragraph { font: (position: 0.1pt) }\nparagraph [position inexact]\n",
+            "---\nstyle body: paragraph { font: { position: 0.1pt } }\n---\n@p [position inexact]\n",
             DiagnosticCode::InvalidStyleProperty,
         ),
         (
-            "style body: paragraph { font: (kerning: -1pt) }\nparagraph [kerning negative]\n",
+            "---\nstyle body: paragraph { font: { kerning: -1pt } }\n---\n@p [kerning negative]\n",
             DiagnosticCode::InvalidStyleProperty,
         ),
         (
-            "style body: paragraph { font: (kerning: 1639pt) }\nparagraph [kerning high]\n",
+            "---\nstyle body: paragraph { font: { kerning: 1639pt } }\n---\n@p [kerning high]\n",
             DiagnosticCode::InvalidStyleProperty,
         ),
         (
-            "style body: paragraph { font: (kerning: 1.25pt) }\nparagraph [kerning inexact]\n",
+            "---\nstyle body: paragraph { font: { kerning: 1.25pt } }\n---\n@p [kerning inexact]\n",
             DiagnosticCode::InvalidStyleProperty,
         ),
         (
-            "style body: paragraph { font: (kerning: 2mm) }\nparagraph [kerning wrong unit]\n",
+            "---\nstyle body: paragraph { font: { kerning: 2mm } }\n---\n@p [kerning wrong unit]\n",
             DiagnosticCode::InvalidStyleProperty,
         ),
         (
-            "style body: paragraph { font: (underline_color: #FF0000) }\nparagraph [orphan]\n",
+            "---\nstyle body: paragraph { font: { underline_color: #FF0000 } }\n---\n@p [orphan]\n",
             DiagnosticCode::InvalidStyleProperty,
         ),
         (
-            "style body: paragraph { font: (underline_color: orange) }\nparagraph [bad color]\n",
+            "---\nstyle body: paragraph { font: { underline_color: .orange } }\n---\n@p [bad color]\n",
             DiagnosticCode::InvalidStyleProperty,
         ),
         (
-            "style body: paragraph { font: (family: (ascii: \"A\", ascii: \"B\")) }\n\
-             paragraph [duplicate family field]\n",
+            "---\nstyle body: paragraph { font: { family: { ascii: \"A\", ascii: \"B\" } } }\n---\n\
+             @p [duplicate family field]\n",
             DiagnosticCode::DuplicateStyleProperty,
         ),
         (
-            "style body: paragraph { font: (family: (latin: \"A\")) }\nparagraph [unknown field]\n",
+            "---\nstyle body: paragraph { font: { family: { latin: \"A\" } } }\n---\n@p [unknown field]\n",
             DiagnosticCode::InvalidStyleProperty,
         ),
         (
-            "style body: paragraph { font: (family: ()) }\nparagraph [empty record]\n",
+            "---\nstyle body: paragraph { font: { family: {} } }\n---\n@p [empty record]\n",
             DiagnosticCode::InvalidStyleProperty,
         ),
         (
-            "style body: paragraph { font: (family: \"\") }\nparagraph [empty name]\n",
+            "---\nstyle body: paragraph { font: { family: \"\" } }\n---\n@p [empty name]\n",
             DiagnosticCode::InvalidStyleProperty,
         ),
         (
-            "style body: paragraph { font: (family: \"01234567890123456789012345678901\") }\n\
-             paragraph [long name]\n",
+            "---\nstyle body: paragraph { font: { family: \"01234567890123456789012345678901\" } }\n---\n\
+             @p [long name]\n",
             DiagnosticCode::InvalidStyleProperty,
         ),
         (
-            "style body: paragraph { font: (strikethrough: true, double_strikethrough: true) }\n\
-             paragraph [strike conflict]\n",
+            "---\nstyle body: paragraph { font: { strikethrough: true, double_strikethrough: true } }\n---\n\
+             @p [strike conflict]\n",
             DiagnosticCode::InvalidStyleProperty,
         ),
         (
-            "style body: paragraph { font: (emboss: true, imprint: true) }\nparagraph [imprint conflict]\n",
+            "---\nstyle body: paragraph { font: { emboss: true, imprint: true } }\n---\n@p [imprint conflict]\n",
             DiagnosticCode::InvalidStyleProperty,
         ),
         (
-            "style body: paragraph { font: (baseline: superscript, position: 2pt) }\n\
-             paragraph [baseline conflict]\n",
+            "---\nstyle body: paragraph { font: { baseline: .superscript, position: 2pt } }\n---\n\
+             @p [baseline conflict]\n",
             DiagnosticCode::InvalidStyleProperty,
         ),
         (
-            "style body: paragraph { font: (baseline: subscript, position: -1pt) }\n\
-             paragraph [baseline conflict]\n",
+            "---\nstyle body: paragraph { font: { baseline: .subscript, position: -1pt } }\n---\n\
+             @p [baseline conflict]\n",
             DiagnosticCode::InvalidStyleProperty,
         ),
     ];
@@ -627,20 +639,21 @@ fn invalid_character_formatting_values_report_stable_diagnostics_without_writing
 }
 #[test]
 fn paragraph_style_carries_full_paragraph_format_in_schema_order() -> Result<(), Box<dyn Error>> {
-    let source = r#"style note: paragraph {
-  font: (size: 12pt)
-  alignment: distributed
-  direction: ltr
-  outline_level: body
-  indentation: (start: 24pt)
-  spacing: (before: 6pt, after: 6pt, line: (exact: 14pt))
+    let source = r#"---
+style note: paragraph {
+  font: { size: 12pt }
+  alignment: .distributed
+  direction: .ltr
+  outline_level: .body
+  indentation: { start: 24pt }
+  spacing: { before: 6pt, after: 6pt, line: { exact: 14pt } }
   keep_with_next: true
   keep_together: true
   widow_control: false
   page_break_before: false
   snap_to_grid: true
-  line_numbering: include
-  hyphenation: auto
+  line_numbering: .include
+  hyphenation: .auto
   auto_space_latin_asian: true
   auto_space_asian_numbers: true
   kinsoku: false
@@ -649,14 +662,15 @@ fn paragraph_style_carries_full_paragraph_format_in_schema_order() -> Result<(),
   word_wrap: true
   adjust_right_indent: false
   contextual_spacing: true
-  text_alignment: baseline
-  tabs: [(position: 1in)]
-  borders: (left: (style: dashed, size: 3pt, space: 0pt, color: #00FF00))
-  shading: (fill: auto, color: #000000, pattern: percent_25)
+  text_alignment: .baseline
+  tabs: [{ position: 1in }]
+  borders: { left: { style: .dashed, size: 3pt, space: 0pt, color: #00FF00 } }
+  shading: { fill: .auto, color: #000000, pattern: .percent_25 }
 }
+---
 
-document {
-  paragraph(style: styles.note) [Styled]
+@document {
+  @p(style: styles.note) [Styled]
 }
 "#;
     let compiler = Compiler::new();
@@ -695,14 +709,18 @@ document {
 }
 #[test]
 fn character_style_and_span_emit_deterministic_schema_valid_parts() -> Result<(), Box<dyn Error>> {
-    let source = r#"style code_char: character {
-  font: (family: (ascii: "Consolas", east_asia: "SimSun"), size: 10pt, bold: true)
+    let source = r#"---
+style code_char: character {
+  family: { ascii: "Consolas", east_asia: "SimSun" }
+  size: 10pt
+  bold: true
   color: #C7254E
 }
+---
 
-document {
-  paragraph [Plain span(style: styles.code_char) [code text] after]
-  paragraph [span(style: styles.code_char) [**styled**]]
+@document {
+  @p [Plain @span(styles.code_char) [code text] after]
+  @p [@span(style: styles.code_char) [**styled**]]
 }
 "#;
     let compiler = Compiler::new();
@@ -751,14 +769,75 @@ document {
 }
 
 #[test]
+fn span_direct_formatting_and_optional_character_style_emit_schema_valid_run_properties()
+-> Result<(), Box<dyn Error>> {
+    let source = r#"---
+style base: character {
+  italic: true
+}
+---
+
+@document {
+  @p [@span(family: "Consolas", size: 11pt, bold: true, underline: .double, highlight: .yellow, color: #123456) [direct]]
+  @p [@span(styles.base, font: { italic: false, all_caps: true }, color: #ABCDEF) [combined]]
+  @p [**@span(bold: false) [off **on**]**]
+}
+"#;
+    let compiler = Compiler::new();
+    let first_bytes = compiler
+        .build(source, Cursor::new(Vec::new()))?
+        .into_output()
+        .into_inner();
+    let repeated_bytes = compiler
+        .build(source, Cursor::new(Vec::new()))?
+        .into_output()
+        .into_inner();
+    assert_eq!(first_bytes, repeated_bytes);
+
+    let document_xml = zip_entry_text(&first_bytes, "word/document.xml")?;
+    assert!(document_xml.contains(concat!(
+        "<w:rPr><w:rFonts w:ascii=\"Consolas\" w:hAnsi=\"Consolas\" ",
+        "w:eastAsia=\"Consolas\" w:cs=\"Consolas\"/><w:b/><w:color w:val=\"123456\"/>",
+        "<w:sz w:val=\"22\"/><w:szCs w:val=\"22\"/><w:highlight w:val=\"yellow\"/>",
+        "<w:u w:val=\"double\"/></w:rPr><w:t>direct</w:t>",
+    )));
+    assert!(document_xml.contains(concat!(
+        "<w:rPr><w:rStyle w:val=\"DslCharacter1\"/><w:i w:val=\"0\"/><w:caps/>",
+        "<w:color w:val=\"ABCDEF\"/></w:rPr><w:t>combined</w:t>",
+    )));
+    assert!(
+        document_xml
+            .contains("<w:rPr><w:b w:val=\"0\"/></w:rPr><w:t xml:space=\"preserve\">off </w:t>")
+    );
+    assert!(document_xml.contains("<w:rPr><w:b/></w:rPr><w:t>on</w:t>"));
+
+    let styles_xml = zip_entry_text(&first_bytes, "word/styles.xml")?;
+    assert!(styles_xml.contains("<w:name w:val=\"base\"/>"));
+    assert!(styles_xml.contains("<w:i/>"));
+    assert!(!styles_xml.contains("Consolas"));
+    assert!(!styles_xml.contains("123456"));
+    assert!(!styles_xml.contains("ABCDEF"));
+
+    let mut document = WordprocessingDocument::new(Cursor::new(first_bytes))?;
+    let validation_errors = document.validate()?;
+    assert!(
+        validation_errors.is_empty(),
+        "OOXML validation errors: {validation_errors:#?}"
+    );
+    Ok(())
+}
+
+#[test]
 fn adjacent_spans_form_run_merge_barriers_and_nested_spans_override() -> Result<(), Box<dyn Error>>
 {
-    let source = r#"style a: character { font: (size: 10pt) }
-style b: character { font: (size: 12pt) }
+    let source = r#"---
+style a: character { font: { size: 10pt } }
+style b: character { font: { size: 12pt } }
+---
 
-document {
-  paragraph [span(style: styles.a) [one]span(style: styles.a) [two]]
-  paragraph [span(style: styles.a) [outer span(style: styles.b) [inner]]]
+@document {
+  @p [@span(style: styles.a) [one]@span(style: styles.a) [two]]
+  @p [@span(style: styles.a) [outer @span(style: styles.b) [inner]]]
 }
 "#;
     let compiler = Compiler::new();
@@ -807,42 +886,54 @@ document {
 fn invalid_span_usages_report_stable_diagnostics_without_writing() -> Result<(), Box<dyn Error>> {
     let cases = [
         (
-            "style body: paragraph { font: (size: 12pt) }\n\
-             paragraph [span(style: styles.body) [wrong kind]]\n",
+            "---\nstyle body: paragraph { font: { size: 12pt } }\n---\n\
+             @p [@span(style: styles.body) [wrong kind]]\n",
             DiagnosticCode::WrongStyleKind,
         ),
         (
-            "style code: character { font: (size: 10pt) }\n\
-             paragraph(style: styles.code) [paragraph cannot use character]\n",
+            "---\nstyle code: character { font: { size: 10pt } }\n---\n\
+             @p(style: styles.code) [paragraph cannot use character]\n",
             DiagnosticCode::WrongStyleKind,
         ),
         (
-            "paragraph [span(style: styles.missing) [undefined]]\n",
+            "@p [@span(style: styles.missing) [undefined]]\n",
             DiagnosticCode::UnknownCharacterStyle,
         ),
         (
-            "style a: character { font: (size: 10pt) }\n\
-             paragraph [span(style: styles.a, style: styles.a) [duplicate]]\n",
+            "---\nstyle a: character { font: { size: 10pt } }\n---\n\
+             @p [@span(style: styles.a, style: styles.a) [duplicate]]\n",
             DiagnosticCode::DuplicateSpanArgument,
         ),
         (
-            "paragraph [span() [missing argument]]\n",
+            "@p [@span() [missing argument]]\n",
             DiagnosticCode::MissingSpanStyleArgument,
         ),
         (
-            "style a: character { font: (size: 10pt) }\n\
-             paragraph [span(style: styles.a, align: left) [extra argument]]\n",
+            "---\nstyle a: character { font: { size: 10pt } }\n---\n\
+             @p [@span(style: styles.a, align: .left) [extra argument]]\n",
             DiagnosticCode::UnsupportedSpanArgument,
         ),
         (
-            "style a: character { font: (size: 10pt) }\n\
-             paragraph [span(style: styles.a) []]\n",
+            "---\nstyle a: character { font: { size: 10pt } }\n---\n\
+             @p [@span(style: styles.a) []]\n",
             DiagnosticCode::EmptySpan,
         ),
         (
-            "style a: character { font: (size: 10pt) }\n\
-             style a: character { font: (size: 12pt) }\n\
-             paragraph [span(style: styles.a) [literal]]\n",
+            "@p [@span(font: { size: 10pt }, font: { bold: true }) [duplicate direct]]\n",
+            DiagnosticCode::DuplicateSpanArgument,
+        ),
+        (
+            "@p [@span(bold: true, font: { bold: false }) [flat font conflict]]\n",
+            DiagnosticCode::DuplicateSpanArgument,
+        ),
+        (
+            "@p [@span(font: { size: 0.5pt }) [invalid direct]]\n",
+            DiagnosticCode::InvalidStyleProperty,
+        ),
+        (
+            "---\nstyle a: character { font: { size: 10pt } }\n\
+             style a: character { font: { size: 12pt } }\n---\n\
+             @p [@span(style: styles.a) [literal]]\n",
             DiagnosticCode::DuplicateStyle,
         ),
     ];
@@ -872,12 +963,14 @@ fn invalid_span_usages_report_stable_diagnostics_without_writing() -> Result<(),
 }
 #[test]
 fn paragraph_style_reuses_character_unit_indentation() -> Result<(), Box<dyn Error>> {
-    let source = r#"style prose: paragraph {
-  indentation: (start_chars: 2, first_line_chars: 1.5)
+    let source = r#"---
+style prose: paragraph {
+  indentation: { start_chars: 2, first_line_chars: 1.5 }
 }
+---
 
-document {
-  paragraph(style: styles.prose) [Styled]
+@document {
+  @p(style: styles.prose) [Styled]
 }
 "#;
     let compiler = Compiler::new();
@@ -907,12 +1000,14 @@ document {
 }
 #[test]
 fn paragraph_style_reuses_text_direction() -> Result<(), Box<dyn Error>> {
-    let source = r#"style vertical_note: paragraph {
-  text_direction: vertical
+    let source = r#"---
+style vertical_note: paragraph {
+  text_direction: .vertical
 }
+---
 
-document {
-  paragraph(style: styles.vertical_note) [Styled]
+@document {
+  @p(style: styles.vertical_note) [Styled]
 }
 "#;
     let compiler = Compiler::new();

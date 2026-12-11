@@ -1,9 +1,10 @@
 use crate::source::SourceSpan;
 
-use super::{PropertyText, WordParagraphFormat};
+use super::{HeadingNumberingBinding, PropertyText, WordParagraphFormat};
 
 pub(crate) struct WordStyleCatalog {
     includes_headings: bool,
+    heading_numbering: Option<HeadingNumberingBinding>,
     theme: Option<WordTheme>,
     paragraph_styles: Vec<WordParagraphStyle>,
     character_styles: Vec<WordCharacterStyle>,
@@ -12,12 +13,14 @@ pub(crate) struct WordStyleCatalog {
 impl WordStyleCatalog {
     pub(crate) const fn new(
         includes_headings: bool,
+        heading_numbering: Option<HeadingNumberingBinding>,
         theme: Option<WordTheme>,
         paragraph_styles: Vec<WordParagraphStyle>,
         character_styles: Vec<WordCharacterStyle>,
     ) -> Self {
         Self {
             includes_headings,
+            heading_numbering,
             theme,
             paragraph_styles,
             character_styles,
@@ -28,12 +31,14 @@ impl WordStyleCatalog {
         self,
     ) -> (
         bool,
+        Option<HeadingNumberingBinding>,
         Option<WordTheme>,
         Vec<WordParagraphStyle>,
         Vec<WordCharacterStyle>,
     ) {
         (
             self.includes_headings,
+            self.heading_numbering,
             self.theme,
             self.paragraph_styles,
             self.character_styles,
@@ -154,6 +159,7 @@ impl WordCharacterStyle {
     }
 }
 
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(crate) struct WordCharacterStyleProperties {
     font: WordStyleFont,
     color: Option<WordColorIntent>,
@@ -168,6 +174,43 @@ impl WordCharacterStyleProperties {
 
     pub(crate) fn into_parts(self) -> WordCharacterStylePropertiesParts {
         (self.font, self.color)
+    }
+
+    pub(crate) fn overlay(&mut self, overlay: Self) {
+        self.font.overlay(overlay.font);
+        if overlay.color.is_some() {
+            self.color = overlay.color;
+        }
+    }
+
+    pub(crate) const fn with_bold(mut self) -> Self {
+        self.font.bold = Some(true);
+        self
+    }
+
+    pub(crate) const fn with_italic(mut self) -> Self {
+        self.font.italic = Some(true);
+        self
+    }
+
+    pub(crate) const fn with_underline(mut self) -> Self {
+        self.font.underline = Some(WordUnderlineStyle::Single);
+        self
+    }
+
+    pub(crate) const fn with_superscript(mut self) -> Self {
+        self.font.baseline = Some(WordBaselinePosition::Superscript);
+        self
+    }
+
+    pub(crate) const fn with_subscript(mut self) -> Self {
+        self.font.baseline = Some(WordBaselinePosition::Subscript);
+        self
+    }
+
+    pub(crate) const fn with_strikethrough(mut self) -> Self {
+        self.font.strikethrough = Some(true);
+        self
     }
 }
 
@@ -283,7 +326,7 @@ pub(crate) enum WordEmphasisMark {
     UnderDot,
 }
 
-#[derive(Default)]
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(crate) struct WordStyleFont {
     family: Option<WordFontFamilyPlan>,
     size: Option<WordFontSize>,
@@ -410,6 +453,75 @@ impl WordStyleFont {
             self.underline_color,
             self.highlight,
         )
+    }
+
+    fn overlay(&mut self, overlay: Self) {
+        if overlay.family.is_some() {
+            self.family = overlay.family;
+        }
+        if overlay.size.is_some() {
+            self.size = overlay.size;
+        }
+        if overlay.bold.is_some() {
+            self.bold = overlay.bold;
+        }
+        if overlay.italic.is_some() {
+            self.italic = overlay.italic;
+        }
+        if overlay.underline.is_some() {
+            self.underline = overlay.underline;
+        }
+        if overlay.baseline.is_some() {
+            self.baseline = overlay.baseline;
+        }
+        if overlay.strikethrough.is_some() {
+            self.strikethrough = overlay.strikethrough;
+        }
+        if overlay.emphasis_mark.is_some() {
+            self.emphasis_mark = overlay.emphasis_mark;
+        }
+        if overlay.scale.is_some() {
+            self.scale = overlay.scale;
+        }
+        if overlay.spacing.is_some() {
+            self.spacing = overlay.spacing;
+        }
+        if overlay.position.is_some() {
+            self.position = overlay.position;
+        }
+        if overlay.double_strikethrough.is_some() {
+            self.double_strikethrough = overlay.double_strikethrough;
+        }
+        if overlay.all_caps.is_some() {
+            self.all_caps = overlay.all_caps;
+        }
+        if overlay.small_caps.is_some() {
+            self.small_caps = overlay.small_caps;
+        }
+        if overlay.outline.is_some() {
+            self.outline = overlay.outline;
+        }
+        if overlay.shadow.is_some() {
+            self.shadow = overlay.shadow;
+        }
+        if overlay.emboss.is_some() {
+            self.emboss = overlay.emboss;
+        }
+        if overlay.imprint.is_some() {
+            self.imprint = overlay.imprint;
+        }
+        if overlay.hidden.is_some() {
+            self.hidden = overlay.hidden;
+        }
+        if overlay.kerning.is_some() {
+            self.kerning = overlay.kerning;
+        }
+        if overlay.underline_color.is_some() {
+            self.underline_color = overlay.underline_color;
+        }
+        if overlay.highlight.is_some() {
+            self.highlight = overlay.highlight;
+        }
     }
 }
 

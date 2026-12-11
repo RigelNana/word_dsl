@@ -47,7 +47,7 @@ impl Diagnostic {
         Self {
             code: DiagnosticCode::InvalidTableWidth,
             message: format!(
-                "table width `{name}` must be `auto`, a positive absolute `pt`, `mm`, `cm`, or `in` length, or a percentage from 0% through 100%, found `{found}`"
+                "table width `{name}` must be `.auto`, a positive absolute `pt`, `mm`, `cm`, or `in` length, or a percentage from 0% through 100%, found `{found}`"
             ),
             primary_span,
         }

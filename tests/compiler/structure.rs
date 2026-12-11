@@ -20,13 +20,18 @@ fn heading_forms_emit_identical_deterministic_valid_packages() -> Result<(), Box
         .into_inner();
     let explicit_bytes = compiler
         .build(
-            "heading(level: 1) [Same heading]\n",
+            "@heading(level: 1) [Same heading]\n",
             Cursor::new(Vec::new()),
         )?
         .into_output()
         .into_inner();
+    let positional_bytes = compiler
+        .build("@heading(1) [Same heading]\n", Cursor::new(Vec::new()))?
+        .into_output()
+        .into_inner();
     assert_eq!(markdown_bytes, repeated_bytes);
     assert_eq!(markdown_bytes, explicit_bytes);
+    assert_eq!(markdown_bytes, positional_bytes);
 
     let document_xml = zip_entry_text(&markdown_bytes, "word/document.xml")?;
     assert!(document_xml.contains("<w:pStyle w:val=\"Heading1\"/>"));
@@ -66,7 +71,7 @@ fn heading_forms_emit_identical_deterministic_valid_packages() -> Result<(), Box
 #[test]
 fn heading_inline_styles_and_level_nine_survive_to_word_xml() -> Result<(), Box<dyn Error>> {
     let compiled =
-        CompiledDocx::compile("## 包含 **粗体** 和 *斜体*\nheading(level: 9) [最深标题]\n")?;
+        CompiledDocx::compile("## 包含 **粗体** 和 *斜体*\n@heading(level: 9) [最深标题]\n")?;
 
     assert!(
         compiled
@@ -144,13 +149,13 @@ fn list_forms_emit_identical_deterministic_valid_packages() -> Result<(), Box<dy
         "1. fourth\n",
     );
     let explicit = concat!(
-        "list(kind: unordered) {\n",
-        "  item [first]\n",
-        "  item [**bold** and *italic*]\n",
+        "@list(.unordered) {\n",
+        "  @item [first]\n",
+        "  @item [**bold** and *italic*]\n",
         "}\n",
-        "list(kind: ordered, start: 3) {\n",
-        "  item [third]\n",
-        "  item [fourth]\n",
+        "@list(kind: .ordered, start: 3) {\n",
+        "  @item [third]\n",
+        "  @item [fourth]\n",
         "}\n",
     );
     let compiler = Compiler::new();
@@ -224,7 +229,7 @@ fn list_forms_emit_identical_deterministic_valid_packages() -> Result<(), Box<dy
 #[test]
 fn independent_ordered_lists_use_distinct_numbering_instances() -> Result<(), Box<dyn Error>> {
     let compiled =
-        CompiledDocx::compile("1. first\n1. second\n\nparagraph [break]\n\n1. third\n1. fourth\n")?;
+        CompiledDocx::compile("1. first\n1. second\n\n@p [break]\n\n1. third\n1. fourth\n")?;
     let document_xml = compiled.main_document_xml();
     assert_eq!(document_xml.matches("<w:numId w:val=\"1\"/>").count(), 2);
     assert_eq!(document_xml.matches("<w:numId w:val=\"2\"/>").count(), 2);
@@ -251,7 +256,7 @@ fn incomplete_and_escaped_list_markers_emit_plain_prose_without_numbering()
 }
 #[test]
 fn empty_and_invalid_lists_never_write_output() -> Result<(), Box<dyn Error>> {
-    for source in ["- \n", "list(kind: ordered) {\n  item []\n}\n"] {
+    for source in ["- \n", "@list(.ordered) {\n  @item []\n}\n"] {
         let result = Compiler::new().build(source, Cursor::new(Vec::new()));
         let failure = match result {
             Err(BuildError::InvalidSource(failure)) => failure,
@@ -274,7 +279,7 @@ fn empty_and_invalid_lists_never_write_output() -> Result<(), Box<dyn Error>> {
         ("0. zero\n", "0"),
         ("2147483648. overflow\n", "2147483648"),
         ("999999999999999999999. overflow\n", "999999999999999999999"),
-        ("list(kind: ordered, start: 0) {\n  item [zero]\n}\n", "0"),
+        ("@list(.ordered, start: 0) {\n  @item [zero]\n}\n", "0"),
     ] {
         let result = Compiler::new().build(source, Cursor::new(Vec::new()));
         let failure = match result {
@@ -308,7 +313,7 @@ fn empty_and_invalid_lists_never_write_output() -> Result<(), Box<dyn Error>> {
 }
 #[test]
 fn empty_and_invalid_headings_never_write_output() -> Result<(), Box<dyn Error>> {
-    for source in ["# \n", "heading(level: 1) []\n"] {
+    for source in ["# \n", "@heading(level: 1) []\n"] {
         let result = Compiler::new().build(source, Cursor::new(Vec::new()));
         let failure = match result {
             Err(BuildError::InvalidSource(failure)) => failure,
@@ -328,9 +333,9 @@ fn empty_and_invalid_headings_never_write_output() -> Result<(), Box<dyn Error>>
     }
 
     for (source, literal) in [
-        ("heading(level: 0) [zero]\n", "0"),
-        ("heading(level: 10) [ten]\n", "10"),
-        ("heading(level: 999999) [large]\n", "999999"),
+        ("@heading(level: 0) [zero]\n", "0"),
+        ("@heading(level: 10) [ten]\n", "10"),
+        ("@heading(level: 999999) [large]\n", "999999"),
     ] {
         let result = Compiler::new().build(source, Cursor::new(Vec::new()));
         let failure = match result {

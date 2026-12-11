@@ -21,19 +21,20 @@ mod xml;
 
 use crate::lir::{
     BuiltinParagraphStyle, CoreProperties, DocumentBlock, FieldRepresentation, HeaderFooterKind,
-    HeaderFooterPart, InlineImage, LineNumberRestart, MceNamespaces, NumberingKind, PackagePlan,
-    PageOrientation, Paragraph, ParagraphStyleReference, Part, PartBody, PartId, PartKind,
-    RangeMarkerKind, RelationshipSource, RelationshipTarget, Run, SectionBreakKind,
-    SectionProperties, Table, TableCell, TableRow, Text, WordBaselinePosition, WordBorderStyle,
+    HeaderFooterPart, InlineImage, LineNumberRestart, MceNamespaces, PackagePlan, PageOrientation,
+    Paragraph, ParagraphStyleReference, Part, PartBody, PartId, PartKind, RangeMarkerKind,
+    RelationshipSource, RelationshipTarget, Run, SectionBreakKind, SectionProperties, Table,
+    TableCell, TableRow, Text, WordBaselinePosition, WordBorderStyle, WordBreak, WordBreakClear,
     WordCharacterStyle, WordChoiceItem, WordColorIntent, WordComments, WordContentControl,
     WordContentControlKind, WordContentControlProperties, WordCustomXmlProperties,
     WordCustomXmlStore, WordDocument, WordEmphasisMark, WordField, WordFontFamilyIntent,
-    WordFontFamilyPlan, WordHighlightColor, WordHyphenation, WordLineNumbering, WordLineSpacing,
-    WordNote, WordNoteBody, WordNoteKind, WordNotes, WordNumbering, WordOutlineLevel,
-    WordParagraphAlignment, WordParagraphColor, WordParagraphDirection, WordParagraphStyle,
-    WordSettings, WordShadingPattern, WordStyleFont, WordStyles, WordTabAlignment, WordTabLeader,
-    WordTableLayout, WordTableWidth, WordTextAlignment, WordTextDirection, WordTheme,
-    WordUnderlineColor, WordUnderlineStyle, WordVerticalMerge, blocks_mce_namespaces,
+    WordFontFamilyPlan, WordHighlightColor, WordHyperlinkTarget, WordHyphenation,
+    WordLineNumbering, WordLineSpacing, WordNote, WordNoteBody, WordNoteKind, WordNotes,
+    WordNumbering, WordOutlineLevel, WordParagraphAlignment, WordParagraphColor,
+    WordParagraphDirection, WordParagraphStyle, WordSettings, WordShadingPattern, WordStyleFont,
+    WordStyles, WordTabAlignment, WordTabLeader, WordTableLayout, WordTableWidth,
+    WordTextAlignment, WordTextDirection, WordTheme, WordUnderlineColor, WordUnderlineStyle,
+    WordVerticalMerge, blocks_mce_namespaces,
 };
 
 const CONTENT_TYPES_ENTRY: &str = "[Content_Types].xml";

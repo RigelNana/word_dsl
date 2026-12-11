@@ -1398,10 +1398,10 @@ WordStyleCatalog {
 
 当前 v0.17 formatting slice 将 definition plane 扩展为可执行的 paragraph/character 双 catalog：
 
-- Surface 接受单例 `theme`、`style <name>: paragraph|character` 与 inline `span(style:)`。Core 用按 kind 分离的 name maps 解析 `ParagraphStyleId`/`CharacterStyleId`；同名跨 kind 合法，错误 kind/未知 reference 在 lowering 前诊断。
+- Surface 接受单例 `theme`、`style <name>: paragraph|character` 与 inline `span(style?: ..., font?: ..., color?: ...)`；span 至少需要一个格式参数。Core 用按 kind 分离的 name maps 解析 `ParagraphStyleId`/`CharacterStyleId`，并把 `font`/`color` 保存为独立 direct `CharacterStyleProperties`；同名跨 kind 合法，错误 kind/未知 reference 在 lowering 前诊断。
 - `ParagraphStyleProperties` 由 `font + color + ParagraphFormat` 组成，与 direct paragraph 调用同一个格式 lowering；character style 由 `font + color` 组成，并固定 based-on `DefaultParagraphFont`。custom inheritance、`next`/`link`、table/numbering style 与 effective cache 仍未实现。
 - `FontFamilyPlan` 保存 `ascii/high_ansi/east_asia/complex_script` 四个可选 literal/theme intent；`FontProperties` 另保存 half-point size、bold/italic/underline/baseline/emphasis、scale、signed spacing/position、kerning、underline color/highlight，以及 caps/smallCaps/strike/dstrike/outline/shadow/emboss/imprint/vanish。每个 scalar 都在 Core 使用窄类型完成值域和精确可表示性验证。
-- HIR/MIR/LIR 各有独立 style ID/catalog。MIR run 的 `character_style` 与 direct properties 并存；span 两端建立 merge barrier，最内层 span 覆盖外层 style。LIR emitter 在 `CT_RPr` 首位写 `w:rStyle`，其余属性按 rFonts → effects → color/spacing/scale/kern/position/size/highlight/underline/baseline/emphasis 次序写出。
+- HIR/MIR/LIR 各有独立 style ID/catalog。MIR run 的 optional `character_style` 与 direct properties 并存；span 两端建立 merge barrier，嵌套 optional style 与 direct properties 分别按“最内层显式值”覆盖。LIR emitter 在 `CT_RPr` 首位写可选 `w:rStyle`，其余 direct 属性按 rFonts → effects → color/spacing/scale/kern/position/size/highlight/underline/baseline/emphasis 次序写出；Word 级联中 direct properties 覆盖 named style。
 - LIR package 仅在需要时建立 theme/styles part、content type 和 main-document relationship。`DefaultParagraphFont` 与 custom `DslCharacter<N>`、custom `DslParagraph<N>` ID 都按声明序确定，不依赖 Word 本地化名称。
 
 

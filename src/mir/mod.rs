@@ -19,7 +19,8 @@ mod tests;
 mod textbox;
 
 pub(crate) use bookmark::{
-    BookmarkCatalog, BookmarkSymbol, MirBookmarkId, RangeEvent, RangeEventKind,
+    BookmarkCatalog, BookmarkSymbol, HyperlinkTarget, MirBookmarkId, RangeEvent, RangeEventKind,
+    WordHyperlink,
 };
 pub(crate) use comment::{Comment, CommentAuthor, CommentCatalog, MirCommentId};
 pub(crate) use content_control::{
@@ -41,7 +42,12 @@ pub(crate) use image::{
 pub(crate) use lower::HirLower;
 pub(crate) use metadata::{CorePropertiesPlan, LanguageTag, PropertyText};
 pub(crate) use note::{MirNoteId, Note, NoteCatalog, NoteKind, NoteReference};
-pub(crate) use numbering::{NumberingCatalog, NumberingKind, NumberingReference};
+pub(crate) use numbering::{
+    HeadingNumberingBinding, NumberingCatalog, NumberingDefinitionId, NumberingInstanceId,
+    NumberingLevel, NumberingLevelOverride, NumberingReference, WordNumberingAlignment,
+    WordNumberingFormat, WordNumberingIndentation, WordNumberingLevel, WordNumberingLevelParts,
+    WordNumberingRestart, WordNumberingSuffix,
+};
 pub(crate) use paragraph::{
     WordBorderSize, WordBorderSpace, WordBorderStyle, WordHyphenation, WordLineNumbering,
     WordLineSpacing, WordParagraphBorder, WordParagraphBorders, WordParagraphColor,
@@ -50,7 +56,7 @@ pub(crate) use paragraph::{
     WordTabAlignment, WordTabLeader, WordTabStop, WordTextAlignment, WordTextDirection,
 };
 pub(crate) use revision::{MirRevisionId, Revision, RevisionCatalog, RevisionKind};
-pub(crate) use run::{Run, RunContent, RunProperties};
+pub(crate) use run::{Run, RunContent, RunProperties, WordBreakClear, WordBreakKind};
 pub(crate) use story::{
     HeaderFooterReferences, HeaderFooterSlot, Story, StoryArena, StoryBinding, StoryId, StoryKind,
 };

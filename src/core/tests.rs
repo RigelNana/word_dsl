@@ -5,7 +5,7 @@ use crate::syntax::Parse;
 
 #[test]
 fn prose_desugars_with_segmented_source_provenance() {
-    let source = "第一行\n\\paragraph [literal]\n";
+    let source = "第一行\n\\@p [literal]\n";
     let parse = Parse::new(source);
     assert!(parse.diagnostics().is_empty());
     let Some(document) = parse.document() else {
@@ -45,7 +45,7 @@ fn prose_desugars_with_segmented_source_provenance() {
         panic!("prose paragraph did not desugar to text");
     };
     let (text, provenance, _) = fragment.into_parts();
-    assert_eq!(text, "第一行 paragraph [literal]");
+    assert_eq!(text, "第一行 @p [literal]");
     assert_eq!(
         syntax,
         ParagraphSyntaxOrigin::Prose {
@@ -73,7 +73,7 @@ fn prose_desugars_with_segmented_source_provenance() {
 
 #[test]
 fn explicit_surface_origin_survives_desugaring() {
-    let source = "document { paragraph [Hello] }";
+    let source = "@document { @p [Hello] }";
     let parse = Parse::new(source);
     assert!(parse.diagnostics().is_empty());
     let Some(document) = parse.document() else {
@@ -107,11 +107,11 @@ fn explicit_surface_origin_survives_desugaring() {
 #[test]
 fn explicit_sections_desugar_to_typed_page_and_column_intent() {
     let source = concat!(
-        "section(page: (size: a4, margin: 25mm), columns: 1) {\n",
-        "  paragraph [First]\n",
+        "@section(page: { size: .a4, margin: 25mm }, columns: 1) {\n",
+        "  @p [First]\n",
         "}\n",
-        "section(page: (size: a4, margin: 20mm), columns: 2) {\n",
-        "  paragraph [Second]\n",
+        "@section(page: { size: .a4, margin: 20mm }, columns: 2) {\n",
+        "  @p [Second]\n",
         "}\n",
     );
     let parse = Parse::new(source);
@@ -172,19 +172,19 @@ fn explicit_sections_desugar_to_typed_page_and_column_intent() {
 fn invalid_section_shapes_report_stable_diagnostics() {
     let cases = [
         (
-            "section(columns: 0) {}\n",
+            "@section(columns: 0) {}\n",
             DiagnosticCode::InvalidSectionArgument,
         ),
         (
-            "section(page: (size: b4, margin: 25mm)) {}\n",
+            "@section(page: { size: .b4, margin: 25mm }) {}\n",
             DiagnosticCode::InvalidSectionArgument,
         ),
         (
-            "section(page: (size: a4, margin: 25mm), page: (size: a4, margin: 20mm)) {}\n",
+            "@section(page: { size: .a4, margin: 25mm }, page: { size: .a4, margin: 20mm }) {}\n",
             DiagnosticCode::DuplicateSectionArgument,
         ),
         (
-            "paragraph [unscoped]\nsection { paragraph [scoped] }\n",
+            "@p [unscoped]\n@section { @p [scoped] }\n",
             DiagnosticCode::MixedSectionContent,
         ),
     ];
@@ -215,7 +215,7 @@ fn invalid_section_shapes_report_stable_diagnostics() {
 
 #[test]
 fn heading_forms_desugar_to_typed_core_headings() {
-    let source = "# Top\nheading(level: 9) [Deep]\n";
+    let source = "# Top\n@heading(level: 9) [Deep]\n";
     let parse = Parse::new(source);
     assert!(parse.diagnostics().is_empty());
     let document = parse.document().expect("valid source has a document");
@@ -261,12 +261,12 @@ fn heading_forms_desugar_to_typed_core_headings() {
 
 #[test]
 fn fixed_table_desugars_to_word_independent_core_values() {
-    let source = r#"table(
-  columns: [72pt, 25.4mm, 2.54cm, 1in],
-  header: ["A", "引号: \"", 'it\'s', "\u{1F642}"],
-  rows: [["line\nnext", "A & <B>", "中文", ""]],
-)
-"#;
+    let source = concat!(
+        "@table(columns: [72pt, 25.4mm, 2.54cm, 1in]) {\n",
+        "  @thead { @cell[A] @cell[引号: \"] @cell[it's] @cell[🙂] }\n",
+        "  @row { @cell[line\nnext] @cell[A & <B>] @cell[中文] @cell[] }\n",
+        "}\n",
+    );
     let parse = Parse::new(source);
     assert!(parse.diagnostics().is_empty());
     let document = SurfaceDesugar::new(
@@ -346,7 +346,10 @@ fn cell_text(cell: super::TableCell) -> String {
             | Inline::Revision(_)
             | Inline::Field(_)
             | Inline::NoteReference(_)
-            | Inline::ContentControl(_) => {
+            | Inline::ContentControl(_)
+            | Inline::Break { .. }
+            | Inline::Tab { .. }
+            | Inline::Link(_) => {
                 panic!("legacy table cell unexpectedly contained rich inline content")
             }
         })
@@ -355,7 +358,7 @@ fn cell_text(cell: super::TableCell) -> String {
 
 #[test]
 fn invalid_explicit_heading_levels_report_their_literal_spans() {
-    let source = "heading(level: 0) [zero]\nheading(level: 10) [ten]\n";
+    let source = "@heading(level: 0) [zero]\n@heading(level: 10) [ten]\n";
     let parse = Parse::new(source);
     assert!(parse.diagnostics().is_empty());
     let document = parse.document().expect("parsed source has a document");

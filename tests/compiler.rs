@@ -16,6 +16,8 @@ const TEST_JPEG: &[u8] = include_bytes!("assets/pixel.jpg");
 
 #[path = "compiler/bookmarks.rs"]
 mod bookmarks;
+#[path = "compiler/breaks_and_links.rs"]
+mod breaks_and_links;
 #[path = "compiler/callables.rs"]
 mod callables;
 #[path = "compiler/comments.rs"]
@@ -30,6 +32,8 @@ mod foundation;
 mod images;
 #[path = "compiler/notes.rs"]
 mod notes;
+#[path = "compiler/numbering.rs"]
+mod numbering;
 #[path = "compiler/paragraphs.rs"]
 mod paragraphs;
 #[path = "compiler/parameters.rs"]

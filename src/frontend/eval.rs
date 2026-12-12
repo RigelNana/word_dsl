@@ -36,6 +36,12 @@ struct PlanCacheKey {
     origin: SourceSpan,
 }
 
+struct PreparedFunctionCall<'a> {
+    function: &'a super::callable::FunctionSpec,
+    locals: Vec<(String, InputValue)>,
+    plan: Rc<TypedExprPlan>,
+}
+
 pub(super) struct ExpressionEngine {
     plans: IndexMap<PlanCacheKey, Rc<TypedExprPlan>>,
     types: TypeCatalog,
@@ -164,6 +170,18 @@ impl ExpressionEngine {
         expected: Option<&InputType>,
         declared_local_types: Option<&[CallableParameter]>,
     ) -> Result<InputValue, Diagnostic> {
+        let plan = self.resolve_plan(expression, environment, expected, declared_local_types)?;
+        self.evaluate_plan(&plan, environment, &mut Vec::new())
+    }
+
+    #[inline(never)]
+    fn resolve_plan(
+        &mut self,
+        expression: &syntax::Expression,
+        environment: &EvalEnvironment<'_>,
+        expected: Option<&InputType>,
+        declared_local_types: Option<&[CallableParameter]>,
+    ) -> Result<Rc<TypedExprPlan>, Diagnostic> {
         let source_module = environment.scope.first().copied().unwrap_or(ModuleId::ROOT);
         let origin = expression.origin().with_file_id(source_module.raw());
         let cache_key = PlanCacheKey {
@@ -181,12 +199,11 @@ impl ExpressionEngine {
                 origin,
             )?;
         }
-        let plan = Rc::clone(
+        Ok(Rc::clone(
             self.plans
                 .get(&cache_key)
                 .expect("prepared expression plan must be cached"),
-        );
-        self.evaluate_plan(&plan, environment, &mut Vec::new())
+        ))
     }
 
     #[inline(never)]
@@ -313,109 +330,61 @@ impl ExpressionEngine {
                 Self::evaluate_name(root, members, environment, dynamic_locals)
             }
             TypedExprNode::List(items) => {
-                self.consume_collection(items.len(), plan.origin())?;
-                let mut values = Vec::with_capacity(items.len());
-                for item in items {
-                    values.push(self.evaluate_plan(item, environment, dynamic_locals)?);
-                }
-                Ok(InputValue::List(values))
+                self.evaluate_list(items, plan.origin(), environment, dynamic_locals)
             }
             TypedExprNode::Record(fields) => {
-                let mut values = Vec::with_capacity(fields.len());
-                for (name, field) in fields {
-                    values.push((
-                        name.clone(),
-                        self.evaluate_plan(field, environment, dynamic_locals)?,
-                    ));
-                }
-                Ok(InputValue::Record(values))
+                self.evaluate_record(fields, environment, dynamic_locals)
             }
             TypedExprNode::InclusiveRange { start, end } => {
-                let length = if start > end {
-                    0
-                } else {
-                    let length = i128::from(*end) - i128::from(*start) + 1;
-                    usize::try_from(length)
-                        .map_err(|_| Diagnostic::collection_budget_exceeded(plan.origin()))?
-                };
-                self.consume_collection(length, plan.origin())?;
-                let mut values = Vec::with_capacity(length);
-                if start <= end {
-                    for value in *start..=*end {
-                        values.push(InputValue::Int(value));
-                    }
-                }
-                Ok(InputValue::List(values))
+                self.evaluate_inclusive_range(*start, *end, plan.origin())
             }
             TypedExprNode::Conditional {
                 condition,
                 then_plan,
                 else_plan,
-            } => match self.evaluate_plan(condition, environment, dynamic_locals)? {
-                InputValue::Bool(true) => {
-                    self.evaluate_plan(then_plan, environment, dynamic_locals)
-                }
-                InputValue::Bool(false) => {
-                    self.evaluate_plan(else_plan, environment, dynamic_locals)
-                }
-                found => Err(Diagnostic::non_boolean_condition(
-                    found.kind_name(),
-                    condition.origin(),
-                )),
-            },
+            } => self.evaluate_conditional(
+                condition,
+                then_plan,
+                else_plan,
+                environment,
+                dynamic_locals,
+            ),
             TypedExprNode::Match {
                 scrutinee,
                 match_plan,
                 arms,
-            } => {
-                let value = self.evaluate_plan(scrutinee, environment, dynamic_locals)?;
-                let Some((selected, binding)) = match_plan.select(&value) else {
-                    return Err(Diagnostic::internal_invariant(
-                        "validated exhaustive match selected no arm",
-                        plan.origin(),
-                    ));
-                };
-                if let Some((name, value)) = binding {
-                    dynamic_locals.push((name.to_owned(), value.clone()));
-                    let result = self.evaluate_plan(&arms[selected], environment, dynamic_locals);
-                    dynamic_locals.pop();
-                    result
-                } else {
-                    self.evaluate_plan(&arms[selected], environment, dynamic_locals)
-                }
-            }
+            } => self.evaluate_match(
+                scrutinee,
+                match_plan,
+                arms,
+                plan.origin(),
+                environment,
+                dynamic_locals,
+            ),
             TypedExprNode::Unary {
                 operator,
                 operator_origin,
                 operand,
-            } => {
-                let value = self.evaluate_plan(operand, environment, dynamic_locals)?;
-                Self::apply_unary(*operator, *operator_origin, value)
-            }
+            } => self.evaluate_unary(
+                *operator,
+                *operator_origin,
+                operand,
+                environment,
+                dynamic_locals,
+            ),
             TypedExprNode::Binary {
                 operator,
                 operator_origin,
                 left,
                 right,
-            } => {
-                let left = self.evaluate_plan(left, environment, dynamic_locals)?;
-                if *operator == BinaryOperator::Coalesce {
-                    return match left {
-                        InputValue::Option(Some(value)) => Ok(*value),
-                        InputValue::Option(None) => {
-                            self.evaluate_plan(right, environment, dynamic_locals)
-                        }
-                        found => Err(Diagnostic::invalid_expression_type(
-                            "??",
-                            "an option on the left",
-                            found.kind_name(),
-                            *operator_origin,
-                        )),
-                    };
-                }
-                let right = self.evaluate_plan(right, environment, dynamic_locals)?;
-                Self::apply_binary(left, *operator, *operator_origin, right)
-            }
+            } => self.evaluate_binary(
+                *operator,
+                *operator_origin,
+                left,
+                right,
+                environment,
+                dynamic_locals,
+            ),
             TypedExprNode::FunctionCall { key, arguments } => self.evaluate_function_call(
                 key,
                 arguments,
@@ -428,85 +397,237 @@ impl ExpressionEngine {
                 iterable,
                 filter,
                 element,
-            } => {
-                let iterable = self.evaluate_plan(iterable, environment, dynamic_locals)?;
-                let InputValue::List(items) = iterable else {
-                    return Err(Diagnostic::non_iterable_expression(
-                        iterable.kind_name(),
-                        plan.origin(),
-                    ));
-                };
-                self.consume_iterations(items.len(), plan.origin())?;
-                let mut values = Vec::new();
-                for item in items {
-                    dynamic_locals.push((binding.clone(), item));
-                    let result = (|| {
-                        if let Some(filter) = filter {
-                            match self.evaluate_plan(filter, environment, dynamic_locals)? {
-                                InputValue::Bool(true) => {}
-                                InputValue::Bool(false) => return Ok(None),
-                                found => {
-                                    return Err(Diagnostic::non_boolean_condition(
-                                        found.kind_name(),
-                                        filter.origin(),
-                                    ));
-                                }
-                            }
-                        }
-                        self.consume_collection(1, plan.origin())?;
-                        self.evaluate_plan(element, environment, dynamic_locals)
-                            .map(Some)
-                    })();
-                    dynamic_locals.pop();
-                    if let Some(value) = result? {
-                        values.push(value);
-                    }
-                }
-                Ok(InputValue::List(values))
-            }
+            } => self.evaluate_list_comprehension(
+                binding,
+                iterable,
+                filter.as_deref(),
+                element,
+                plan.origin(),
+                environment,
+                dynamic_locals,
+            ),
         }
     }
 
-    fn evaluate_function_call(
+    #[inline(never)]
+    fn evaluate_list(
         &mut self,
-        key: &CallableKey,
-        arguments: &[Option<TypedExprPlan>],
+        items: &[TypedExprPlan],
         origin: SourceSpan,
-        caller_environment: &EvalEnvironment<'_>,
+        environment: &EvalEnvironment<'_>,
         dynamic_locals: &mut Vec<(String, InputValue)>,
     ) -> Result<InputValue, Diagnostic> {
-        let Some(catalog) = caller_environment.callables else {
+        self.consume_collection(items.len(), origin)?;
+        let mut values = Vec::with_capacity(items.len());
+        for item in items {
+            values.push(self.evaluate_plan(item, environment, dynamic_locals)?);
+        }
+        Ok(InputValue::List(values))
+    }
+
+    #[inline(never)]
+    fn evaluate_record(
+        &mut self,
+        fields: &[(String, TypedExprPlan)],
+        environment: &EvalEnvironment<'_>,
+        dynamic_locals: &mut Vec<(String, InputValue)>,
+    ) -> Result<InputValue, Diagnostic> {
+        let mut values = Vec::with_capacity(fields.len());
+        for (name, field) in fields {
+            values.push((
+                name.clone(),
+                self.evaluate_plan(field, environment, dynamic_locals)?,
+            ));
+        }
+        Ok(InputValue::Record(values))
+    }
+
+    #[inline(never)]
+    fn evaluate_inclusive_range(
+        &mut self,
+        start: i64,
+        end: i64,
+        origin: SourceSpan,
+    ) -> Result<InputValue, Diagnostic> {
+        let length = if start > end {
+            0
+        } else {
+            let length = i128::from(end) - i128::from(start) + 1;
+            usize::try_from(length).map_err(|_| Diagnostic::collection_budget_exceeded(origin))?
+        };
+        self.consume_collection(length, origin)?;
+        let mut values = Vec::with_capacity(length);
+        if start <= end {
+            for value in start..=end {
+                values.push(InputValue::Int(value));
+            }
+        }
+        Ok(InputValue::List(values))
+    }
+
+    #[inline(never)]
+    fn evaluate_conditional(
+        &mut self,
+        condition: &TypedExprPlan,
+        then_plan: &TypedExprPlan,
+        else_plan: &TypedExprPlan,
+        environment: &EvalEnvironment<'_>,
+        dynamic_locals: &mut Vec<(String, InputValue)>,
+    ) -> Result<InputValue, Diagnostic> {
+        match self.evaluate_plan(condition, environment, dynamic_locals)? {
+            InputValue::Bool(true) => self.evaluate_plan(then_plan, environment, dynamic_locals),
+            InputValue::Bool(false) => self.evaluate_plan(else_plan, environment, dynamic_locals),
+            found => Err(Diagnostic::non_boolean_condition(
+                found.kind_name(),
+                condition.origin(),
+            )),
+        }
+    }
+
+    #[inline(never)]
+    fn evaluate_match(
+        &mut self,
+        scrutinee: &TypedExprPlan,
+        match_plan: &super::match_plan::ResolvedMatchPlan,
+        arms: &[TypedExprPlan],
+        origin: SourceSpan,
+        environment: &EvalEnvironment<'_>,
+        dynamic_locals: &mut Vec<(String, InputValue)>,
+    ) -> Result<InputValue, Diagnostic> {
+        let value = self.evaluate_plan(scrutinee, environment, dynamic_locals)?;
+        let Some((selected, binding)) = match_plan.select(&value) else {
+            return Err(Diagnostic::internal_invariant(
+                "validated exhaustive match selected no arm",
+                origin,
+            ));
+        };
+        if let Some((name, value)) = binding {
+            dynamic_locals.push((name.to_owned(), value.clone()));
+            let result = self.evaluate_plan(&arms[selected], environment, dynamic_locals);
+            dynamic_locals.pop();
+            result
+        } else {
+            self.evaluate_plan(&arms[selected], environment, dynamic_locals)
+        }
+    }
+
+    #[inline(never)]
+    fn evaluate_unary(
+        &mut self,
+        operator: UnaryOperator,
+        operator_origin: SourceSpan,
+        operand: &TypedExprPlan,
+        environment: &EvalEnvironment<'_>,
+        dynamic_locals: &mut Vec<(String, InputValue)>,
+    ) -> Result<InputValue, Diagnostic> {
+        let value = self.evaluate_plan(operand, environment, dynamic_locals)?;
+        Self::apply_unary(operator, operator_origin, value)
+    }
+
+    #[inline(never)]
+    fn evaluate_binary(
+        &mut self,
+        operator: BinaryOperator,
+        operator_origin: SourceSpan,
+        left: &TypedExprPlan,
+        right: &TypedExprPlan,
+        environment: &EvalEnvironment<'_>,
+        dynamic_locals: &mut Vec<(String, InputValue)>,
+    ) -> Result<InputValue, Diagnostic> {
+        let left = self.evaluate_plan(left, environment, dynamic_locals)?;
+        if operator == BinaryOperator::Coalesce {
+            return match left {
+                InputValue::Option(Some(value)) => Ok(*value),
+                InputValue::Option(None) => self.evaluate_plan(right, environment, dynamic_locals),
+                found => Err(Diagnostic::invalid_expression_type(
+                    "??",
+                    "an option on the left",
+                    found.kind_name(),
+                    operator_origin,
+                )),
+            };
+        }
+        let right = self.evaluate_plan(right, environment, dynamic_locals)?;
+        Self::apply_binary(left, operator, operator_origin, right)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    #[inline(never)]
+    fn evaluate_list_comprehension(
+        &mut self,
+        binding: &str,
+        iterable: &TypedExprPlan,
+        filter: Option<&TypedExprPlan>,
+        element: &TypedExprPlan,
+        origin: SourceSpan,
+        environment: &EvalEnvironment<'_>,
+        dynamic_locals: &mut Vec<(String, InputValue)>,
+    ) -> Result<InputValue, Diagnostic> {
+        let iterable = self.evaluate_plan(iterable, environment, dynamic_locals)?;
+        let InputValue::List(items) = iterable else {
+            return Err(Diagnostic::non_iterable_expression(
+                iterable.kind_name(),
+                origin,
+            ));
+        };
+        self.consume_iterations(items.len(), origin)?;
+        let mut values = Vec::new();
+        for item in items {
+            dynamic_locals.push((binding.to_owned(), item));
+            let result = (|| {
+                if let Some(filter) = filter {
+                    match self.evaluate_plan(filter, environment, dynamic_locals)? {
+                        InputValue::Bool(true) => {}
+                        InputValue::Bool(false) => return Ok(None),
+                        found => {
+                            return Err(Diagnostic::non_boolean_condition(
+                                found.kind_name(),
+                                filter.origin(),
+                            ));
+                        }
+                    }
+                }
+                self.consume_collection(1, origin)?;
+                self.evaluate_plan(element, environment, dynamic_locals)
+                    .map(Some)
+            })();
+            dynamic_locals.pop();
+            if let Some(value) = result? {
+                values.push(value);
+            }
+        }
+        Ok(InputValue::List(values))
+    }
+
+    #[inline(never)]
+    fn lookup_function<'a>(
+        catalog: Option<&'a CallableCatalog>,
+        key: &CallableKey,
+        origin: SourceSpan,
+    ) -> Result<&'a super::callable::FunctionSpec, Diagnostic> {
+        let Some(catalog) = catalog else {
             return Err(Diagnostic::unknown_callable(&key.name, origin));
         };
-        let Some(function) = catalog.function(key).cloned() else {
-            let found = catalog
+        if let Some(function) = catalog.function(key) {
+            return Ok(function);
+        }
+        let found =
+            catalog
                 .component(key)
                 .map_or("an unknown callable", |component| match component.kind {
                     syntax::ComponentKind::Blocks => "a blocks component",
                     syntax::ComponentKind::Inline => "an inline component",
                 });
-            return Err(Diagnostic::callable_kind_mismatch(
-                &key.name,
-                "a data function",
-                found,
-                origin,
-            ));
-        };
-        self.enter_call(origin)?;
-        let owner_scope = [function.owner];
-        let result = self.run_function_body(
-            &function,
-            arguments,
+        Err(Diagnostic::callable_kind_mismatch(
+            &key.name,
+            "a data function",
+            found,
             origin,
-            &owner_scope,
-            caller_environment,
-            dynamic_locals,
-        );
-        self.leave_call();
-        result
+        ))
     }
 
-    fn run_function_body(
+    #[inline(never)]
+    fn bind_function_arguments(
         &mut self,
         function: &super::callable::FunctionSpec,
         arguments: &[Option<TypedExprPlan>],
@@ -514,7 +635,7 @@ impl ExpressionEngine {
         owner_scope: &[ModuleId],
         caller_environment: &EvalEnvironment<'_>,
         dynamic_locals: &mut Vec<(String, InputValue)>,
-    ) -> Result<InputValue, Diagnostic> {
+    ) -> Result<Vec<(String, InputValue)>, Diagnostic> {
         let mut locals = Vec::with_capacity(function.parameters.len());
         for (index, (parameter, argument)) in function.parameters.iter().zip(arguments).enumerate()
         {
@@ -557,20 +678,14 @@ impl ExpressionEngine {
             }
             locals.push((parameter.name.clone(), value));
         }
-        let function_environment = EvalEnvironment {
-            params: caller_environment.params,
-            bindings: caller_environment.bindings,
-            locals: &locals,
-            callables: caller_environment.callables,
-            scope: owner_scope,
-            graph: caller_environment.graph,
-        };
-        let value = self.evaluate_with_expected_and_local_types(
-            &function.body,
-            &function_environment,
-            Some(&function.return_type),
-            Some(&function.parameters),
-        )?;
+        Ok(locals)
+    }
+
+    #[inline(never)]
+    fn verify_function_return(
+        function: &super::callable::FunctionSpec,
+        value: InputValue,
+    ) -> Result<InputValue, Diagnostic> {
         if !function.return_type.accepts(&value) {
             return Err(Diagnostic::callable_return_type_mismatch(
                 &function.name,
@@ -580,6 +695,93 @@ impl ExpressionEngine {
             ));
         }
         Ok(value)
+    }
+
+    #[inline(never)]
+    fn prepare_function_call<'a>(
+        &mut self,
+        key: &CallableKey,
+        arguments: &[Option<TypedExprPlan>],
+        origin: SourceSpan,
+        caller_environment: &EvalEnvironment<'a>,
+        dynamic_locals: &mut Vec<(String, InputValue)>,
+    ) -> Result<PreparedFunctionCall<'a>, Diagnostic> {
+        let function = Self::lookup_function(caller_environment.callables, key, origin)?;
+        self.enter_call(origin)?;
+        let owner_scope = [function.owner];
+        let locals = if function.parameters.is_empty() {
+            Vec::new()
+        } else {
+            match self.bind_function_arguments(
+                function,
+                arguments,
+                origin,
+                &owner_scope,
+                caller_environment,
+                dynamic_locals,
+            ) {
+                Ok(locals) => locals,
+                Err(error) => {
+                    self.leave_call();
+                    return Err(error);
+                }
+            }
+        };
+        let function_environment = EvalEnvironment {
+            params: caller_environment.params,
+            bindings: caller_environment.bindings,
+            locals: &locals,
+            callables: caller_environment.callables,
+            scope: &owner_scope,
+            graph: caller_environment.graph,
+        };
+        let plan = match self.resolve_plan(
+            &function.body,
+            &function_environment,
+            Some(&function.return_type),
+            Some(&function.parameters),
+        ) {
+            Ok(plan) => plan,
+            Err(error) => {
+                self.leave_call();
+                return Err(error);
+            }
+        };
+        Ok(PreparedFunctionCall {
+            function,
+            locals,
+            plan,
+        })
+    }
+
+    #[inline(never)]
+    fn evaluate_function_call(
+        &mut self,
+        key: &CallableKey,
+        arguments: &[Option<TypedExprPlan>],
+        origin: SourceSpan,
+        caller_environment: &EvalEnvironment<'_>,
+        dynamic_locals: &mut Vec<(String, InputValue)>,
+    ) -> Result<InputValue, Diagnostic> {
+        let PreparedFunctionCall {
+            function,
+            locals,
+            plan,
+        } =
+            self.prepare_function_call(key, arguments, origin, caller_environment, dynamic_locals)?;
+        let owner_scope = [function.owner];
+        let function_environment = EvalEnvironment {
+            params: caller_environment.params,
+            bindings: caller_environment.bindings,
+            locals: &locals,
+            callables: caller_environment.callables,
+            scope: &owner_scope,
+            graph: caller_environment.graph,
+        };
+        let mut body_locals = Vec::new();
+        let result = self.evaluate_plan(&plan, &function_environment, &mut body_locals);
+        self.leave_call();
+        Self::verify_function_return(function, result?)
     }
 
     pub(super) fn evaluate_call_arguments(

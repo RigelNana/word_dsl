@@ -113,6 +113,33 @@ fn test_uri(name: &str) -> Uri {
         .expect("valid test file URI")
 }
 
+fn path_to_uri(path: &std::path::Path) -> Uri {
+    let raw = path.to_string_lossy();
+    let (is_unc, normalized) = if let Some(unc) = raw.strip_prefix(r"\\?\UNC\") {
+        (true, unc.replace('\\', "/"))
+    } else if let Some(verbatim) = raw.strip_prefix(r"\\?\") {
+        (false, verbatim.replace('\\', "/"))
+    } else {
+        (false, raw.replace('\\', "/"))
+    };
+    let mut encoded = String::with_capacity(normalized.len() + 16);
+    encoded.push_str("file://");
+    if !is_unc && !normalized.starts_with('/') {
+        encoded.push('/');
+    }
+    for byte in normalized.as_bytes() {
+        let keep = byte.is_ascii_alphanumeric()
+            || matches!(*byte, b'/' | b'-' | b'_' | b'.' | b'~' | b':');
+        if keep {
+            encoded.push(*byte as char);
+        } else {
+            use std::fmt::Write as _;
+            let _ = write!(encoded, "%{byte:02X}");
+        }
+    }
+    encoded.parse().expect("valid file URI")
+}
+
 #[test]
 fn lsp_initialize_publishes_utf16_diagnostics_with_editor_placeholders_and_clears_on_close()
 -> Result<(), Box<dyn Error>> {
@@ -1022,15 +1049,10 @@ fn lsp_supports_v032_cross_file_completions_navigation_hover_and_live_diagnostic
     fs::write(&ch1_path, ch1_source)?;
     fs::write(&main_path, main_source)?;
 
-    let to_uri = |path: &std::path::Path| -> Uri {
-        format!("file://{}", path.to_string_lossy().replace('\\', "/"))
-            .parse()
-            .expect("valid file URI")
-    };
-    let root_uri = to_uri(&root);
-    let tpl_uri = to_uri(&tpl_path);
-    let ch1_uri = to_uri(&ch1_path);
-    let main_uri = to_uri(&main_path);
+    let root_uri = path_to_uri(&root);
+    let tpl_uri = path_to_uri(&tpl_path);
+    let ch1_uri = path_to_uri(&ch1_path);
+    let main_uri = path_to_uri(&main_path);
 
     let (server_conn, client_conn) = Connection::memory();
     let server_thread =
@@ -1136,7 +1158,7 @@ fn lsp_supports_v032_cross_file_completions_navigation_hover_and_live_diagnostic
     assert!(markup.value.contains("templates/heu.wdsl"));
 
     // 5. Cross-file completions (`heu.`, `heu.styles.`, `import "`, `@word.ref("`)
-    let comp_uri = to_uri(&root.join("scratch_comp.wdsl"));
+    let comp_uri = path_to_uri(&root.join("scratch_comp.wdsl"));
     let comp_doc = concat!(
         "---\n",
         "import \"templates/heu.wdsl\" as heu\n",
@@ -1321,9 +1343,7 @@ fn lsp_supports_cross_file_bibliography_citations_captions_and_live_bib_editing(
 
     let to_uri = |p: &std::path::Path| -> Uri {
         let canonical = std::fs::canonicalize(p).expect("canonical path");
-        format!("file://{}", canonical.to_string_lossy())
-            .parse()
-            .expect("valid file uri")
+        path_to_uri(&canonical)
     };
     let refs_uri = to_uri(&refs_path);
     let ch1_uri = to_uri(&ch1_path);
@@ -1851,11 +1871,7 @@ fn lsp_resolves_parent_entry_and_sibling_assets_without_false_path_errors()
     fs::write(root.join("thesis/chapters/ch1.wdsl"), ch1_source)?;
     fs::write(root.join("thesis/main.wdsl"), main_source)?;
 
-    let to_uri = |path: &std::path::Path| -> Uri {
-        format!("file://{}", path.to_string_lossy().replace('\\', "/"))
-            .parse()
-            .expect("valid file URI")
-    };
+    let to_uri = path_to_uri;
     let (server_conn, client_conn) = Connection::memory();
     let server_thread =
         thread::spawn(move || LspServer::run(server_conn).map_err(|err| err.to_string()));

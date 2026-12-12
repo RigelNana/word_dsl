@@ -18,7 +18,18 @@ case "$(uname -s)" in
     ;;
 esac
 
-CC_BIN="${CC:-cc}"
+if [ -n "${CC:-}" ]; then
+  CC_BIN="$CC"
+elif command -v cc >/dev/null 2>&1; then
+  CC_BIN="cc"
+elif command -v gcc >/dev/null 2>&1; then
+  CC_BIN="gcc"
+elif command -v clang >/dev/null 2>&1; then
+  CC_BIN="clang"
+else
+  echo "error: no C compiler found (tried cc, gcc, clang)" >&2
+  exit 1
+fi
 OUT_FILE="$OUT_DIR/word_dsl.$EXT"
 
 "$CC_BIN" -O2 "${SHARED_FLAGS[@]}" \

@@ -556,26 +556,58 @@ fn cli_progress_always_renders_zig_tree_osc_9_4_and_erases_on_completion()
 
 #[test]
 fn cli_progress_with_pdf_stage_renders_7_node_tree_and_exports_pdf() -> Result<(), Box<dyn Error>> {
-    use std::os::unix::fs::PermissionsExt;
-
     let dir = tempdir()?;
-    let mock_bin = dir.path().join("mock-wps2pdf");
-    fs::write(
-        &mock_bin,
-        concat!(
-            "#!/usr/bin/env bash\n",
-            "set -euo pipefail\n",
-            "sleep 0.12\n",
-            "out=\"\"\n",
-            "while [ $# -gt 0 ]; do\n",
-            "  if [ \"$1\" = \"-o\" ]; then out=\"$2\"; shift 2; else shift; fi\n",
-            "done\n",
-            "printf '%%PDF-1.4\\n%%mock\\n' > \"$out\"\n",
-        ),
-    )?;
-    let mut perms = fs::metadata(&mock_bin)?.permissions();
-    perms.set_mode(0o755);
-    fs::set_permissions(&mock_bin, perms)?;
+
+    #[cfg(unix)]
+    let mock_bin = {
+        use std::os::unix::fs::PermissionsExt;
+
+        let mock_bin = dir.path().join("mock-wps2pdf");
+        fs::write(
+            &mock_bin,
+            concat!(
+                "#!/usr/bin/env bash\n",
+                "set -euo pipefail\n",
+                "sleep 0.12\n",
+                "out=\"\"\n",
+                "while [ $# -gt 0 ]; do\n",
+                "  if [ \"$1\" = \"-o\" ]; then out=\"$2\"; shift 2; else shift; fi\n",
+                "done\n",
+                "printf '%%PDF-1.4\\n%%mock\\n' > \"$out\"\n",
+            ),
+        )?;
+        let mut perms = fs::metadata(&mock_bin)?.permissions();
+        perms.set_mode(0o755);
+        fs::set_permissions(&mock_bin, perms)?;
+        mock_bin
+    };
+
+    #[cfg(windows)]
+    let mock_bin = {
+        let mock_bin = dir.path().join("mock-wps2pdf.cmd");
+        fs::write(
+            &mock_bin,
+            concat!(
+                "@echo off\r\n",
+                "setlocal\r\n",
+                "set \"OUT=\"\r\n",
+                ":loop\r\n",
+                "if \"%~1\"==\"\" goto done\r\n",
+                "if \"%~1\"==\"-o\" (\r\n",
+                "  set \"OUT=%~2\"\r\n",
+                "  shift\r\n",
+                "  shift\r\n",
+                "  goto loop\r\n",
+                ")\r\n",
+                "shift\r\n",
+                "goto loop\r\n",
+                ":done\r\n",
+                "ping -n 2 127.0.0.1 >nul\r\n",
+                "> \"%OUT%\" echo PDF-1.4\r\n",
+            ),
+        )?;
+        mock_bin
+    };
 
     let main_path = dir.path().join("thesis.wdsl");
     fs::write(&main_path, "# Chapter 1\n\nHello PDF progress.\n")?;

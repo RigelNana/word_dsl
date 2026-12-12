@@ -6,6 +6,7 @@
 
 **用代码写 Word。** 把强类型、接近 Markdown 的 `.wdsl` 源码编译为原生、字节级确定性的 `.docx`（并支持一键导出 PDF）。
 
+[![CI](https://img.shields.io/github/actions/workflow/status/RigelNana/word_dsl/ci.yml?branch=main&style=flat-square&logo=githubactions&logoColor=white&label=CI)](https://github.com/RigelNana/word_dsl/actions/workflows/ci.yml)
 [![Rust 2024](https://img.shields.io/badge/Rust-2024-f97316?style=flat-square&logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![unsafe forbid](https://img.shields.io/badge/unsafe-forbid-16a34a?style=flat-square)](Cargo.toml)
 [![Neovim LSP + Tree-sitter](https://img.shields.io/badge/Neovim-LSP%20%2B%20Tree--sitter-57A143?style=flat-square&logo=neovim&logoColor=white)](editors/nvim/README.md)

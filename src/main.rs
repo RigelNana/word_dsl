@@ -1096,6 +1096,10 @@ impl PdfBackend {
                 && generated != pdf_path
                 && generated.is_file()
             {
+                #[cfg(windows)]
+                if pdf_path.exists() {
+                    let _ = fs::remove_file(pdf_path);
+                }
                 fs::rename(&generated, pdf_path)
                     .map_err(|error| CliError::io("rename generated PDF", pdf_path, error))?;
             }
@@ -1152,6 +1156,13 @@ impl PdfExporter {
             let candidate = dir.join(executable);
             if candidate.is_file() {
                 return Some(candidate);
+            }
+            #[cfg(windows)]
+            for ext in ["exe", "cmd", "bat"] {
+                let with_ext = dir.join(format!("{executable}.{ext}"));
+                if with_ext.is_file() {
+                    return Some(with_ext);
+                }
             }
         }
         None

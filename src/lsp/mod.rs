@@ -1741,10 +1741,16 @@ impl LspServer {
 
     fn uri_from_path(path: &Path) -> Option<Uri> {
         let raw = path.to_str()?;
-        let normalized = raw.replace('\\', "/");
+        let (is_unc, normalized) = if let Some(unc) = raw.strip_prefix(r"\\?\UNC\") {
+            (true, unc.replace('\\', "/"))
+        } else if let Some(verbatim) = raw.strip_prefix(r"\\?\") {
+            (false, verbatim.replace('\\', "/"))
+        } else {
+            (false, raw.replace('\\', "/"))
+        };
         let mut encoded = String::with_capacity(normalized.len() + 16);
         encoded.push_str("file://");
-        if !normalized.starts_with('/') {
+        if !is_unc && !normalized.starts_with('/') {
             encoded.push('/');
         }
         for byte in normalized.as_bytes() {

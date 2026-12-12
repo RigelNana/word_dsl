@@ -61,6 +61,10 @@ impl Document {
         }
     }
 
+    pub(crate) fn image_count(&self) -> usize {
+        self.images.len()
+    }
+
     pub(crate) fn into_parts(self) -> DocumentParts {
         DocumentParts {
             sections: self.sections,
@@ -133,6 +137,7 @@ pub(crate) struct SectionPropertiesPlan {
     page_numbering: Option<WordPageNumberingPlan>,
     break_type: Option<SectionBreakKind>,
     doc_grid: Option<WordDocumentGrid>,
+    different_first_page: Option<bool>,
 }
 
 impl SectionPropertiesPlan {
@@ -143,6 +148,7 @@ impl SectionPropertiesPlan {
         page_numbering: Option<WordPageNumberingPlan>,
         break_type: Option<SectionBreakKind>,
         doc_grid: Option<WordDocumentGrid>,
+        different_first_page: Option<bool>,
     ) -> Self {
         Self {
             page,
@@ -151,7 +157,27 @@ impl SectionPropertiesPlan {
             page_numbering,
             break_type,
             doc_grid,
+            different_first_page,
         }
+    }
+
+    pub(crate) const fn different_first_page(self) -> Option<bool> {
+        self.different_first_page
+    }
+
+    pub(crate) const fn content_width_twips(self) -> u32 {
+        let Some(page) = self.page else {
+            return 9_360;
+        };
+        let (size, margins, _) = page.into_parts();
+        let (width, _, _) = size.into_parts();
+        let (_, right, _, left, _, _, gutter) = margins.into_parts();
+        let usable = width.value().saturating_sub(
+            left.value()
+                .saturating_add(right.value())
+                .saturating_add(gutter.value()),
+        );
+        if usable < 1_440 { 1_440 } else { usable }
     }
 
     #[allow(clippy::type_complexity)]

@@ -12,6 +12,7 @@ pub struct DiagnosticReport<'a> {
     file: Option<&'a str>,
     output: Option<&'a str>,
     source: &'a str,
+    module_sources: Vec<(&'a str, &'a str)>,
     diagnostics: &'a [Diagnostic],
 }
 
@@ -26,6 +27,7 @@ impl<'a> DiagnosticReport<'a> {
             file,
             output: None,
             source,
+            module_sources: Vec::new(),
             diagnostics,
         }
     }
@@ -36,13 +38,32 @@ impl<'a> DiagnosticReport<'a> {
         self
     }
 
+    /// Attaches loaded module sources `(normalized_path, source_text)` so cross-file diagnostics
+    /// resolve accurate line, column, and UTF-16 ranges against their originating file.
+    pub fn with_module_sources(mut self, sources: Vec<(&'a str, &'a str)>) -> Self {
+        self.module_sources = sources;
+        self
+    }
+
     /// Converts this report to a stable JSON object value.
     pub fn to_json_value(&self) -> Value {
-        let source_file = SourceFile::new(self.source);
+        let root_source = SourceFile::new(self.source);
         let items: Vec<Value> = self
             .diagnostics
             .iter()
-            .map(|diagnostic| Self::diagnostic_value(diagnostic, self.file, source_file))
+            .map(|diagnostic| {
+                let (diag_file, source_file) = if let Some(module_file) = diagnostic.file() {
+                    let module_source = self
+                        .module_sources
+                        .iter()
+                        .find(|(path, _)| *path == module_file)
+                        .and_then(|(_, text)| SourceFile::new(text));
+                    (Some(module_file), module_source)
+                } else {
+                    (self.file, root_source)
+                };
+                Self::diagnostic_value(diagnostic, diag_file, source_file)
+            })
             .collect();
         let ok = self.diagnostics.is_empty();
         let mut map = serde_json::Map::new();

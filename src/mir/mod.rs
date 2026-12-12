@@ -36,7 +36,8 @@ pub(crate) use document::{
     WordPageNumberingPlan, WordPageOrientation, WordPagePlan, WordPageSize,
 };
 pub(crate) use field::{
-    FieldInstruction, FieldRepresentation, TocOptions, WordFieldPlan, WordStyleRefTarget,
+    FieldInstruction, FieldRepresentation, TocOptions, WordFieldPlan, WordReferenceMode,
+    WordSeqFormat, WordStyleRefTarget,
 };
 pub(crate) use image::{
     AlternativeText, DrawingParagraph, Emu, EmuSize, ImageFormat, ImageResourceCatalog,
@@ -44,7 +45,8 @@ pub(crate) use image::{
 };
 pub(crate) use lower::HirLower;
 pub(crate) use metadata::{
-    CorePropertiesPlan, LanguageTag, PropertyText, WordDocumentSettings, WordPunctuationCompression,
+    CorePropertiesPlan, LanguageTag, PropertyText, WordDocumentSettings, WordMathSettings,
+    WordPunctuationCompression,
 };
 pub(crate) use note::{MirNoteId, Note, NoteCatalog, NoteKind, NoteReference};
 pub(crate) use numbering::{
@@ -61,7 +63,9 @@ pub(crate) use paragraph::{
     WordTabAlignment, WordTabLeader, WordTabStop, WordTextAlignment, WordTextDirection,
 };
 pub(crate) use revision::{MirRevisionId, Revision, RevisionCatalog, RevisionKind};
-pub(crate) use run::{Run, RunContent, RunProperties, WordBreakClear, WordBreakKind, WordSymbol};
+pub(crate) use run::{
+    MirMath, Run, RunContent, RunProperties, WordBreakClear, WordBreakKind, WordSymbol,
+};
 pub(crate) use story::{
     HeaderFooterReferences, HeaderFooterSlot, Story, StoryArena, StoryBinding, StoryId, StoryKind,
 };

@@ -388,6 +388,30 @@ impl PackagePlan {
             _ => unreachable!("custom XML handles reference item parts"),
         }
     }
+
+    pub(crate) fn opc_part_count(&self) -> usize {
+        let rels_parts = self
+            .parts
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| {
+                self.relationships_from(RelationshipSource::Part(PartId::from_index(*index as u32)))
+                    .next()
+                    .is_some()
+            })
+            .count();
+        self.parts.len() + rels_parts + 2
+    }
+
+    pub(crate) fn math_font(&self) -> &str {
+        self.parts
+            .iter()
+            .find_map(|part| match part.body() {
+                PartBody::Settings(settings) => settings.math().map(|math| math.font.as_str()),
+                _ => None,
+            })
+            .unwrap_or("Cambria Math")
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

@@ -270,7 +270,9 @@ fn field_surface_is_lossless_and_exposes_typed_calls_and_ranges() {
             | Inline::Tab(_)
             | Inline::Symbol(_)
             | Inline::Link(_)
-            | Inline::Image(_) => None,
+            | Inline::Image(_)
+            | Inline::Math(_)
+            | Inline::Cite(_) => None,
         })
         .collect();
     assert_eq!(fields.len(), 2);
@@ -393,7 +395,9 @@ fn inline_note_surface_is_lossless_and_exposes_typed_kind_and_blocks() {
             | Inline::Tab(_)
             | Inline::Symbol(_)
             | Inline::Link(_)
-            | Inline::Image(_) => None,
+            | Inline::Image(_)
+            | Inline::Math(_)
+            | Inline::Cite(_) => None,
         })
         .expect("paragraph contains a typed note");
     assert_eq!(note.kind_token().expect("note kind").text(), "footnote");
@@ -443,7 +447,9 @@ fn inline_comment_surface_is_lossless_and_exposes_arguments_anchor_and_body() {
             | Inline::Tab(_)
             | Inline::Symbol(_)
             | Inline::Link(_)
-            | Inline::Image(_) => None,
+            | Inline::Image(_)
+            | Inline::Math(_)
+            | Inline::Cite(_) => None,
         })
         .expect("paragraph contains a typed comment");
     let arguments: Vec<_> = comment.arguments().collect();
@@ -1157,6 +1163,32 @@ fn consecutive_at_interpolations_do_not_suppress_while_emails_stay_literal() {
             "@y",
         ]
     );
+}
+
+#[test]
+fn attached_inline_directives_after_ascii_words_parse_while_emails_stay_literal() {
+    let source = concat!(
+        "OpenCV@cite(\"bradski2000\") and U-Net@word.ref(\"fig_1\") and PyTorch@footnote { Note. } and HFA@math[x^2] and HFA@ins(author: \"Bob\")[v2].\n",
+        "Contact alice@example.com, (bob@example.org), or carol@sub.domain.net (work).\n",
+        "@p[Bracket OpenCV@cite(\"bradski2000\") and dave@example.com]\n",
+    );
+    let parse = Parse::new(source);
+    assert!(parse.diagnostics().is_empty(), "{:#?}", parse.diagnostics());
+    assert_eq!(parse.syntax().text().to_string(), source);
+
+    let count = |kind| {
+        parse
+            .syntax()
+            .descendants()
+            .filter(|node| node.kind() == kind)
+            .count()
+    };
+    assert_eq!(count(SyntaxKind::Cite), 2);
+    assert_eq!(count(SyntaxKind::FieldInterpolation), 1);
+    assert_eq!(count(SyntaxKind::Note), 1);
+    assert_eq!(count(SyntaxKind::InlineMath), 1);
+    assert_eq!(count(SyntaxKind::Revision), 1);
+    assert_eq!(count(SyntaxKind::ValueInterpolation), 0);
 }
 
 #[test]

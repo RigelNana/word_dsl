@@ -177,18 +177,30 @@ impl FromStr for DecimalValue {
     }
 }
 
+use super::type_catalog::EnumKey;
+use crate::module::ModuleId;
+
 /// A validated payload-free nominal enum value.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub struct EnumValue {
+    module: ModuleId,
     type_name: String,
     variant: String,
 }
 
 impl EnumValue {
-    pub(super) fn new(type_name: impl Into<String>, variant: impl Into<String>) -> Self {
+    pub(super) fn new(key: &EnumKey, variant: impl Into<String>) -> Self {
         Self {
-            type_name: type_name.into(),
+            module: key.module,
+            type_name: key.name.clone(),
             variant: variant.into(),
+        }
+    }
+
+    pub(super) fn key(&self) -> EnumKey {
+        EnumKey {
+            module: self.module,
+            name: self.type_name.clone(),
         }
     }
 

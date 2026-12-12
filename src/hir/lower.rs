@@ -17,27 +17,28 @@ use super::{
     HeaderFooterKind, HeaderFooterSlot, HighlightColor, HirBookmarkId, HirCommentId,
     HirCustomXmlStoreId, HirListId, HirNoteId, HirNumberingId, HirRevisionId, Hyperlink,
     HyphenationMode, ImageAlignment, ImageSizeSpec, Inline, InlineBreakKind, InlineContentControl,
-    InlineFieldIntent, InlineFieldKind, InlineFigure, InlineSequence, InlineSymbol, Kerning,
-    LanguageTag, Length, LengthUnit, LineNumberCountBy, LineNumberRestart, LineNumberStart,
-    LineNumbering, LineSpacing, LineUnitSpacing, LinkTarget, ListBlock, ListConfig, ListEntry,
-    ListItem, ListKind, ListStart, Metadata, Note, NoteCatalog, NoteKind, NoteReference,
-    NumberingAlignment, NumberingCatalog, NumberingDefinition, NumberingFormat,
-    NumberingLevelParts, NumberingLevelSpec, NumberingRestart, NumberingSuffix, OutlineLevel,
-    PageIntent, PageMargins, PageNumberFormat, PageNumberStart, PageNumbering, PageOrientation,
-    PageSetup, PageSize, PageSizePreset, Paragraph, ParagraphAlignment, ParagraphBorder,
-    ParagraphBorders, ParagraphColor, ParagraphDirection, ParagraphFormat, ParagraphIndentation,
-    ParagraphLineNumbering, ParagraphOutlineLevel, ParagraphPagination, ParagraphRole,
-    ParagraphShading, ParagraphSpacing, ParagraphStyle, ParagraphStyleBase, ParagraphStyleId,
-    ParagraphStyleProperties, ParagraphTextDirection, ParagraphTypography, PunctuationCompression,
-    Region, RegionCatalog, Revision, RevisionCatalog, RevisionKind, RevisionRange, RgbColor,
-    Section, SectionBreakType, SectionFormat, ShadingPattern, SignedLength, StyleCatalog,
+    InlineFieldIntent, InlineFieldKind, InlineFigure, InlineMath, InlineSequence, InlineSymbol,
+    Kerning, LanguageTag, Length, LengthUnit, LineNumberCountBy, LineNumberRestart,
+    LineNumberStart, LineNumbering, LineSpacing, LineUnitSpacing, LinkTarget, ListBlock,
+    ListConfig, ListEntry, ListItem, ListKind, ListStart, MathBlock, MathNumber, MathSettings,
+    Metadata, Note, NoteCatalog, NoteKind, NoteReference, NumberingAlignment, NumberingCatalog,
+    NumberingDefinition, NumberingFormat, NumberingLevelParts, NumberingLevelSpec,
+    NumberingRestart, NumberingSuffix, OutlineLevel, PageIntent, PageMargins, PageNumberFormat,
+    PageNumberStart, PageNumbering, PageOrientation, PageSetup, PageSize, PageSizePreset,
+    Paragraph, ParagraphAlignment, ParagraphBorder, ParagraphBorders, ParagraphColor,
+    ParagraphDirection, ParagraphFormat, ParagraphIndentation, ParagraphLineNumbering,
+    ParagraphOutlineLevel, ParagraphPagination, ParagraphRole, ParagraphShading, ParagraphSpacing,
+    ParagraphStyle, ParagraphStyleBase, ParagraphStyleId, ParagraphStyleProperties,
+    ParagraphTextDirection, ParagraphTypography, PunctuationCompression, ReferenceMode, Region,
+    RegionCatalog, Revision, RevisionCatalog, RevisionKind, RevisionRange, RgbColor, Section,
+    SectionBreakType, SectionFormat, SeqNumberFormat, ShadingPattern, SignedLength, StyleCatalog,
     StyleRefTarget, SymbolCatalog, TabAlignment, TabLeader, TabStop, Table, TableAlignment,
     TableBorders, TableCell, TableCellBorders, TableCellFormat, TableCellMargins,
     TableCellVerticalAlignment, TableDirection, TableFormat, TableLayout, TableOfContentsIntent,
     TableRow, TableRowFormat, TableRowHeight, TableWidth, TextAlignment, TextFragment, Textbox,
     TextboxBorder, TextboxFill, TextboxHorizontalRelativeTo, TextboxMargins, TextboxTextDirection,
     TextboxVerticalAlignment, TextboxVerticalRelativeTo, TextboxWrap, Theme, TocLevelRange,
-    UnderlineColor, UnderlineStyle,
+    TocTarget, UnderlineColor, UnderlineStyle,
 };
 
 #[derive(Clone, Copy)]
@@ -213,8 +214,15 @@ impl CoreLower {
         let mut sections = Vec::with_capacity(source_sections.len());
         for section in source_sections {
             let (blocks, source_regions, format, explicit, section_origin) = section.into_parts();
-            let (page, columns, line_numbering, break_type, page_numbering, doc_grid) =
-                format.into_parts();
+            let (
+                page,
+                columns,
+                line_numbering,
+                break_type,
+                page_numbering,
+                doc_grid,
+                different_first_page,
+            ) = format.into_parts();
             let page = match page {
                 None => PageIntent::ConsumerDefault,
                 Some(page) => {
@@ -321,6 +329,7 @@ impl CoreLower {
                 break_type,
                 page_numbering,
                 doc_grid,
+                different_first_page,
             );
             let blocks = Self::lower_blocks(
                 blocks,
@@ -508,6 +517,42 @@ impl CoreLower {
                 core::Block::Textbox(textbox) => {
                     Self::lower_textbox(textbox, assets, symbols, numberings, flows, diagnostics)
                 }
+                core::Block::Math(math) => {
+                    let (
+                        expression,
+                        alignment,
+                        number,
+                        label,
+                        style,
+                        spacing,
+                        font_size,
+                        color,
+                        math_origin,
+                    ) = math.into_parts();
+                    let number = match number {
+                        core::MathNumber::None => MathNumber::None,
+                        core::MathNumber::Literal(text) => {
+                            MathNumber::Literal(Self::lower_text_fragment(text))
+                        }
+                        core::MathNumber::Sequence(inlines) => MathNumber::Sequence(
+                            Self::lower_inline_sequence(inlines, assets, symbols, diagnostics),
+                        ),
+                        core::MathNumber::Auto(_) => {
+                            unreachable!("auto math numbers are resolved before HIR lowering")
+                        }
+                    };
+                    Block::Math(MathBlock::new(
+                        expression,
+                        alignment,
+                        number,
+                        label.map(|id| HirBookmarkId::from_index(id.index())),
+                        style.map(Self::lower_style_id),
+                        Self::lower_paragraph_spacing(spacing),
+                        font_size.map(|s| FontSize::from_validated(s.half_points())),
+                        color.map(|c| RgbColor::from_validated(c.value())),
+                        math_origin,
+                    ))
+                }
                 core::Block::ContentControl(control) => Self::lower_block_content_control(
                     control,
                     assets,
@@ -518,14 +563,25 @@ impl CoreLower {
                     diagnostics,
                 ),
                 core::Block::TableOfContents(toc) => {
-                    let (levels, include_page_numbers, hyperlinks, origin) = toc.into_parts();
-                    let (start, end) = levels.into_parts();
+                    let (target, include_page_numbers, hyperlinks, origin) = toc.into_parts();
+                    let target = match target {
+                        core::TocTarget::Outline(levels) => {
+                            let (start, end) = levels.into_parts();
+                            TocTarget::Outline(TocLevelRange::from_validated(start, end))
+                        }
+                        core::TocTarget::Sequence(sequence) => TocTarget::Sequence(sequence),
+                    };
                     Block::TableOfContents(TableOfContentsIntent::new(
-                        TocLevelRange::from_validated(start, end),
+                        target,
                         include_page_numbers,
                         hyperlinks,
                         origin,
                     ))
+                }
+                core::Block::Caption(_) | core::Block::Bibliography(_) => {
+                    unreachable!(
+                        "captions and bibliography blocks are resolved before HIR lowering"
+                    )
                 }
                 core::Block::Break { kind, origin } => Block::Break {
                     kind: match kind {
@@ -962,13 +1018,19 @@ impl CoreLower {
     }
 
     fn lower_styles(styles: core::StyleCatalog) -> StyleCatalog {
-        let (source_normal, source_headings, source_paragraphs, source_characters) =
+        let (source_normal, source_headings, source_tocs, source_paragraphs, source_characters) =
             styles.into_parts();
         let normal = source_normal.map(|style| {
             let (properties, origin) = style.into_parts();
             BuiltinParagraphStyleOverride::new(Self::lower_style_properties(properties), origin)
         });
         let headings = source_headings.map(|entry| {
+            entry.map(|style| {
+                let (properties, origin) = style.into_parts();
+                BuiltinParagraphStyleOverride::new(Self::lower_style_properties(properties), origin)
+            })
+        });
+        let tocs = source_tocs.map(|entry| {
             entry.map(|style| {
                 let (properties, origin) = style.into_parts();
                 BuiltinParagraphStyleOverride::new(Self::lower_style_properties(properties), origin)
@@ -1002,7 +1064,7 @@ impl CoreLower {
                 })
                 .collect(),
         );
-        StyleCatalog::new(normal, headings, paragraph_styles, character_styles)
+        StyleCatalog::new(normal, headings, tocs, paragraph_styles, character_styles)
     }
 
     fn lower_character_style_properties(
@@ -1219,25 +1281,7 @@ impl CoreLower {
             hanging.map(Self::lower_length),
             hanging_chars.map(|value| CharacterIndent::from_validated(value.value())),
         );
-        let (before, before_lines, after, after_lines, line) = spacing.into_parts();
-        let line = line.map(|line| match line {
-            core::LineSpacing::Multiple {
-                numerator,
-                denominator,
-            } => LineSpacing::Multiple {
-                numerator,
-                denominator,
-            },
-            core::LineSpacing::Exact(length) => LineSpacing::Exact(Self::lower_length(length)),
-            core::LineSpacing::AtLeast(length) => LineSpacing::AtLeast(Self::lower_length(length)),
-        });
-        let spacing = ParagraphSpacing::from_validated(
-            before.map(Self::lower_length),
-            before_lines.map(|value| LineUnitSpacing::from_validated(value.value())),
-            after.map(Self::lower_length),
-            after_lines.map(|value| LineUnitSpacing::from_validated(value.value())),
-            line,
-        );
+        let spacing = Self::lower_paragraph_spacing(spacing);
         let (
             snap_to_grid,
             line_numbering,
@@ -1447,6 +1491,28 @@ impl CoreLower {
         Metadata::new(title, authors, language, origin)
     }
 
+    fn lower_paragraph_spacing(spacing: core::ParagraphSpacing) -> ParagraphSpacing {
+        let (before, before_lines, after, after_lines, line) = spacing.into_parts();
+        let line = line.map(|line| match line {
+            core::LineSpacing::Multiple {
+                numerator,
+                denominator,
+            } => LineSpacing::Multiple {
+                numerator,
+                denominator,
+            },
+            core::LineSpacing::Exact(length) => LineSpacing::Exact(Self::lower_length(length)),
+            core::LineSpacing::AtLeast(length) => LineSpacing::AtLeast(Self::lower_length(length)),
+        });
+        ParagraphSpacing::from_validated(
+            before.map(Self::lower_length),
+            before_lines.map(|value| LineUnitSpacing::from_validated(value.value())),
+            after.map(Self::lower_length),
+            after_lines.map(|value| LineUnitSpacing::from_validated(value.value())),
+            line,
+        )
+    }
+
     fn lower_settings(settings: core::DocumentSettings) -> DocumentSettings {
         let (
             punctuation_compression,
@@ -1455,6 +1521,7 @@ impl CoreLower {
             default_tab_stop,
             latin_language,
             east_asia_language,
+            math,
             origin,
         ) = settings.into_parts();
         let punctuation_compression = punctuation_compression.map(|value| match value {
@@ -1469,6 +1536,19 @@ impl CoreLower {
             let (text, provenance, tag_origin) = language.into_value().into_parts();
             LanguageTag::from_validated(text, provenance, tag_origin)
         };
+        let math = math.map(|m| MathSettings {
+            font: m.font.map(Self::lower_text_fragment),
+            break_binary: m.break_binary,
+            break_binary_sub: m.break_binary_sub,
+            small_frac: m.small_frac,
+            display_defaults: m.display_defaults,
+            left_margin: m.left_margin.map(Self::lower_length),
+            right_margin: m.right_margin.map(Self::lower_length),
+            default_alignment: m.default_alignment,
+            wrap_indent: m.wrap_indent.map(Self::lower_length),
+            integral_limits: m.integral_limits,
+            nary_limits: m.nary_limits,
+        });
         DocumentSettings::new(
             punctuation_compression,
             punctuation_kerning,
@@ -1476,6 +1556,7 @@ impl CoreLower {
             default_tab_stop,
             latin_language.map(lower_language),
             east_asia_language.map(lower_language),
+            math,
             origin,
         )
     }
@@ -1888,14 +1969,33 @@ impl CoreLower {
                     let kind = match kind {
                         core::InlineFieldKind::PageNumber => InlineFieldKind::PageNumber,
                         core::InlineFieldKind::PageCount => InlineFieldKind::PageCount,
-                        core::InlineFieldKind::Reference(name) => {
+                        core::InlineFieldKind::Reference {
+                            target: name,
+                            mode,
+                            suppress_non_delimiters,
+                            hyperlink,
+                            cached_result,
+                        } => {
                             let (name, name_origin) = name.into_parts();
                             let Some(id) = symbols.resolve_bookmark(&name) else {
                                 diagnostics
                                     .push(Diagnostic::undefined_bookmark(&name, name_origin));
                                 continue;
                             };
-                            InlineFieldKind::Reference(id)
+                            InlineFieldKind::Reference {
+                                target: id,
+                                mode: match mode {
+                                    core::ReferenceMode::Text => ReferenceMode::Text,
+                                    core::ReferenceMode::Number => ReferenceMode::Number,
+                                    core::ReferenceMode::NumberNoContext => {
+                                        ReferenceMode::NumberNoContext
+                                    }
+                                    core::ReferenceMode::NumberFull => ReferenceMode::NumberFull,
+                                },
+                                suppress_non_delimiters,
+                                hyperlink,
+                                cached_result,
+                            }
                         }
                         core::InlineFieldKind::PageReference(name) => {
                             let (name, name_origin) = name.into_parts();
@@ -1920,6 +2020,32 @@ impl CoreLower {
                                 }
                             },
                             include_number,
+                        },
+                        core::InlineFieldKind::StyleReferenceChapter {
+                            level,
+                            cached_result,
+                        } => InlineFieldKind::StyleReferenceChapter {
+                            level,
+                            cached_result,
+                        },
+                        core::InlineFieldKind::Seq {
+                            identifier,
+                            format,
+                            reset_at_heading,
+                            restart,
+                            cached_result,
+                        } => InlineFieldKind::Seq {
+                            identifier,
+                            format: match format {
+                                core::SeqNumberFormat::Arabic => SeqNumberFormat::Arabic,
+                                core::SeqNumberFormat::UpperRoman => SeqNumberFormat::UpperRoman,
+                                core::SeqNumberFormat::LowerRoman => SeqNumberFormat::LowerRoman,
+                                core::SeqNumberFormat::UpperLetter => SeqNumberFormat::UpperLetter,
+                                core::SeqNumberFormat::LowerLetter => SeqNumberFormat::LowerLetter,
+                            },
+                            reset_at_heading,
+                            restart,
+                            cached_result,
                         },
                     };
                     Inline::Field(InlineFieldIntent::new(kind, origin))
@@ -1998,6 +2124,19 @@ impl CoreLower {
                         TextFragment::new(text, provenance, text_origin),
                         image_origin,
                     ))
+                }
+                core::Inline::Math(math) => {
+                    let (expression, display, font_size, color, math_origin) = math.into_parts();
+                    Inline::Math(InlineMath::new(
+                        expression,
+                        display,
+                        font_size.map(|s| FontSize::from_validated(s.half_points())),
+                        color.map(|c| RgbColor::from_validated(c.value())),
+                        math_origin,
+                    ))
+                }
+                core::Inline::Cite(_) => {
+                    unreachable!("citations are resolved before HIR lowering")
                 }
             };
             items.push(inline);

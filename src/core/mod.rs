@@ -1,3 +1,4 @@
+mod academic;
 mod bookmark;
 mod comment;
 mod content_control;
@@ -16,7 +17,12 @@ mod table;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use bookmark::{Bookmark, BookmarkCatalog, BookmarkName};
+pub(crate) use academic::{
+    AcademicResolver, AutoMathNumber, BibliographyBlock, BibliographyNumbering,
+    BibliographySettings, CaptionBlock, CaptionKind, CaptionKindConfig, CaptionSettings,
+    CiteInline,
+};
+pub(crate) use bookmark::{Bookmark, BookmarkCatalog, BookmarkName, CoreBookmarkId};
 pub(crate) use comment::{Comment, CommentAuthor, CommentCatalog, CommentRange};
 pub(crate) use content_control::{
     BlockContentControl, ChoiceItem, ContentControlAppearance, ContentControlKind,
@@ -28,20 +34,23 @@ pub(crate) use document::{
     Block, BlockBreakKind, ColumnCount, ColumnLayout, Document, DocumentGrid, DocumentGridType,
     DocumentParts, Heading, Image, ImageAlignment, ImageSizeSpec, Length, LengthUnit,
     LineNumberCountBy, LineNumberRestart, LineNumberStart, LineNumbering, ListBlock, ListConfig,
-    ListEntry, ListItem, ListItemBody, ListKind, ListStart, OutlineLevel, PageMargins,
-    PageNumberFormat, PageNumberStart, PageNumbering, PageOrientation, PageSetup, PageSetupParts,
-    PageSize, PageSizePreset, Paragraph, Section, SectionBreakType, SectionFormat, SignedLength,
-    Textbox, TextboxBorder, TextboxFill, TextboxHorizontalRelativeTo, TextboxMargins,
+    ListEntry, ListItem, ListItemBody, ListKind, ListStart, MathBlock, MathNumber, OutlineLevel,
+    PageMargins, PageNumberFormat, PageNumberStart, PageNumbering, PageOrientation, PageSetup,
+    PageSetupParts, PageSize, PageSizePreset, Paragraph, Section, SectionBreakType, SectionFormat,
+    SignedLength, Textbox, TextboxBorder, TextboxFill, TextboxHorizontalRelativeTo, TextboxMargins,
     TextboxTextDirection, TextboxVerticalAlignment, TextboxVerticalRelativeTo, TextboxWrap,
 };
 pub(crate) use field::{
-    InlineFieldIntent, InlineFieldKind, StyleRefTarget, TableOfContentsIntent, TocLevelRange,
+    InlineFieldIntent, InlineFieldKind, ReferenceMode, SeqNumberFormat, StyleRefTarget,
+    TableOfContentsIntent, TocLevelRange, TocTarget,
 };
 pub(crate) use inline::{
-    BreakClear, Hyperlink, Inline, InlineBreakKind, InlineImage, InlineSequence, InlineSymbol,
-    LinkTarget, TextFragment,
+    BreakClear, Hyperlink, Inline, InlineBreakKind, InlineImage, InlineMath, InlineSequence,
+    InlineSymbol, LinkTarget, TextFragment,
 };
-pub(crate) use metadata::{DocumentSettings, LanguageTag, Metadata, PunctuationCompression};
+pub(crate) use metadata::{
+    DocumentSettings, LanguageTag, MathSettings, Metadata, PunctuationCompression,
+};
 pub(crate) use note::{Note, NoteCatalog, NoteKind, NoteReference};
 pub(crate) use numbering::{
     NumberingAlignment, NumberingCatalog, NumberingDefinition, NumberingFormat, NumberingId,
@@ -62,10 +71,12 @@ pub(crate) use style::{
     CharacterStyleId, CharacterStyleProperties, ColorIntent, EmphasisMark, FitWidth,
     FontFamilyIntent, FontFamilyPlan, FontProperties, FontScalePercent, FontSize, HighlightColor,
     Kerning, ParagraphAlignment, ParagraphStyle, ParagraphStyleBase, ParagraphStyleId,
-    ParagraphStyleProperties, RgbColor, StyleCatalog, Theme, UnderlineColor, UnderlineStyle,
+    ParagraphStyleProperties, RgbColor, StyleCatalog, TableStyleId, Theme, UnderlineColor,
+    UnderlineStyle,
 };
 pub(crate) use table::{
     Table, TableAlignment, TableBorders, TableCell, TableCellBorders, TableCellFormat,
     TableCellMargins, TableCellVerticalAlignment, TableDirection, TableFormat, TableLayout,
-    TableRow, TableRowFormat, TableRowHeight, TableWidth,
+    TableRow, TableRowFormat, TableRowHeight, TableSectionStyle, TableStyleDefinition, TableWidth,
+    TableZebraStyle,
 };

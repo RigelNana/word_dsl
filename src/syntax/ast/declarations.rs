@@ -1,6 +1,152 @@
 use super::*;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct Import {
+    syntax: SyntaxNode,
+}
+
+impl Import {
+    pub(crate) fn cast(syntax: SyntaxNode) -> Option<Self> {
+        (syntax.kind() == SyntaxKind::Import).then_some(Self { syntax })
+    }
+
+    pub(crate) fn path_token(&self) -> Option<SyntaxToken> {
+        self.syntax
+            .children_with_tokens()
+            .filter_map(|element| element.into_token())
+            .find(|token| token.kind() == SyntaxKind::StringLiteral)
+    }
+
+    pub(crate) fn alias_token(&self) -> Option<SyntaxToken> {
+        self.syntax
+            .children_with_tokens()
+            .filter_map(|element| element.into_token())
+            .skip_while(|token| token.kind() != SyntaxKind::StringLiteral)
+            .filter(|token| token.kind() == SyntaxKind::Identifier)
+            .nth(1)
+    }
+
+    pub(crate) fn origin(&self) -> SourceSpan {
+        SourceSpan::from_range(self.syntax.text_range())
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct Preset {
+    syntax: SyntaxNode,
+}
+
+impl Preset {
+    pub(crate) fn cast(syntax: SyntaxNode) -> Option<Self> {
+        (syntax.kind() == SyntaxKind::Preset).then_some(Self { syntax })
+    }
+
+    pub(crate) fn name(&self) -> Option<SyntaxToken> {
+        self.syntax
+            .children_with_tokens()
+            .filter_map(|element| element.into_token())
+            .take_while(|token| token.kind() != SyntaxKind::Colon)
+            .filter(|token| token.kind() == SyntaxKind::Identifier)
+            .nth(1)
+    }
+
+    pub(crate) fn kind_token(&self) -> Option<SyntaxToken> {
+        self.syntax
+            .children_with_tokens()
+            .filter_map(|element| element.into_token())
+            .skip_while(|token| token.kind() != SyntaxKind::Colon)
+            .skip(1)
+            .find(|token| token.kind() == SyntaxKind::Identifier)
+    }
+
+    pub(crate) fn properties(&self) -> impl Iterator<Item = PresetProperty> + '_ {
+        self.syntax.children().filter_map(PresetProperty::cast)
+    }
+
+    pub(crate) fn origin(&self) -> SourceSpan {
+        SourceSpan::from_range(self.syntax.text_range())
+    }
+}
+
+pub(crate) struct PresetProperty {
+    syntax: SyntaxNode,
+}
+
+impl PresetProperty {
+    pub(crate) fn cast(syntax: SyntaxNode) -> Option<Self> {
+        (syntax.kind() == SyntaxKind::PresetProperty).then_some(Self { syntax })
+    }
+
+    pub(crate) fn name(&self) -> Option<SyntaxToken> {
+        self.syntax
+            .children_with_tokens()
+            .filter_map(|element| element.into_token())
+            .find(|token| token.kind() == SyntaxKind::Identifier)
+    }
+
+    pub(crate) fn value(&self) -> Option<Expression> {
+        self.syntax.children().find_map(Expression::cast)
+    }
+
+    pub(crate) fn origin(&self) -> SourceSpan {
+        SourceSpan::from_range(self.syntax.text_range())
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct BibliographyDecl {
+    syntax: SyntaxNode,
+}
+
+impl BibliographyDecl {
+    pub(crate) fn cast(syntax: SyntaxNode) -> Option<Self> {
+        (syntax.kind() == SyntaxKind::Bibliography).then_some(Self { syntax })
+    }
+
+    pub(crate) fn path_token(&self) -> Option<SyntaxToken> {
+        self.syntax
+            .children_with_tokens()
+            .filter_map(|element| element.into_token())
+            .find(|token| token.kind() == SyntaxKind::StringLiteral)
+    }
+
+    pub(crate) fn properties(&self) -> impl Iterator<Item = BibliographyProperty> + '_ {
+        self.syntax
+            .children()
+            .filter_map(BibliographyProperty::cast)
+    }
+
+    pub(crate) fn origin(&self) -> SourceSpan {
+        SourceSpan::from_range(self.syntax.text_range())
+    }
+}
+
+pub(crate) struct BibliographyProperty {
+    syntax: SyntaxNode,
+}
+
+impl BibliographyProperty {
+    pub(crate) fn cast(syntax: SyntaxNode) -> Option<Self> {
+        (syntax.kind() == SyntaxKind::BibliographyProperty).then_some(Self { syntax })
+    }
+
+    pub(crate) fn name(&self) -> Option<SyntaxToken> {
+        self.syntax
+            .children_with_tokens()
+            .filter_map(|element| element.into_token())
+            .find(|token| token.kind() == SyntaxKind::Identifier)
+    }
+
+    pub(crate) fn value(&self) -> Option<Expression> {
+        self.syntax.children().find_map(Expression::cast)
+    }
+
+    pub(crate) fn origin(&self) -> SourceSpan {
+        SourceSpan::from_range(self.syntax.text_range())
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct Metadata {
     syntax: SyntaxNode,
 }
@@ -382,10 +528,26 @@ impl ParamType {
     }
 
     pub(crate) fn name(&self) -> Option<SyntaxToken> {
+        if self.qualified_name().is_some() {
+            return None;
+        }
         self.syntax
             .children_with_tokens()
             .filter_map(|element| element.into_token())
             .find(|token| token.kind() == SyntaxKind::Identifier)
+    }
+
+    pub(crate) fn qualified_name(&self) -> Option<Vec<SyntaxToken>> {
+        let node = self
+            .syntax
+            .children()
+            .find(|child| child.kind() == SyntaxKind::QualifiedNameExpression)?;
+        let parts: Vec<_> = node
+            .children_with_tokens()
+            .filter_map(|element| element.into_token())
+            .filter(|token| token.kind() == SyntaxKind::Identifier)
+            .collect();
+        (!parts.is_empty()).then_some(parts)
     }
 
     pub(crate) fn item_type(&self) -> Option<Self> {

@@ -8,6 +8,7 @@ impl Diagnostic {
             code: DiagnosticCode::MissingTableArgument,
             message: format!("table requires `{name}`"),
             primary_span,
+            file: None,
         }
     }
 
@@ -16,6 +17,7 @@ impl Diagnostic {
             code: DiagnosticCode::DuplicateTableArgument,
             message: format!("table argument `{name}` may appear only once"),
             primary_span,
+            file: None,
         }
     }
 
@@ -24,6 +26,7 @@ impl Diagnostic {
             code: DiagnosticCode::UnsupportedTableArgument,
             message: format!("table argument `{name}` is not supported"),
             primary_span,
+            file: None,
         }
     }
 
@@ -36,6 +39,7 @@ impl Diagnostic {
             code: DiagnosticCode::InvalidTableArgument,
             message: format!("table argument `{name}` must be {expected}"),
             primary_span,
+            file: None,
         }
     }
 
@@ -50,6 +54,7 @@ impl Diagnostic {
                 "table width `{name}` must be `.auto`, a positive absolute `pt`, `mm`, `cm`, or `in` length, or a percentage from 0% through 100%, found `{found}`"
             ),
             primary_span,
+            file: None,
         }
     }
 
@@ -58,6 +63,7 @@ impl Diagnostic {
             code: DiagnosticCode::InvalidTableWidth,
             message: format!("table width configuration is invalid: {reason}"),
             primary_span,
+            file: None,
         }
     }
 
@@ -66,6 +72,7 @@ impl Diagnostic {
             code: DiagnosticCode::EmptyTableColumns,
             message: "table `columns` must contain at least one width".to_owned(),
             primary_span,
+            file: None,
         }
     }
 
@@ -81,6 +88,7 @@ impl Diagnostic {
                 "table {row_kind} must contain exactly {expected} cells, found {found}"
             ),
             primary_span,
+            file: None,
         }
     }
 
@@ -89,6 +97,7 @@ impl Diagnostic {
             code: DiagnosticCode::DuplicateTableCellField,
             message: format!("table cell field `{name}` may appear only once"),
             primary_span,
+            file: None,
         }
     }
 
@@ -97,6 +106,7 @@ impl Diagnostic {
             code: DiagnosticCode::InvalidTableSpan,
             message: format!("table cell span is invalid: {reason}"),
             primary_span,
+            file: None,
         }
     }
 }

@@ -56,6 +56,10 @@ impl Note {
         }
     }
 
+    pub(crate) fn blocks_mut(&mut self) -> &mut Vec<Block> {
+        &mut self.blocks
+    }
+
     pub(crate) fn into_parts(self) -> (NoteKind, Vec<Block>, SourceSpan) {
         (self.kind, self.blocks, self.origin)
     }
@@ -74,6 +78,10 @@ impl NoteCatalog {
         let id = CoreNoteId::from_index(self.notes.len());
         self.notes.push(note);
         id
+    }
+
+    pub(crate) fn notes_mut(&mut self) -> &mut [Note] {
+        &mut self.notes
     }
 
     pub(crate) fn into_notes(self) -> Vec<Note> {

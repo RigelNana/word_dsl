@@ -85,6 +85,14 @@ pub(crate) struct RangeEvent {
 }
 
 impl RangeEvent {
+    pub(crate) const fn new(run_boundary: usize, kind: RangeEventKind, origin: SourceSpan) -> Self {
+        Self {
+            run_boundary,
+            kind,
+            origin,
+        }
+    }
+
     pub(crate) const fn bookmark_start(
         run_boundary: usize,
         bookmark: MirBookmarkId,

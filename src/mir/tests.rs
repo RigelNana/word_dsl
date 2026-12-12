@@ -309,7 +309,8 @@ fn typed_fields_lower_without_fabricated_cached_results() {
             | super::RunContent::Break(_)
             | super::RunContent::Tab
             | super::RunContent::Symbol(_)
-            | super::RunContent::Drawing(_) => None,
+            | super::RunContent::Drawing(_)
+            | super::RunContent::Math(_) => None,
         })
         .collect();
     assert_eq!(inline_fields.len(), 2);

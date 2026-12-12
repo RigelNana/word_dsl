@@ -1,24 +1,35 @@
 use super::*;
 
-impl SurfaceDesugar {
+impl SurfaceDesugar<'_> {
     pub(super) fn lower_metadata(
-        declarations: Vec<syntax::Metadata>,
+        graph: Option<&ModuleGraph>,
+        declarations: Vec<(ModuleId, syntax::Metadata)>,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Option<Metadata> {
-        let mut declarations = declarations.into_iter();
-        let metadata = declarations.next().and_then(|declaration| {
-            match Self::lower_metadata_declaration(declaration) {
-                Ok(metadata) => Some(metadata),
-                Err(mut metadata_diagnostics) => {
-                    diagnostics.append(&mut metadata_diagnostics);
-                    None
+        let mut per_module = IndexMap::<ModuleId, Vec<syntax::Metadata>>::new();
+        for (module_id, declaration) in declarations {
+            per_module.entry(module_id).or_default().push(declaration);
+        }
+        let mut candidates = Vec::new();
+        for (module_id, module_decls) in per_module {
+            let mut iter = module_decls.into_iter();
+            if let Some(declaration) = iter.next() {
+                let origin = declaration.origin().with_file_id(module_id.raw());
+                match Self::lower_metadata_declaration(declaration) {
+                    Ok(metadata) => candidates.push((module_id, metadata, origin)),
+                    Err(mut metadata_diagnostics) => {
+                        ModuleGraph::stamp_diagnostics(&mut metadata_diagnostics, 0, module_id);
+                        diagnostics.append(&mut metadata_diagnostics);
+                    }
                 }
             }
-        });
-        for duplicate in declarations {
-            diagnostics.push(Diagnostic::duplicate_metadata(duplicate.origin()));
+            for duplicate in iter {
+                diagnostics.push(Diagnostic::duplicate_metadata(
+                    duplicate.origin().with_file_id(module_id.raw()),
+                ));
+            }
         }
-        metadata
+        Self::resolve_singleton(graph, "metadata", candidates, diagnostics)
     }
     pub(super) fn lower_metadata_declaration(
         declaration: syntax::Metadata,

@@ -1,8 +1,9 @@
+use crate::math::{MathAlignment, MathExpr};
 use crate::source::{SourceSpan, TextProvenance};
 
 use super::{
     InlineDrawing, NoteReference, PropertyText, WordCharacterStyleId, WordCharacterStyleProperties,
-    WordFieldPlan,
+    WordColor, WordFieldPlan, WordFontSize,
 };
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -89,6 +90,55 @@ impl WordSymbol {
     }
 }
 
+pub(crate) struct MirMath {
+    expression: MathExpr,
+    display: bool,
+    is_para: bool,
+    alignment: MathAlignment,
+    font_size: Option<WordFontSize>,
+    color: Option<WordColor>,
+}
+
+impl MirMath {
+    pub(crate) const fn new(
+        expression: MathExpr,
+        display: bool,
+        is_para: bool,
+        alignment: MathAlignment,
+        font_size: Option<WordFontSize>,
+        color: Option<WordColor>,
+    ) -> Self {
+        Self {
+            expression,
+            display,
+            is_para,
+            alignment,
+            font_size,
+            color,
+        }
+    }
+
+    pub(crate) fn into_parts(
+        self,
+    ) -> (
+        MathExpr,
+        bool,
+        bool,
+        MathAlignment,
+        Option<WordFontSize>,
+        Option<WordColor>,
+    ) {
+        (
+            self.expression,
+            self.display,
+            self.is_para,
+            self.alignment,
+            self.font_size,
+            self.color,
+        )
+    }
+}
+
 pub(crate) enum RunContent {
     Text {
         text: String,
@@ -100,6 +150,7 @@ pub(crate) enum RunContent {
     Tab,
     Symbol(WordSymbol),
     Drawing(InlineDrawing),
+    Math(MirMath),
 }
 
 pub(crate) struct Run {
@@ -185,6 +236,18 @@ impl Run {
     ) -> Self {
         Self {
             content: RunContent::Drawing(drawing),
+            properties,
+            origin,
+        }
+    }
+
+    pub(crate) const fn math(
+        math: MirMath,
+        properties: RunProperties,
+        origin: Option<SourceSpan>,
+    ) -> Self {
+        Self {
+            content: RunContent::Math(math),
             properties,
             origin,
         }

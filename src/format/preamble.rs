@@ -68,6 +68,8 @@ impl FormatWriter {
                 | SyntaxKind::Settings
                 | SyntaxKind::Theme
                 | SyntaxKind::Style
+                | SyntaxKind::Preset
+                | SyntaxKind::Bibliography
                 | SyntaxKind::DataStore
                 | SyntaxKind::Numbering
                 | SyntaxKind::Params
@@ -81,6 +83,47 @@ impl FormatWriter {
             return;
         }
         match node.kind() {
+            SyntaxKind::Import => {
+                self.push_indent(indent);
+                self.push("import ");
+                if let Some(path) = Self::first_token_of_kind(node, SyntaxKind::StringLiteral) {
+                    self.push(path.text());
+                }
+                self.push(" as ");
+                if let Some(alias) = node
+                    .children_with_tokens()
+                    .filter_map(NodeOrToken::into_token)
+                    .skip_while(|token| token.kind() != SyntaxKind::StringLiteral)
+                    .filter(|token| token.kind() == SyntaxKind::Identifier)
+                    .nth(1)
+                {
+                    self.push(alias.text());
+                }
+            }
+            SyntaxKind::Preset => {
+                self.push_indent(indent);
+                self.push("preset ");
+                if let Some(name) = Self::nth_token_of_kind(node, SyntaxKind::Identifier, 1) {
+                    self.push(name.text());
+                }
+                self.push(": ");
+                if let Some(kind) =
+                    Self::token_after_kind(node, SyntaxKind::Colon, SyntaxKind::Identifier)
+                {
+                    self.push(kind.text());
+                }
+                self.push(" ");
+                self.format_property_block(node, indent);
+            }
+            SyntaxKind::Bibliography => {
+                self.push_indent(indent);
+                self.push("bibliography ");
+                if let Some(path) = Self::first_token_of_kind(node, SyntaxKind::StringLiteral) {
+                    self.push(path.text());
+                } else {
+                    self.format_property_block(node, indent);
+                }
+            }
             SyntaxKind::Metadata => {
                 self.push_indent(indent);
                 self.push("metadata ");
@@ -158,6 +201,8 @@ impl FormatWriter {
                     | SyntaxKind::SettingsProperty
                     | SyntaxKind::ThemeProperty
                     | SyntaxKind::StyleProperty
+                    | SyntaxKind::PresetProperty
+                    | SyntaxKind::BibliographyProperty
                     | SyntaxKind::DataStoreProperty
                     | SyntaxKind::NumberingProperty
             ),
@@ -200,6 +245,8 @@ impl FormatWriter {
                             | SyntaxKind::SettingsProperty
                             | SyntaxKind::ThemeProperty
                             | SyntaxKind::StyleProperty
+                            | SyntaxKind::PresetProperty
+                            | SyntaxKind::BibliographyProperty
                             | SyntaxKind::DataStoreProperty
                             | SyntaxKind::NumberingProperty
                     ) =>
@@ -517,6 +564,12 @@ impl FormatWriter {
                 self.push_indent(indent);
                 self.push("}");
             }
+            return;
+        }
+        if let Some(qualified) =
+            Self::first_child_of_kind(node, SyntaxKind::QualifiedNameExpression)
+        {
+            self.format_qualified_name(&qualified);
             return;
         }
         if let Some(name) = Self::first_token_of_kind(node, SyntaxKind::Identifier) {

@@ -1,11 +1,31 @@
 use indexmap::{IndexMap, IndexSet};
 
 use crate::diagnostic::Diagnostic;
+use crate::module::{ModuleGraph, ModuleId};
 use crate::source::SourceSpan;
 use crate::syntax;
 
 use super::input::EnumValue;
 use super::{InputType, InputValue};
+
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+pub(super) struct EnumKey {
+    pub(super) module: ModuleId,
+    pub(super) name: String,
+}
+
+impl EnumKey {
+    pub(super) fn new(module: ModuleId, name: impl Into<String>) -> Self {
+        Self {
+            module,
+            name: name.into(),
+        }
+    }
+
+    pub(super) fn display_name(&self) -> &str {
+        &self.name
+    }
+}
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct EnumType {
@@ -26,49 +46,80 @@ impl EnumType {
 /// Nominal type seam shared by schema validation, expression typing, and match planning.
 #[derive(Clone, Debug, Default)]
 pub(super) struct TypeCatalog {
-    enums: IndexMap<String, EnumType>,
+    enums: IndexMap<EnumKey, EnumType>,
 }
 
 impl TypeCatalog {
-    pub(super) fn build(parse: &syntax::Parse, diagnostics: &mut Vec<Diagnostic>) -> Self {
+    pub(super) fn build_graph(graph: &ModuleGraph, diagnostics: &mut Vec<Diagnostic>) -> Self {
         let mut catalog = Self::default();
-        for declaration in parse.enums() {
-            let Some(name_token) = declaration.name() else {
-                diagnostics.push(Diagnostic::internal_invariant(
-                    "parsed enum declaration has no name",
-                    declaration.origin(),
-                ));
-                continue;
-            };
-            let name = name_token.text().to_owned();
-            if catalog.enums.contains_key(&name) {
-                diagnostics.push(Diagnostic::duplicate_enum(
-                    &name,
-                    SourceSpan::from_range(name_token.text_range()),
-                ));
-                continue;
-            }
-
-            let mut variants = IndexSet::new();
-            for variant in declaration.variants() {
-                let variant_name = variant.text().to_owned();
-                if !variants.insert(variant_name.clone()) {
-                    diagnostics.push(Diagnostic::duplicate_enum_variant(
-                        &name,
-                        &variant_name,
-                        SourceSpan::from_range(variant.text_range()),
+        for &module_id in graph.evaluation_order() {
+            let parse = graph.module(module_id).parse();
+            for declaration in parse.enums() {
+                let Some(name_token) = declaration.name() else {
+                    diagnostics.push(Diagnostic::internal_invariant(
+                        "parsed enum declaration has no name",
+                        declaration.origin().with_file_id(module_id.raw()),
                     ));
+                    continue;
+                };
+                let name = name_token.text().to_owned();
+                let key = EnumKey::new(module_id, name.clone());
+                if catalog.enums.contains_key(&key) {
+                    diagnostics.push(Diagnostic::duplicate_enum(
+                        &name,
+                        SourceSpan::from_range(name_token.text_range())
+                            .with_file_id(module_id.raw()),
+                    ));
+                    continue;
                 }
+
+                let mut variants = IndexSet::new();
+                for variant in declaration.variants() {
+                    let variant_name = variant.text().to_owned();
+                    if !variants.insert(variant_name.clone()) {
+                        diagnostics.push(Diagnostic::duplicate_enum_variant(
+                            &name,
+                            &variant_name,
+                            SourceSpan::from_range(variant.text_range())
+                                .with_file_id(module_id.raw()),
+                        ));
+                    }
+                }
+                catalog.enums.insert(key, EnumType { name, variants });
             }
-            catalog
-                .enums
-                .insert(name.clone(), EnumType { name, variants });
         }
         catalog
     }
 
-    pub(super) fn enum_type(&self, name: &str) -> Option<&EnumType> {
-        self.enums.get(name)
+    pub(super) fn enum_type(&self, key: &EnumKey) -> Option<&EnumType> {
+        self.enums.get(key)
+    }
+
+    pub(super) fn resolve_local_enum(
+        &self,
+        scope: &[ModuleId],
+        name: &str,
+    ) -> Option<(EnumKey, &EnumType)> {
+        for &module_id in scope {
+            let key = EnumKey::new(module_id, name);
+            if let Some(enum_type) = self.enums.get(&key) {
+                return Some((key, enum_type));
+            }
+        }
+        None
+    }
+
+    pub(super) fn resolve_qualified_enum(
+        &self,
+        scope: &[ModuleId],
+        graph: &ModuleGraph,
+        alias: &str,
+        name: &str,
+    ) -> Option<(EnumKey, &EnumType)> {
+        let target_module = graph.resolve_alias_in_scope(scope, alias)?;
+        let key = EnumKey::new(target_module, name);
+        let enum_type = self.enums.get(&key)?;
+        Some((key, enum_type))
     }
 
     pub(super) fn placeholder_value(&self, kind: &InputType) -> Option<InputValue> {
@@ -79,10 +130,10 @@ impl TypeCatalog {
             InputType::Decimal => Some(InputValue::Decimal(
                 super::DecimalValue::new(1, 0).expect("1 is a valid decimal"),
             )),
-            InputType::Enum(name) => self
-                .enum_type(name)
+            InputType::Enum(key) => self
+                .enum_type(key)
                 .and_then(|enum_type| enum_type.variants().next())
-                .map(|variant| InputValue::Enum(EnumValue::new(name.clone(), variant.to_owned()))),
+                .map(|variant| InputValue::Enum(EnumValue::new(key, variant.to_owned()))),
             InputType::Option(_) => Some(InputValue::Option(None)),
             InputType::List(_) => Some(InputValue::List(Vec::new())),
             InputType::Record(fields) => {
@@ -98,15 +149,19 @@ impl TypeCatalog {
 
     pub(super) fn resolve_type(
         &self,
+        scope: &[ModuleId],
+        graph: &ModuleGraph,
         syntax: &syntax::ParamType,
         parameter: &str,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Option<InputType> {
+        let file_id = scope.first().copied().unwrap_or(ModuleId::ROOT).raw();
         if syntax.is_record() {
             let mut fields = IndexMap::new();
             for (name, field_type) in syntax.fields() {
                 let name_text = name.text().to_owned();
-                let Some(field_type) = self.resolve_type(&field_type, parameter, diagnostics)
+                let Some(field_type) =
+                    self.resolve_type(scope, graph, &field_type, parameter, diagnostics)
                 else {
                     continue;
                 };
@@ -114,11 +169,38 @@ impl TypeCatalog {
                     diagnostics.push(Diagnostic::invalid_parameter(
                         parameter,
                         &format!("a record type with unique field `{name_text}`"),
-                        SourceSpan::from_range(name.text_range()),
+                        SourceSpan::from_range(name.text_range()).with_file_id(file_id),
                     ));
                 }
             }
             return Some(InputType::Record(fields));
+        }
+
+        if let Some(parts) = syntax.qualified_name() {
+            let origin = syntax.origin().with_file_id(file_id);
+            if parts.len() == 2 {
+                let alias = parts[0].text();
+                let enum_name = parts[1].text();
+                let Some(target_mod) = graph.resolve_alias_in_scope(scope, alias) else {
+                    diagnostics.push(Diagnostic::unknown_import_alias(
+                        alias,
+                        SourceSpan::from_range(parts[0].text_range()).with_file_id(file_id),
+                    ));
+                    return None;
+                };
+                let key = EnumKey::new(target_mod, enum_name);
+                if self.enums.contains_key(&key) {
+                    return Some(InputType::Enum(key));
+                }
+                diagnostics.push(Diagnostic::unknown_type(
+                    &format!("{alias}.{enum_name}"),
+                    origin,
+                ));
+                return None;
+            }
+            let joined: Vec<&str> = parts.iter().map(|t| t.text()).collect();
+            diagnostics.push(Diagnostic::unknown_type(&joined.join("."), origin));
+            return None;
         }
 
         let name = syntax.name()?;
@@ -129,32 +211,33 @@ impl TypeCatalog {
             "decimal" => Some(InputType::Decimal),
             "list" => syntax
                 .item_type()
-                .and_then(|item| self.resolve_type(&item, parameter, diagnostics))
+                .and_then(|item| self.resolve_type(scope, graph, &item, parameter, diagnostics))
                 .map(|item| InputType::List(Box::new(item))),
             "option" => {
-                let item = syntax
-                    .item_type()
-                    .and_then(|item| self.resolve_type(&item, parameter, diagnostics))?;
+                let item = syntax.item_type().and_then(|item| {
+                    self.resolve_type(scope, graph, &item, parameter, diagnostics)
+                })?;
                 if matches!(item, InputType::Option(_)) {
                     diagnostics.push(Diagnostic::invalid_parameter(
                         parameter,
                         "a non-nested option<T>",
-                        syntax.origin(),
+                        syntax.origin().with_file_id(file_id),
                     ));
                     None
                 } else {
                     Some(InputType::Option(Box::new(item)))
                 }
             }
-            nominal if self.enums.contains_key(nominal) => {
-                Some(InputType::Enum(nominal.to_owned()))
-            }
-            unknown => {
-                diagnostics.push(Diagnostic::unknown_type(
-                    unknown,
-                    SourceSpan::from_range(name.text_range()),
-                ));
-                None
+            nominal => {
+                if let Some((key, _)) = self.resolve_local_enum(scope, nominal) {
+                    Some(InputType::Enum(key))
+                } else {
+                    diagnostics.push(Diagnostic::unknown_type(
+                        nominal,
+                        SourceSpan::from_range(name.text_range()).with_file_id(file_id),
+                    ));
+                    None
+                }
             }
         }
     }
@@ -170,7 +253,7 @@ impl TypeCatalog {
             | (InputType::Int, InputValue::Int(_))
             | (InputType::Decimal, InputValue::Decimal(_)) => Some(value.clone()),
             (InputType::Enum(expected), InputValue::Enum(found))
-                if found.type_name() == expected
+                if &found.key() == expected
                     && self
                         .enum_type(expected)
                         .is_some_and(|kind| kind.contains(found.variant())) =>
@@ -226,21 +309,24 @@ impl TypeCatalog {
             | (InputType::Bool, InputValue::Bool(_))
             | (InputType::Int, InputValue::Int(_))
             | (InputType::Decimal, InputValue::Decimal(_)) => Some(value.clone()),
-            (InputType::Enum(enum_name), InputValue::String(variant)) => {
+            (InputType::Enum(enum_key), InputValue::String(variant)) => {
                 let enum_type = self
-                    .enum_type(enum_name)
+                    .enum_type(enum_key)
                     .expect("resolved enum type must remain in its catalog");
                 if enum_type.contains(variant) {
-                    Some(InputValue::Enum(EnumValue::new(enum_name, variant)))
+                    Some(InputValue::Enum(EnumValue::new(enum_key, variant)))
                 } else {
                     diagnostics.push(Diagnostic::invalid_enum_value(
-                        path, enum_name, variant, origin,
+                        path,
+                        enum_key.display_name(),
+                        variant,
+                        origin,
                     ));
                     None
                 }
             }
             (InputType::Enum(expected), InputValue::Enum(found))
-                if found.type_name() == expected
+                if &found.key() == expected
                     && self
                         .enum_type(expected)
                         .is_some_and(|kind| kind.contains(found.variant())) =>
@@ -324,7 +410,7 @@ impl InputType {
             InputValue::Bool(_) => Self::Bool,
             InputValue::Int(_) => Self::Int,
             InputValue::Decimal(_) => Self::Decimal,
-            InputValue::Enum(value) => Self::Enum(value.type_name().to_owned()),
+            InputValue::Enum(value) => Self::Enum(value.key()),
             InputValue::Option(None) => Self::Option(Box::new(Self::Unknown)),
             InputValue::Option(Some(value)) => Self::Option(Box::new(Self::from_value(value))),
             InputValue::List(items) => Self::List(Box::new(
@@ -345,7 +431,7 @@ impl InputType {
             Self::Bool => "bool".to_owned(),
             Self::Int => "int".to_owned(),
             Self::Decimal => "decimal".to_owned(),
-            Self::Enum(name) => name.clone(),
+            Self::Enum(key) => key.display_name().to_owned(),
             Self::Option(item) => format!("option<{}>", item.name()),
             Self::List(item) => format!("list<{}>", item.name()),
             Self::Record(fields) => {
@@ -372,7 +458,7 @@ impl InputType {
             | (Self::Int, InputValue::Int(_))
             | (Self::Decimal, InputValue::Decimal(_))
             | (Self::Unknown, _) => true,
-            (Self::Enum(expected), InputValue::Enum(found)) => found.type_name() == expected,
+            (Self::Enum(expected), InputValue::Enum(found)) => &found.key() == expected,
             (Self::Option(_), InputValue::Option(None)) => true,
             (Self::Option(item_type), InputValue::Option(Some(item))) => item_type.accepts(item),
             (Self::List(item_type), InputValue::List(items)) => {

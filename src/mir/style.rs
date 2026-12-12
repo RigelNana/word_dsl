@@ -23,17 +23,20 @@ pub(crate) struct WordStyleCatalog {
     theme: Option<WordTheme>,
     normal_style: Option<WordBuiltinParagraphStyleOverride>,
     heading_styles: [Option<WordBuiltinParagraphStyleOverride>; 9],
+    toc_styles: [Option<WordBuiltinParagraphStyleOverride>; 9],
     paragraph_styles: Vec<WordParagraphStyle>,
     character_styles: Vec<WordCharacterStyle>,
 }
 
 impl WordStyleCatalog {
+    #[allow(clippy::too_many_arguments)]
     pub(crate) const fn new(
         includes_headings: bool,
         heading_numbering: Option<HeadingNumberingBinding>,
         theme: Option<WordTheme>,
         normal_style: Option<WordBuiltinParagraphStyleOverride>,
         heading_styles: [Option<WordBuiltinParagraphStyleOverride>; 9],
+        toc_styles: [Option<WordBuiltinParagraphStyleOverride>; 9],
         paragraph_styles: Vec<WordParagraphStyle>,
         character_styles: Vec<WordCharacterStyle>,
     ) -> Self {
@@ -43,6 +46,7 @@ impl WordStyleCatalog {
             theme,
             normal_style,
             heading_styles,
+            toc_styles,
             paragraph_styles,
             character_styles,
         }
@@ -57,6 +61,7 @@ impl WordStyleCatalog {
         Option<WordTheme>,
         Option<WordBuiltinParagraphStyleOverride>,
         [Option<WordBuiltinParagraphStyleOverride>; 9],
+        [Option<WordBuiltinParagraphStyleOverride>; 9],
         Vec<WordParagraphStyle>,
         Vec<WordCharacterStyle>,
     ) {
@@ -66,6 +71,7 @@ impl WordStyleCatalog {
             self.theme,
             self.normal_style,
             self.heading_styles,
+            self.toc_styles,
             self.paragraph_styles,
             self.character_styles,
         )

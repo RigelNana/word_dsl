@@ -29,25 +29,29 @@ pub(crate) use document::{
     Block, BlockBreakKind, ColumnCount, ColumnLayout, Document, DocumentGrid, DocumentGridType,
     DocumentParts, Figure, ImageAlignment, ImageSizeSpec, Length, LengthUnit, LineNumberCountBy,
     LineNumberRestart, LineNumberStart, LineNumbering, ListBlock, ListConfig, ListEntry, ListItem,
-    ListItemBody, ListKind, ListStart, OutlineLevel, PageIntent, PageMargins, PageNumberFormat,
-    PageNumberStart, PageNumbering, PageOrientation, PageSetup, PageSetupParts, PageSize,
-    PageSizePreset, Paragraph, ParagraphRole, Section, SectionBreakType, SectionFormat,
-    SignedLength, Textbox, TextboxBorder, TextboxFill, TextboxHorizontalRelativeTo, TextboxMargins,
-    TextboxTextDirection, TextboxVerticalAlignment, TextboxVerticalRelativeTo, TextboxWrap,
+    ListItemBody, ListKind, ListStart, MathBlock, MathNumber, OutlineLevel, PageIntent,
+    PageMargins, PageNumberFormat, PageNumberStart, PageNumbering, PageOrientation, PageSetup,
+    PageSetupParts, PageSize, PageSizePreset, Paragraph, ParagraphRole, Section, SectionBreakType,
+    SectionFormat, SignedLength, Textbox, TextboxBorder, TextboxFill, TextboxHorizontalRelativeTo,
+    TextboxMargins, TextboxTextDirection, TextboxVerticalAlignment, TextboxVerticalRelativeTo,
+    TextboxWrap,
 };
 pub(crate) use field::{
-    InlineFieldIntent, InlineFieldKind, StyleRefTarget, TableOfContentsIntent, TocLevelRange,
+    InlineFieldIntent, InlineFieldKind, ReferenceMode, SeqNumberFormat, StyleRefTarget,
+    TableOfContentsIntent, TocLevelRange, TocTarget,
 };
 pub(crate) use flow::{
     Flow, FlowArena, HeaderFooterBinding, HeaderFooterKind, HeaderFooterSlot, HirFlowId, Region,
     RegionBinding, RegionCatalog,
 };
 pub(crate) use inline::{
-    BreakClear, Hyperlink, Inline, InlineBreakKind, InlineFigure, InlineSequence, InlineSymbol,
-    LinkTarget, TextFragment,
+    BreakClear, Hyperlink, Inline, InlineBreakKind, InlineFigure, InlineMath, InlineSequence,
+    InlineSymbol, LinkTarget, TextFragment,
 };
 pub(crate) use lower::CoreLower;
-pub(crate) use metadata::{DocumentSettings, LanguageTag, Metadata, PunctuationCompression};
+pub(crate) use metadata::{
+    DocumentSettings, LanguageTag, MathSettings, Metadata, PunctuationCompression,
+};
 pub(crate) use note::{HirNoteId, Note, NoteCatalog, NoteKind, NoteReference};
 pub(crate) use numbering::{
     HirListId, HirNumberingId, NumberingAlignment, NumberingCatalog, NumberingDefinition,

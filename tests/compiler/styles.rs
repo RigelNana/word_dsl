@@ -289,7 +289,7 @@ fn invalid_theme_and_style_declarations_report_stable_diagnostics_without_writin
             DiagnosticCode::DuplicateStyle,
         ),
         (
-            "---\nstyle body: table { font: { size: 12pt } }\n---\n@p [unsupported]\n",
+            "---\nstyle body: list { font: { size: 12pt } }\n---\n@p [unsupported]\n",
             DiagnosticCode::UnsupportedStyleKind,
         ),
         (

@@ -2,6 +2,7 @@ use indexmap::IndexMap;
 
 use crate::core::{Document, SurfaceDesugar};
 use crate::diagnostic::Diagnostic;
+use crate::module::{ModuleGraph, ModuleId};
 use crate::source::SourceSpan;
 use crate::syntax;
 
@@ -19,11 +20,11 @@ pub(crate) use expand::{
 };
 pub use input::{DecimalParseError, DecimalValue, InputJsonError, InputValue, InputValues};
 
-use eval::{EvalEnvironment, ExpressionEngine, expression_has_name_reference};
+use eval::{EvalEnvironment, ExpressionEngine};
 use expand::ExpansionPlanner;
 use input::MAX_COLLECTION_ITEMS;
 use match_plan::MatchPlanCatalog;
-use type_catalog::TypeCatalog;
+use type_catalog::{EnumKey, TypeCatalog};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 enum InputType {
@@ -31,7 +32,7 @@ enum InputType {
     Bool,
     Int,
     Decimal,
-    Enum(String),
+    Enum(EnumKey),
     Option(Box<InputType>),
     List(Box<InputType>),
     Record(IndexMap<String, InputType>),
@@ -47,23 +48,23 @@ struct ParamSpec {
 
 /// Pure front-end seam: host validation, binding, typing, evaluation, expansion plan, then Core.
 pub(crate) struct Frontend<'a> {
-    parse: &'a syntax::Parse,
+    graph: &'a ModuleGraph,
     inputs: &'a InputValues,
     synthesize_missing_inputs: bool,
 }
 
 impl<'a> Frontend<'a> {
-    pub(crate) const fn new(parse: &'a syntax::Parse, inputs: &'a InputValues) -> Self {
+    pub(crate) const fn new(graph: &'a ModuleGraph, inputs: &'a InputValues) -> Self {
         Self {
-            parse,
+            graph,
             inputs,
             synthesize_missing_inputs: false,
         }
     }
 
-    pub(crate) const fn for_editor(parse: &'a syntax::Parse, inputs: &'a InputValues) -> Self {
+    pub(crate) const fn for_editor(graph: &'a ModuleGraph, inputs: &'a InputValues) -> Self {
         Self {
-            parse,
+            graph,
             inputs,
             synthesize_missing_inputs: true,
         }
@@ -71,29 +72,32 @@ impl<'a> Frontend<'a> {
 
     pub(crate) fn lower(self) -> Result<Document, Vec<Diagnostic>> {
         let evaluation = self.evaluate()?;
-        let Some(document) = self.parse.document() else {
+        let Some(document) = self.graph.root().parse().document() else {
             return Err(vec![Diagnostic::internal_invariant(
                 "parser succeeded without a document node",
                 SourceSpan::empty(0),
             )]);
         };
-        SurfaceDesugar::with_evaluation(
-            document,
-            self.parse.metadata().collect(),
-            self.parse.settings().collect(),
-            self.parse.themes().collect(),
-            self.parse.styles().collect(),
-            self.parse.data_stores().collect(),
-            self.parse.numberings().collect(),
-            evaluation,
-        )
-        .lower()
+        SurfaceDesugar::with_modules(self.graph, document, evaluation).lower()
+    }
+
+    fn sort_diagnostics(diagnostics: &mut [Diagnostic]) {
+        diagnostics.sort_by_key(|diagnostic| {
+            (
+                diagnostic.primary_span().file_id(),
+                diagnostic.primary_span().start(),
+                diagnostic.code().as_str(),
+            )
+        });
     }
 
     fn evaluate(&self) -> Result<Evaluation, Vec<Diagnostic>> {
         let mut diagnostics = Vec::new();
-        let type_catalog = TypeCatalog::build(self.parse, &mut diagnostics);
-        let declarations: Vec<_> = self.parse.params().collect();
+        let root_parse = self.graph.root().parse();
+        let root_scope = [ModuleId::ROOT];
+        let type_catalog = TypeCatalog::build_graph(self.graph, &mut diagnostics);
+
+        let declarations: Vec<_> = root_parse.params().collect();
         if declarations.len() > 1 {
             diagnostics.extend(
                 declarations
@@ -130,20 +134,33 @@ impl<'a> Frontend<'a> {
                     ));
                     continue;
                 };
-                let Some(kind) = type_catalog.resolve_type(&type_syntax, &name, &mut diagnostics)
-                else {
+                let Some(kind) = type_catalog.resolve_type(
+                    &root_scope,
+                    self.graph,
+                    &type_syntax,
+                    &name,
+                    &mut diagnostics,
+                ) else {
                     continue;
                 };
                 let default = property.default_value().map(|expression| {
-                    if expression_has_name_reference(&expression, &type_catalog) {
+                    if ExpressionEngine::expression_has_name_reference(
+                        &expression,
+                        &root_scope,
+                        self.graph,
+                        &type_catalog,
+                    ) {
                         Err(Diagnostic::runtime_default_reference(expression.origin()))
                     } else {
-                        let empty = IndexMap::new();
+                        let empty_params = IndexMap::new();
+                        let empty_bindings = IndexMap::new();
                         let environment = EvalEnvironment {
-                            params: &empty,
-                            bindings: &empty,
+                            params: &empty_params,
+                            bindings: &empty_bindings,
                             locals: &[],
                             callables: None,
+                            scope: &root_scope,
+                            graph: self.graph,
                         };
                         default_engine.evaluate_with_expected(
                             &expression,
@@ -243,12 +260,7 @@ impl<'a> Frontend<'a> {
         }
 
         if !diagnostics.is_empty() {
-            diagnostics.sort_by_key(|diagnostic| {
-                (
-                    diagnostic.primary_span().start(),
-                    diagnostic.code().as_str(),
-                )
-            });
+            Self::sort_diagnostics(&mut diagnostics);
             return Err(diagnostics);
         }
         let parameter_types = specs
@@ -256,127 +268,132 @@ impl<'a> Frontend<'a> {
             .map(|(name, spec)| (name.clone(), spec.kind.clone()))
             .collect();
         let callables =
-            callable::CallableCatalog::build(self.parse, &type_catalog, &mut diagnostics);
+            callable::CallableCatalog::build_graph(self.graph, &type_catalog, &mut diagnostics);
         if !diagnostics.is_empty() {
-            diagnostics.sort_by_key(|diagnostic| {
-                (
-                    diagnostic.primary_span().start(),
-                    diagnostic.code().as_str(),
-                )
-            });
+            Self::sort_diagnostics(&mut diagnostics);
             return Err(diagnostics);
         }
 
         let mut expression_engine = ExpressionEngine::new(type_catalog.clone());
-        let mut binding_types = IndexMap::<String, InputType>::new();
-        for declaration in self.parse.lets() {
-            let Some(name_token) = declaration.name() else {
-                diagnostics.push(Diagnostic::internal_invariant(
-                    "parsed binding has no name",
-                    declaration.origin(),
-                ));
-                continue;
-            };
-            let name = name_token.text().to_owned();
-            if binding_types.contains_key(&name) {
-                diagnostics.push(Diagnostic::duplicate_binding(
-                    &name,
-                    SourceSpan::from_range(name_token.text_range()),
-                ));
-                continue;
+        let mut module_binding_types = IndexMap::<(ModuleId, String), InputType>::new();
+        for &module_id in self.graph.evaluation_order() {
+            let parse = self.graph.module(module_id).parse();
+            let scope = self.graph.static_scope(module_id);
+            let file_id = module_id.raw();
+            let mut local_types = IndexMap::<String, InputType>::new();
+            for &parent_id in scope.iter().skip(1).rev() {
+                for ((owner, name), kind) in &module_binding_types {
+                    if *owner == parent_id {
+                        local_types.insert(name.clone(), kind.clone());
+                    }
+                }
             }
-            let Some(expression) = declaration.value() else {
-                diagnostics.push(Diagnostic::internal_invariant(
-                    "parsed binding has no expression",
-                    declaration.origin(),
-                ));
-                continue;
-            };
-            if let Some(kind) = expression_engine.prepare(
-                &expression,
-                &parameter_types,
-                &binding_types,
-                Some(&callables),
-                &mut diagnostics,
-            ) {
-                binding_types.insert(name, kind);
+            let before = diagnostics.len();
+            for declaration in parse.lets() {
+                let Some(name_token) = declaration.name() else {
+                    diagnostics.push(Diagnostic::internal_invariant(
+                        "parsed binding has no name",
+                        declaration.origin().with_file_id(file_id),
+                    ));
+                    continue;
+                };
+                let name = name_token.text().to_owned();
+                if module_binding_types.contains_key(&(module_id, name.clone())) {
+                    diagnostics.push(Diagnostic::duplicate_binding(
+                        &name,
+                        SourceSpan::from_range(name_token.text_range()).with_file_id(file_id),
+                    ));
+                    continue;
+                }
+                let Some(expression) = declaration.value() else {
+                    diagnostics.push(Diagnostic::internal_invariant(
+                        "parsed binding has no expression",
+                        declaration.origin().with_file_id(file_id),
+                    ));
+                    continue;
+                };
+                if let Some(kind) = expression_engine.prepare(
+                    &expression,
+                    &scope,
+                    self.graph,
+                    &parameter_types,
+                    &local_types,
+                    Some(&callables),
+                    &mut diagnostics,
+                ) {
+                    local_types.insert(name.clone(), kind.clone());
+                    module_binding_types.insert((module_id, name.clone()), kind.clone());
+                    expression_engine.insert_module_binding_type(module_id, name, kind);
+                }
             }
+            ModuleGraph::stamp_diagnostics(&mut diagnostics, before, module_id);
         }
         if !diagnostics.is_empty() {
-            diagnostics.sort_by_key(|diagnostic| {
-                (
-                    diagnostic.primary_span().start(),
-                    diagnostic.code().as_str(),
-                )
-            });
+            Self::sort_diagnostics(&mut diagnostics);
             return Err(diagnostics);
         }
+        expression_engine.set_module_binding_types(module_binding_types.clone());
 
-        callables.validate(
-            self.parse,
+        callables.validate_graph(
+            self.graph,
             &parameter_types,
-            &binding_types,
+            &module_binding_types,
             &mut diagnostics,
         );
         if !diagnostics.is_empty() {
-            diagnostics.sort_by_key(|diagnostic| {
-                (
-                    diagnostic.primary_span().start(),
-                    diagnostic.code().as_str(),
-                )
-            });
+            Self::sort_diagnostics(&mut diagnostics);
             return Err(diagnostics);
         }
 
-        let match_plans = MatchPlanCatalog::build(
-            self.parse,
+        let match_plans = MatchPlanCatalog::build_graph(
+            self.graph,
             &parameter_types,
-            &binding_types,
+            &module_binding_types,
             &type_catalog,
             &callables,
             &mut expression_engine,
             &mut diagnostics,
         );
         if !diagnostics.is_empty() {
-            diagnostics.sort_by_key(|diagnostic| {
-                (
-                    diagnostic.primary_span().start(),
-                    diagnostic.code().as_str(),
-                )
-            });
+            Self::sort_diagnostics(&mut diagnostics);
             return Err(diagnostics);
         }
 
-        let mut bindings = IndexMap::<String, InputValue>::new();
-        for declaration in self.parse.lets() {
-            let (Some(name_token), Some(expression)) = (declaration.name(), declaration.value())
-            else {
-                continue;
-            };
-            let environment = EvalEnvironment {
-                params: &parameter_values,
-                bindings: &bindings,
-                locals: &[],
-                callables: Some(&callables),
-            };
-            match expression_engine.evaluate(&expression, &environment) {
-                Ok(value) => {
-                    bindings.insert(name_token.text().to_owned(), value);
+        let mut bindings = IndexMap::<(ModuleId, String), InputValue>::new();
+        for &module_id in self.graph.evaluation_order() {
+            let parse = self.graph.module(module_id).parse();
+            let scope = self.graph.static_scope(module_id);
+            let before = diagnostics.len();
+            for declaration in parse.lets() {
+                let (Some(name_token), Some(expression)) =
+                    (declaration.name(), declaration.value())
+                else {
+                    continue;
+                };
+                let environment = EvalEnvironment {
+                    params: &parameter_values,
+                    bindings: &bindings,
+                    locals: &[],
+                    callables: Some(&callables),
+                    scope: &scope,
+                    graph: self.graph,
+                };
+                match expression_engine.evaluate(&expression, &environment) {
+                    Ok(value) => {
+                        bindings.insert((module_id, name_token.text().to_owned()), value);
+                    }
+                    Err(error) => diagnostics.push(error),
                 }
-                Err(error) => diagnostics.push(error),
             }
+            ModuleGraph::stamp_diagnostics(&mut diagnostics, before, module_id);
         }
         if !diagnostics.is_empty() {
-            diagnostics.sort_by_key(|diagnostic| {
-                (
-                    diagnostic.primary_span().start(),
-                    diagnostic.code().as_str(),
-                )
-            });
+            Self::sort_diagnostics(&mut diagnostics);
             return Err(diagnostics);
         }
 
         let mut planner = ExpansionPlanner::new(
+            self.graph,
             &parameter_values,
             &bindings,
             &callables,
@@ -385,7 +402,7 @@ impl<'a> Frontend<'a> {
         );
         let mut locals = Vec::new();
         planner.visit_node(
-            self.parse.syntax().clone(),
+            root_parse.syntax().clone(),
             Evaluation::root_instance(),
             &mut locals,
             &mut diagnostics,
@@ -395,12 +412,7 @@ impl<'a> Frontend<'a> {
         if diagnostics.is_empty() {
             Ok(evaluation)
         } else {
-            diagnostics.sort_by_key(|diagnostic| {
-                (
-                    diagnostic.primary_span().start(),
-                    diagnostic.code().as_str(),
-                )
-            });
+            Self::sort_diagnostics(&mut diagnostics);
             Err(diagnostics)
         }
     }

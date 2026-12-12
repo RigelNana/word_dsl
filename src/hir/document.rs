@@ -1,11 +1,12 @@
+use crate::math::{MathAlignment, MathExpr};
 use crate::source::{DocumentSyntaxOrigin, ListSyntaxOrigin, ParagraphSyntaxOrigin, SourceSpan};
 
 use super::{
     AssetCatalog, BlockContentControl, CommentCatalog, CustomXmlCatalog, DocumentSettings,
-    FlowArena, HeaderFooterBinding, HirAssetId, HirFlowId, HirListId, HirNumberingId,
-    InlineSequence, Metadata, NoteCatalog, NumberingCatalog, NumberingFormat, ParagraphFormat,
-    ParagraphStyleId, RegionCatalog, RevisionCatalog, RgbColor, StyleCatalog, SymbolCatalog, Table,
-    TableOfContentsIntent, Theme,
+    FlowArena, FontSize, HeaderFooterBinding, HirAssetId, HirBookmarkId, HirFlowId, HirListId,
+    HirNumberingId, InlineSequence, Metadata, NoteCatalog, NumberingCatalog, NumberingFormat,
+    ParagraphFormat, ParagraphSpacing, ParagraphStyleId, RegionCatalog, RevisionCatalog, RgbColor,
+    StyleCatalog, SymbolCatalog, Table, TableOfContentsIntent, TextFragment, Theme,
 };
 
 pub(crate) struct Document {
@@ -142,6 +143,7 @@ pub(crate) struct SectionFormat {
     break_type: Option<SectionBreakType>,
     page_numbering: Option<PageNumbering>,
     doc_grid: Option<DocumentGrid>,
+    different_first_page: Option<bool>,
 }
 
 impl SectionFormat {
@@ -152,6 +154,7 @@ impl SectionFormat {
         break_type: Option<SectionBreakType>,
         page_numbering: Option<PageNumbering>,
         doc_grid: Option<DocumentGrid>,
+        different_first_page: Option<bool>,
     ) -> Self {
         Self {
             page,
@@ -160,6 +163,7 @@ impl SectionFormat {
             break_type,
             page_numbering,
             doc_grid,
+            different_first_page,
         }
     }
 
@@ -173,6 +177,7 @@ impl SectionFormat {
         Option<SectionBreakType>,
         Option<PageNumbering>,
         Option<DocumentGrid>,
+        Option<bool>,
     ) {
         (
             self.page,
@@ -181,6 +186,7 @@ impl SectionFormat {
             self.break_type,
             self.page_numbering,
             self.doc_grid,
+            self.different_first_page,
         )
     }
 }
@@ -496,6 +502,7 @@ pub(crate) enum Block {
     Table(Table),
     Figure(Figure),
     Textbox(Textbox),
+    Math(MathBlock),
     TableOfContents(TableOfContentsIntent),
     Break {
         kind: BlockBreakKind,
@@ -1030,6 +1037,78 @@ impl Paragraph {
             self.direct.map(|direct| *direct).unwrap_or_default(),
             self.origin,
             self.syntax,
+        )
+    }
+}
+
+pub(crate) enum MathNumber {
+    None,
+    Literal(TextFragment),
+    Sequence(InlineSequence),
+}
+
+pub(crate) struct MathBlock {
+    expression: MathExpr,
+    alignment: MathAlignment,
+    number: MathNumber,
+    label: Option<HirBookmarkId>,
+    style: Option<ParagraphStyleId>,
+    spacing: ParagraphSpacing,
+    font_size: Option<FontSize>,
+    color: Option<RgbColor>,
+    origin: SourceSpan,
+}
+
+impl MathBlock {
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) const fn new(
+        expression: MathExpr,
+        alignment: MathAlignment,
+        number: MathNumber,
+        label: Option<HirBookmarkId>,
+        style: Option<ParagraphStyleId>,
+        spacing: ParagraphSpacing,
+        font_size: Option<FontSize>,
+        color: Option<RgbColor>,
+        origin: SourceSpan,
+    ) -> Self {
+        Self {
+            expression,
+            alignment,
+            number,
+            label,
+            style,
+            spacing,
+            font_size,
+            color,
+            origin,
+        }
+    }
+
+    #[allow(clippy::type_complexity)]
+    pub(crate) fn into_parts(
+        self,
+    ) -> (
+        MathExpr,
+        MathAlignment,
+        MathNumber,
+        Option<HirBookmarkId>,
+        Option<ParagraphStyleId>,
+        ParagraphSpacing,
+        Option<FontSize>,
+        Option<RgbColor>,
+        SourceSpan,
+    ) {
+        (
+            self.expression,
+            self.alignment,
+            self.number,
+            self.label,
+            self.style,
+            self.spacing,
+            self.font_size,
+            self.color,
+            self.origin,
         )
     }
 }

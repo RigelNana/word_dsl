@@ -92,10 +92,7 @@ impl<'source, 'tokens> Parser<'source, 'tokens> {
             {
                 self.parse_integer_range_expression();
             }
-            Some(SyntaxKind::Identifier)
-                if self.kind_after_expression_layout(self.position + 1)
-                    == Some(SyntaxKind::LeftParen) =>
-            {
+            Some(SyntaxKind::Identifier) if self.is_call_expression_at(self.position) => {
                 self.parse_call_expression();
             }
             Some(SyntaxKind::Identifier)
@@ -145,7 +142,13 @@ impl<'source, 'tokens> Parser<'source, 'tokens> {
 
     pub(super) fn parse_call_expression(&mut self) {
         self.start(SyntaxKind::CallExpression);
-        self.expect(SyntaxKind::Identifier);
+        if self.at(SyntaxKind::Identifier)
+            && self.kind_after_expression_layout(self.position + 1) == Some(SyntaxKind::Dot)
+        {
+            self.parse_qualified_name_expression();
+        } else {
+            self.expect(SyntaxKind::Identifier);
+        }
         self.eat_expression_layout();
         self.parse_argument_list();
         self.finish();
@@ -216,10 +219,12 @@ impl<'source, 'tokens> Parser<'source, 'tokens> {
                     == Some(SyntaxKind::Dot) =>
             {
                 self.expect(SyntaxKind::Identifier);
-                self.eat_expression_layout();
-                self.expect(SyntaxKind::Dot);
-                self.eat_expression_layout();
-                self.expect_variant_name();
+                while self.kind_after_expression_layout(self.position) == Some(SyntaxKind::Dot) {
+                    self.eat_expression_layout();
+                    self.expect(SyntaxKind::Dot);
+                    self.eat_expression_layout();
+                    self.expect_variant_name();
+                }
             }
             Some(SyntaxKind::Identifier | SyntaxKind::NoneKeyword | SyntaxKind::Underscore) => {
                 self.bump();

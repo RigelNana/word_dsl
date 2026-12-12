@@ -5,7 +5,8 @@ use crate::lir::{
     HeaderFooterKind, HeaderFooterPart, HeaderFooterReference, HeadingNumberingBinding,
     ImageFormat, ImageHandle, InlineImage, LanguageTag as LirLanguageTag, LineNumberRestart,
     LineNumbering, NoteReference, NumberId, NumberingInstance, NumberingLevel,
-    NumberingLevelOverride, NumberingReference, PackagePlan, PageMargins, PageNumberFormat,
+    NumberingLevelOverride, NumberingReference, OmmlBarPosition, OmmlFractionType, OmmlMatrixAlign,
+    OmmlNode, OmmlRun, OmmlScript, OmmlStyle, PackagePlan, PageMargins, PageNumberFormat,
     PageNumbering, PageOrientation, PageProperties, PageSize, Paragraph, ParagraphProperties,
     ParagraphStyleReference, PercentFiftieths, RangeMarker, RgbColor, Run,
     SectionBreakKind as LirSectionBreakKind, SectionColumns, SectionProperties, SourcePackageParts,
@@ -18,24 +19,27 @@ use crate::lir::{
     WordDefaultLanguages, WordDocument, WordEmphasisMark, WordField, WordFitText,
     WordFontFamilyIntent, WordFontFamilyPlan, WordFontScalePercent, WordFontSize,
     WordHighlightColor, WordHyperlink, WordHyperlinkTarget, WordHyphenation, WordImage,
-    WordImageAlignment, WordKerning, WordLineNumbering, WordLineSpacing, WordNote, WordNoteId,
-    WordNoteKind, WordNotes, WordNumbering, WordNumberingAlignment, WordNumberingFormat,
-    WordNumberingIndentation, WordNumberingLevel, WordNumberingLevelParts, WordNumberingRestart,
-    WordNumberingSuffix, WordOutlineLevel, WordParagraphAlignment, WordParagraphBorder,
-    WordParagraphBorders, WordParagraphColor, WordParagraphDirection, WordParagraphFormat,
-    WordParagraphIndentation, WordParagraphPagination, WordParagraphShading, WordParagraphSpacing,
-    WordParagraphStyle, WordParagraphStyleId, WordParagraphStyleProperties,
-    WordParagraphTypography, WordPunctuationCompression, WordRevision, WordRevisionId,
-    WordRevisionKind, WordSettings, WordSettingsParts, WordShadingPattern, WordStyleFont,
-    WordStyles, WordSymbol, WordTabAlignment, WordTabLeader, WordTabStop, WordTableAlignment,
-    WordTableBorders, WordTableCellBorders, WordTableCellFormat, WordTableCellMargins,
-    WordTableCellVerticalAlignment, WordTableDirection, WordTableFormat, WordTableLayout,
-    WordTableRowFormat, WordTableRowHeight, WordTableWidth, WordTextAlignment, WordTextDirection,
-    WordTheme, WordUnderlineColor, WordUnderlineStyle, WordVerticalMerge,
+    WordImageAlignment, WordKerning, WordLineNumbering, WordLineSpacing, WordMath,
+    WordMathAlignment, WordMathBreakBinary, WordMathBreakBinarySub, WordMathLimitLocation,
+    WordMathSettings, WordNote, WordNoteId, WordNoteKind, WordNotes, WordNumbering,
+    WordNumberingAlignment, WordNumberingFormat, WordNumberingIndentation, WordNumberingLevel,
+    WordNumberingLevelParts, WordNumberingRestart, WordNumberingSuffix, WordOutlineLevel,
+    WordParagraphAlignment, WordParagraphBorder, WordParagraphBorders, WordParagraphColor,
+    WordParagraphDirection, WordParagraphFormat, WordParagraphIndentation, WordParagraphPagination,
+    WordParagraphShading, WordParagraphSpacing, WordParagraphStyle, WordParagraphStyleId,
+    WordParagraphStyleProperties, WordParagraphTypography, WordPunctuationCompression,
+    WordReferenceMode, WordRevision, WordRevisionId, WordRevisionKind, WordSeqFormat, WordSettings,
+    WordSettingsParts, WordShadingPattern, WordStyleFont, WordStyles, WordSymbol, WordTabAlignment,
+    WordTabLeader, WordTabStop, WordTableAlignment, WordTableBorders, WordTableCellBorders,
+    WordTableCellFormat, WordTableCellMargins, WordTableCellVerticalAlignment, WordTableDirection,
+    WordTableFormat, WordTableLayout, WordTableRowFormat, WordTableRowHeight, WordTableWidth,
+    WordTextAlignment, WordTextDirection, WordTheme, WordUnderlineColor, WordUnderlineStyle,
+    WordVerticalMerge,
 };
 use crate::mir;
 use crate::source::{SourceSpan, TextProvenance};
 
+mod math;
 mod paragraph;
 mod sdt;
 mod story;
@@ -77,6 +81,7 @@ impl MirLower {
             default_tab_stop,
             latin_language,
             east_asia_language,
+            math_settings,
             has_document_settings,
         ) = match document_settings {
             Some(settings) => {
@@ -87,6 +92,7 @@ impl MirLower {
                     default_tab_stop,
                     latin_language,
                     east_asia_language,
+                    math,
                     origin,
                 ) = settings.into_parts();
                 let punctuation_compression = punctuation_compression.map(|value| match value {
@@ -106,6 +112,7 @@ impl MirLower {
                 let east_asia_language = east_asia_language.and_then(|language| {
                     Self::lower_property_text(language.into_value(), origin, &mut diagnostics)
                 });
+                let math = math.map(|m| Self::lower_math_settings(m, origin, &mut diagnostics));
                 (
                     punctuation_compression,
                     punctuation_kerning,
@@ -113,10 +120,11 @@ impl MirLower {
                     default_tab_stop,
                     latin_language,
                     east_asia_language,
+                    math,
                     true,
                 )
             }
-            None => (None, None, None, None, None, None, false),
+            None => (None, None, None, None, None, None, None, false),
         };
         let default_languages = (latin_language.is_some() || east_asia_language.is_some())
             .then(|| WordDefaultLanguages::new(latin_language.clone(), east_asia_language.clone()));
@@ -126,6 +134,7 @@ impl MirLower {
             theme,
             normal_style,
             heading_styles,
+            toc_styles,
             paragraph_styles,
             character_styles,
         ) = style_catalog.into_parts();
@@ -137,19 +146,43 @@ impl MirLower {
             )
         });
         let theme = theme.and_then(|theme| Self::lower_theme(theme, &mut diagnostics));
+        const DEFAULT_HEADING_HALF_POINT_SIZES: [u16; 9] = [32, 26, 24, 22, 20, 18, 18, 18, 18];
+
         let normal_style = normal_style.and_then(|style| {
             let (properties, origin) = style.into_parts();
-            Self::lower_style_properties(properties, origin, &mut diagnostics)
+            Self::lower_style_properties(properties, None, origin, &mut diagnostics)
         });
+        let normal_font_size = normal_style
+            .as_ref()
+            .and_then(|style| style.font().size())
+            .map(WordFontSize::half_points);
         let heading_styles = heading_styles.map(|entry| {
             entry.and_then(|style| {
                 let (properties, origin) = style.into_parts();
-                Self::lower_style_properties(properties, origin, &mut diagnostics)
+                Self::lower_style_properties(properties, normal_font_size, origin, &mut diagnostics)
+            })
+        });
+        let heading_font_sizes = std::array::from_fn::<Option<u16>, 9, _>(|index| {
+            heading_styles[index].as_ref().map_or(
+                Some(DEFAULT_HEADING_HALF_POINT_SIZES[index]),
+                |style| {
+                    style
+                        .font()
+                        .size()
+                        .map(WordFontSize::half_points)
+                        .or(normal_font_size)
+                },
+            )
+        });
+        let toc_styles = toc_styles.map(|entry| {
+            entry.and_then(|style| {
+                let (properties, origin) = style.into_parts();
+                Self::lower_style_properties(properties, normal_font_size, origin, &mut diagnostics)
             })
         });
         let paragraph_styles = paragraph_styles
             .into_iter()
-            .filter_map(|style| Self::lower_style(style, &mut diagnostics))
+            .filter_map(|style| Self::lower_style(style, normal_font_size, &mut diagnostics))
             .collect::<Vec<_>>();
         let character_styles = character_styles
             .into_iter()
@@ -159,8 +192,20 @@ impl MirLower {
             .iter()
             .map(|style| style.name().to_owned())
             .collect();
-        let has_builtin_overrides =
-            normal_style.is_some() || heading_styles.iter().any(Option::is_some);
+        let paragraph_style_font_sizes: Vec<Option<u16>> = paragraph_styles
+            .iter()
+            .map(|style| {
+                style
+                    .properties()
+                    .font()
+                    .size()
+                    .map(WordFontSize::half_points)
+                    .or(normal_font_size)
+            })
+            .collect();
+        let has_builtin_overrides = normal_style.is_some()
+            || heading_styles.iter().any(Option::is_some)
+            || toc_styles.iter().any(Option::is_some);
         let styles = (default_languages.is_some()
             || includes_headings
             || has_builtin_overrides
@@ -173,6 +218,7 @@ impl MirLower {
                 heading_numbering,
                 normal_style,
                 heading_styles,
+                toc_styles,
                 paragraph_styles,
                 character_styles,
             )
@@ -248,6 +294,9 @@ impl MirLower {
             comments: &comment_ids,
             revisions: &revisions,
             paragraph_style_names: &paragraph_style_names,
+            normal_font_size,
+            heading_font_sizes: &heading_font_sizes,
+            paragraph_style_font_sizes: &paragraph_style_font_sizes,
         };
         let mut footnote_entries = Vec::with_capacity(footnote_index);
         let mut endnote_entries = Vec::with_capacity(endnote_index);
@@ -381,7 +430,18 @@ impl MirLower {
                 effective_headers[index] |= headers[index].is_some();
                 effective_footers[index] |= footers[index].is_some();
             }
-            let title_page = effective_headers[1] || effective_footers[1];
+            let title_page = match properties
+                .as_ref()
+                .and_then(|section_properties| section_properties.different_first_page())
+            {
+                Some(true) => true,
+                Some(false) => {
+                    effective_headers[1] = false;
+                    effective_footers[1] = false;
+                    false
+                }
+                None => effective_headers[1] || effective_footers[1],
+            };
             if let Some(properties) = properties {
                 let properties = Self::lower_section_properties(
                     properties, headers, footers, title_page, !is_final,
@@ -585,6 +645,7 @@ impl MirLower {
                         default_tab_stop,
                         latin_language,
                         east_asia_language,
+                        math: math_settings,
                     })
                 });
             Ok(PackagePlan::from_source(
@@ -728,16 +789,18 @@ impl MirLower {
 
     fn lower_style(
         style: mir::WordParagraphStyle,
+        fallback_font_half_points: Option<u16>,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Option<WordParagraphStyle> {
         let (id, name, _, properties, origin) = style.into_parts();
-        Self::lower_style_properties(properties, origin, diagnostics).map(|properties| {
-            WordParagraphStyle::new(
-                WordParagraphStyleId::from_validated(id.value()),
-                name,
-                properties,
-            )
-        })
+        Self::lower_style_properties(properties, fallback_font_half_points, origin, diagnostics)
+            .map(|properties| {
+                WordParagraphStyle::new(
+                    WordParagraphStyleId::from_validated(id.value()),
+                    name,
+                    properties,
+                )
+            })
     }
 
     fn lower_character_style(
@@ -772,11 +835,16 @@ impl MirLower {
 
     fn lower_style_properties(
         properties: mir::WordParagraphStyleProperties,
+        fallback_font_half_points: Option<u16>,
         origin: SourceSpan,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Option<WordParagraphStyleProperties> {
         let (font, color, paragraph) = properties.into_parts();
         let font = Self::lower_style_font(font, origin, diagnostics)?;
+        let effective_font_half_points = font
+            .size()
+            .map(WordFontSize::half_points)
+            .or(fallback_font_half_points);
         let color = color.map(|color| match color {
             mir::WordColorIntent::Rgb(value) => {
                 WordColorIntent::Rgb(RgbColor::from_validated(value.value()))
@@ -786,7 +854,7 @@ impl MirLower {
         Some(WordParagraphStyleProperties::new(
             font,
             color,
-            Self::lower_paragraph_format(paragraph),
+            Self::lower_paragraph_format(paragraph, effective_font_half_points),
         ))
     }
 

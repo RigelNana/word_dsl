@@ -428,6 +428,28 @@ fn invalid_v030_inputs_report_stable_diagnostics_without_writing() -> Result<(),
             "@p[@symbol(font: \"Wingdings 2\", char: 61522)]\n",
             DiagnosticCode::InvalidSymbolArgument,
         ),
+        // Section different_first_page errors
+        (
+            "@section(different_first_page: 1) { @p[x] }\n",
+            DiagnosticCode::InvalidSectionArgument,
+        ),
+        (
+            "@section(different_first_page: false) { @header(.first) { @p[x] } @p[y] }\n",
+            DiagnosticCode::InvalidSectionArgument,
+        ),
+        (
+            "@section(different_first_page: false, different_first_page: true) { @p[x] }\n",
+            DiagnosticCode::DuplicateSectionArgument,
+        ),
+        // Built-in TOC style errors
+        (
+            "---\nstyle word.styles.toc0: paragraph { alignment: .left }\n---\nBody\n",
+            DiagnosticCode::UnknownStyle,
+        ),
+        (
+            "---\nstyle word.styles.toc1: paragraph { alignment: .left }\nstyle word.styles.toc1: paragraph { alignment: .center }\n---\nBody\n",
+            DiagnosticCode::DuplicateStyle,
+        ),
     ];
 
     for (source, code) in cases {
@@ -470,5 +492,92 @@ fn inline_symbol_emits_schema_valid_ooxml_across_stories_and_spans() -> Result<(
     assert!(document_xml.contains("<w:sym w:font=\"Wingdings\" w:char=\"00FC\"/>"));
     assert!(document_xml.contains("<w:ins "));
     assert!(document_xml.contains("<w:del "));
+    Ok(())
+}
+
+#[test]
+fn section_different_first_page_false_clears_inherited_title_pg() -> Result<(), Box<dyn Error>> {
+    let source = concat!(
+        "@document {\n",
+        "  @section {\n",
+        "    @header(.first) {}\n",
+        "    @header(.default) { @p[Title default] }\n",
+        "    @p[Titlepage]\n",
+        "  }\n",
+        "  @section(different_first_page: false) {\n",
+        "    @header(.default) { @p[Abstract header] }\n",
+        "    @p[Abstract]\n",
+        "  }\n",
+        "  @section {\n",
+        "    @p[Chapter 1]\n",
+        "  }\n",
+        "}\n",
+    );
+
+    let first = CompiledDocx::compile(source)?;
+    let second = CompiledDocx::compile(source)?;
+    assert_eq!(first.bytes, second.bytes);
+    validate_ooxml(&first.bytes)?;
+
+    let document_xml = read_part(&first.bytes, "word/document.xml")?;
+    assert_eq!(
+        document_xml.matches("<w:titlePg/>").count(),
+        1,
+        "only section 1 should emit <w:titlePg/> when section 2 sets different_first_page: false: {document_xml}"
+    );
+    Ok(())
+}
+
+#[test]
+fn builtin_toc_styles_emit_schema_valid_ooxml_on_demand() -> Result<(), Box<dyn Error>> {
+    let source = concat!(
+        "---\n",
+        "style word.styles.toc1: paragraph {\n",
+        "  font: { family: { east_asia: \"黑体\", ascii: \"Times New Roman\", high_ansi: \"Times New Roman\", complex_script: \"Times New Roman\" }, size: .小四, all_caps: true }\n",
+        "  alignment: .left\n",
+        "  spacing: { before: 0pt, after: 0pt, line: { exact: 22pt } }\n",
+        "  tabs: [{ position: 446.55pt, alignment: .end, leader: .middle_dot }]\n",
+        "}\n",
+        "style word.styles.toc2: paragraph {\n",
+        "  font: { size: .小四, small_caps: true }\n",
+        "  alignment: .left\n",
+        "  indentation: { start_chars: 2.0 }\n",
+        "  spacing: { before: 0pt, after: 0pt, line: { exact: 22pt } }\n",
+        "}\n",
+        "style word.styles.toc3: paragraph {\n",
+        "  font: { size: .小四 }\n",
+        "  alignment: .left\n",
+        "  indentation: { start_chars: 4.0, end: -1.45pt }\n",
+        "  spacing: { before: 0pt, after: 0pt, line: { exact: 22pt } }\n",
+        "}\n",
+        "---\n",
+        "@word.toc(levels: 1..=3, include_page_numbers: true, hyperlinks: true)\n",
+        "# Chapter 1\n",
+        "## Section 1.1\n",
+        "### Subsection 1.1.1\n",
+    );
+
+    let first = CompiledDocx::compile(source)?;
+    let second = CompiledDocx::compile(source)?;
+    assert_eq!(first.bytes, second.bytes);
+    validate_ooxml(&first.bytes)?;
+
+    let styles_xml = read_part(&first.bytes, "word/styles.xml")?;
+    assert!(styles_xml.contains(
+        "<w:style w:type=\"paragraph\" w:styleId=\"TOC1\"><w:name w:val=\"toc 1\"/><w:basedOn w:val=\"Normal\"/><w:next w:val=\"Normal\"/><w:uiPriority w:val=\"39\"/><w:unhideWhenUsed/><w:qFormat/>"
+    ));
+    assert!(
+        styles_xml
+            .contains("<w:style w:type=\"paragraph\" w:styleId=\"TOC2\"><w:name w:val=\"toc 2\"/>")
+    );
+    assert!(
+        styles_xml
+            .contains("<w:style w:type=\"paragraph\" w:styleId=\"TOC3\"><w:name w:val=\"toc 3\"/>")
+    );
+    assert!(!styles_xml.contains("w:styleId=\"TOC4\""));
+    assert!(styles_xml.contains("<w:caps/>"));
+    assert!(styles_xml.contains("<w:smallCaps/>"));
+    assert!(styles_xml.contains("w:startChars=\"400\""));
+    assert!(styles_xml.contains("w:end=\"-29\""));
     Ok(())
 }

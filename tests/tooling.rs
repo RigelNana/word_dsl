@@ -306,3 +306,243 @@ fn formatter_preserves_v030_settings_doc_grid_fit_width_and_textbox_visuals()
     assert_eq!(raw_docx, formatted_docx);
     Ok(())
 }
+
+#[test]
+fn formatter_preserves_v031_math_blocks_inline_math_and_math_settings() -> Result<(), Box<dyn Error>>
+{
+    let messy = concat!(
+        "---\n",
+        "settings{math:{font:\"Cambria Math\",small_frac:false,nary_limits:.under_over}}\n",
+        "---\n",
+        "@document{\n",
+        "@p[行内公式 $I \\in \\mathbb{R}^{H \\times W}$ 与 @math[M_f = \\max(M_1, M_2)]]\n",
+        "@math(number:\"(2-1)\",label:\"eq_1\"){D_v = \\frac{1}{|M|} \\sum_{i \\in M} |V(i)|}\n",
+        "$$\nE = mc^2\n$$\n",
+        "}\n",
+    );
+
+    let formatter = Formatter::new();
+    let once = formatter.format(messy);
+    let twice = formatter.format(&once);
+    assert_eq!(once, twice);
+    assert!(formatter.check(&once));
+    assert!(once.contains(
+        "@math(number: \"(2-1)\", label: \"eq_1\") {D_v = \\frac{1}{|M|} \\sum_{i \\in M} |V(i)|}"
+    ));
+    assert!(once.contains("$$\nE = mc^2\n$$"));
+
+    let raw_docx = Compiler::new()
+        .build(messy, Cursor::new(Vec::new()))?
+        .into_output()
+        .into_inner();
+    let formatted_docx = Compiler::new()
+        .build(&once, Cursor::new(Vec::new()))?
+        .into_output()
+        .into_inner();
+    assert_eq!(raw_docx, formatted_docx);
+    Ok(())
+}
+
+#[test]
+fn formatter_preserves_v032_modules_presets_includes_and_children() -> Result<(), Box<dyn Error>> {
+    let template = concat!(
+        "---\n",
+        "preset   thesis_page : page {\n",
+        "size:.a4\n",
+        "margin:{top:25mm,bottom:25mm,left:25mm,right:25mm}\n",
+        "}\n",
+        "preset thesis_grid : doc_grid { type:.lines, line_pitch:15.6pt }\n",
+        "enum  Mode{draft,final}\n",
+        "component  section_box(title:string)->blocks{\n",
+        "@section(page:presets.thesis_page,doc_grid:presets.thesis_grid){\n",
+        "# @title\n",
+        "@children\n",
+        "}\n",
+        "}\n",
+        "---\n",
+    );
+    let main = concat!(
+        "---\n",
+        "import   \"templates/t.wdsl\"   as   heu\n",
+        "params { mode : heu.Mode = heu.Mode.draft }\n",
+        "---\n",
+        "@document {\n",
+        "@heu.section_box(\"第一章\") {\n",
+        "@include(\"chapters/ch1.wdsl\")\n",
+        "@include \"chapters/ch2.wdsl\"\n",
+        "}\n",
+        "}\n",
+    );
+
+    let formatter = Formatter::new();
+    for raw in [template, main] {
+        let once = formatter.format(raw);
+        let twice = formatter.format(&once);
+        assert_eq!(once, twice, "v0.32 formatting must be idempotent:\n{once}");
+        assert!(formatter.check(&once));
+    }
+
+    let formatted_template = formatter.format(template);
+    assert!(formatted_template.contains("preset thesis_page: page {"));
+    assert!(formatted_template.contains("@children"));
+
+    let formatted_main = formatter.format(main);
+    assert!(formatted_main.contains("import \"templates/t.wdsl\" as heu"));
+    assert!(formatted_main.contains("mode: heu.Mode = heu.Mode.draft"));
+    assert!(formatted_main.contains("@heu.section_box(\"第一章\") {"));
+    assert!(formatted_main.contains("@include(\"chapters/ch1.wdsl\")"));
+    assert!(formatted_main.contains("@include \"chapters/ch2.wdsl\""));
+
+    let loader_raw = word_dsl::InMemoryModuleLoader::new()
+        .with_file("templates/t.wdsl", template)
+        .with_file("chapters/ch1.wdsl", "@p[第一节]\n")
+        .with_file("chapters/ch2.wdsl", "@p[第二节]\n");
+    let loader_fmt = word_dsl::InMemoryModuleLoader::new()
+        .with_file("templates/t.wdsl", &formatted_template)
+        .with_file("chapters/ch1.wdsl", "@p[第一节]\n")
+        .with_file("chapters/ch2.wdsl", "@p[第二节]\n");
+    let assets = word_dsl::FileSystemAssetStore::new(std::env::temp_dir())?;
+    let inputs = word_dsl::InputValues::new();
+    let raw_docx = Compiler::new()
+        .build_with_modules(
+            main,
+            Some("main.wdsl"),
+            &inputs,
+            &assets,
+            &loader_raw,
+            Cursor::new(Vec::new()),
+        )?
+        .into_output()
+        .into_inner();
+    let fmt_docx = Compiler::new()
+        .build_with_modules(
+            &formatted_main,
+            Some("main.wdsl"),
+            &inputs,
+            &assets,
+            &loader_fmt,
+            Cursor::new(Vec::new()),
+        )?
+        .into_output()
+        .into_inner();
+    assert_eq!(raw_docx, fmt_docx);
+    Ok(())
+}
+
+#[test]
+fn formatter_handles_v033_bibliography_captions_and_list_of_idempotently()
+-> Result<(), Box<dyn Error>> {
+    let messy = concat!(
+        "---\n",
+        "bibliography{sources:[\"refs.bib\"],style:.gb_t_7714,sort:.citation_order,superscript:true,compress:true,links:true,numbering:.native_list}\n",
+        "settings{\n",
+        "captions:{figure:{prefix:\"图 \",chapter_level:1,chapter_separator:\".\",separator:\"  \"},table:{prefix:\"表 \",chapter_level:1},equation:{prefix:\"(\",suffix:\")\",chapter_level:1,chapter_separator:\"-\"}}\n",
+        "}\n",
+        "---\n",
+        "@word.tof()\n",
+        "@word.tot()\n",
+        "@word.list_of(\"Listing\")\n",
+        "\n",
+        "# 第一章\n",
+        "\n",
+        "正文中引用文献@cite(\"knuth1984\", \"doe2025\")与图@word.ref(\"fig_1\")以及序号@word.seq(\"Step\", format: .upper_roman)。\n",
+        "\n",
+        "@caption(.figure,label:\"fig_1\")[系统架构]\n",
+        "@caption(\"Listing\",label:\"lst_1\")[核心代码]\n",
+        "\n",
+        "@math(number:.auto,label:\"eq_1\"){\n",
+        "  E = m c^2\n",
+        "}\n",
+        "\n",
+        "@bibliography(style:.gb_t_7714,hanging_indent:24pt)\n",
+    );
+
+    let formatter = Formatter::new();
+    let once = formatter.format(messy);
+    let twice = formatter.format(&once);
+    assert_eq!(once, twice, "v0.33 formatting must be idempotent:\n{once}");
+    assert!(formatter.check(&once));
+    assert!(once.contains("bibliography {"));
+    assert!(once.contains("style: .gb_t_7714"));
+    assert!(once.contains("@caption(.figure, label: \"fig_1\")[系统架构]"));
+    assert!(once.contains("@bibliography(style: .gb_t_7714, hanging_indent: 24pt)"));
+    assert!(once.contains("@word.tof()"));
+    assert!(once.contains("@word.tot()"));
+    assert!(once.contains("@word.list_of(\"Listing\")"));
+
+    let refs_bib = concat!(
+        "@book{knuth1984, author = {Knuth, Donald E.}, title = {The TeXbook}, publisher = {Addison-Wesley}, year = {1984}}\n",
+        "@article{doe2025, author = {Doe, Jane}, title = {Typesetting}, journal = {DocSys}, year = {2025}, volume = {1}, pages = {1--10}}\n",
+    );
+    let loader = word_dsl::InMemoryModuleLoader::new().with_file("refs.bib", refs_bib);
+    let assets = word_dsl::FileSystemAssetStore::new(std::env::temp_dir())?;
+    let inputs = word_dsl::InputValues::new();
+    let raw_docx = Compiler::new()
+        .build_with_modules(
+            messy,
+            Some("main.wdsl"),
+            &inputs,
+            &assets,
+            &loader,
+            Cursor::new(Vec::new()),
+        )?
+        .into_output()
+        .into_inner();
+    let fmt_docx = Compiler::new()
+        .build_with_modules(
+            &once,
+            Some("main.wdsl"),
+            &inputs,
+            &assets,
+            &loader,
+            Cursor::new(Vec::new()),
+        )?
+        .into_output()
+        .into_inner();
+    assert_eq!(raw_docx, fmt_docx);
+    Ok(())
+}
+
+#[test]
+fn formatter_preserves_prose_style_and_prose_scope_idempotently() -> Result<(), Box<dyn Error>> {
+    let messy = concat!(
+        "---\n",
+        "style body_cn: paragraph { indentation: { first_line: 24pt } }\n",
+        "style quote_cn: paragraph { indentation: { start: 24pt } }\n",
+        "settings{prose_style:styles.body_cn}\n",
+        "---\n",
+        "@document{\n",
+        "@section(prose_style:styles.body_cn){\n",
+        "# 第一章\n",
+        "\n",
+        "裸正文段落。\n",
+        "\n",
+        "@prose(styles.quote_cn){\n",
+        "局部引文段落。\n",
+        "}\n",
+        "}\n",
+        "}\n",
+    );
+
+    let formatter = Formatter::new();
+    let once = formatter.format(messy);
+    let twice = formatter.format(&once);
+    assert_eq!(
+        once, twice,
+        "prose_style formatting must be idempotent:\n{once}"
+    );
+    assert!(formatter.check(&once));
+    assert!(once.contains("prose_style: styles.body_cn"));
+    assert!(once.contains("@prose(styles.quote_cn) {"));
+
+    let raw_docx = Compiler::new()
+        .build(messy, Cursor::new(Vec::new()))?
+        .into_output()
+        .into_inner();
+    let fmt_docx = Compiler::new()
+        .build(&once, Cursor::new(Vec::new()))?
+        .into_output()
+        .into_inner();
+    assert_eq!(raw_docx, fmt_docx);
+    Ok(())
+}

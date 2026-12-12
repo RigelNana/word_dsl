@@ -2,12 +2,14 @@ use std::fmt;
 
 use crate::source::SourceSpan;
 
+mod bib;
 mod bookmark;
 mod code;
 mod comment;
 mod content_control;
 mod json;
 mod link;
+mod module;
 mod note;
 mod numbering;
 mod region;
@@ -16,20 +18,61 @@ mod table;
 pub use code::DiagnosticCode;
 pub use json::{DIAGNOSTIC_JSON_SCHEMA_VERSION, DiagnosticReport};
 
-/// One error with a stable code and a primary source span.
+/// One error with a stable code, optional originating module path, and a primary source span.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Diagnostic {
     code: DiagnosticCode,
     message: String,
     primary_span: SourceSpan,
+    file: Option<String>,
 }
 
 impl Diagnostic {
+    pub(crate) const fn make(
+        code: DiagnosticCode,
+        message: String,
+        primary_span: SourceSpan,
+    ) -> Self {
+        Self {
+            code,
+            message,
+            primary_span,
+            file: None,
+        }
+    }
+
+    /// Returns the relative module path where this diagnostic originated, or `None` for the entry file.
+    pub fn file(&self) -> Option<&str> {
+        self.file.as_deref()
+    }
+
+    pub(crate) fn with_file(mut self, file: impl Into<String>) -> Self {
+        self.file = Some(file.into());
+        self
+    }
+
+    pub(crate) fn set_file_if_missing(&mut self, file: &str) {
+        if self.file.is_none() {
+            self.file = Some(file.to_owned());
+        }
+    }
+
+    pub(crate) fn set_file_id_if_root(&mut self, file_id: u32) {
+        if file_id != 0 && self.primary_span.file_id() == 0 {
+            self.primary_span = self.primary_span.with_file_id(file_id);
+        }
+    }
+
+    pub(crate) fn with_file_id_if_root(mut self, file_id: u32) -> Self {
+        self.set_file_id_if_root(file_id);
+        self
+    }
     pub(crate) fn expected(expected: &str, primary_span: SourceSpan) -> Self {
         Self {
             code: DiagnosticCode::ExpectedSyntax,
             message: format!("expected {expected}"),
             primary_span,
+            file: None,
         }
     }
 
@@ -38,6 +81,7 @@ impl Diagnostic {
             code: DiagnosticCode::UnexpectedSyntax,
             message: format!("unexpected {found}"),
             primary_span,
+            file: None,
         }
     }
 
@@ -46,6 +90,7 @@ impl Diagnostic {
             code: DiagnosticCode::SourceTooLarge,
             message: "source exceeds the 4 GiB offset limit".to_owned(),
             primary_span: SourceSpan::empty(0),
+            file: None,
         }
     }
 
@@ -57,6 +102,7 @@ impl Diagnostic {
                 character as u32
             ),
             primary_span,
+            file: None,
         }
     }
 
@@ -65,6 +111,7 @@ impl Diagnostic {
             code: DiagnosticCode::InvalidHeadingLevel,
             message: format!("heading level must be from 1 through 9, found `{found}`"),
             primary_span,
+            file: None,
         }
     }
 
@@ -73,6 +120,7 @@ impl Diagnostic {
             code: DiagnosticCode::InvalidListKind,
             message: format!("list kind must be `.unordered` or `.ordered`, found `{found}`"),
             primary_span,
+            file: None,
         }
     }
 
@@ -83,6 +131,7 @@ impl Diagnostic {
                 "ordered list start must be from 1 through 2147483647, found `{found}`"
             ),
             primary_span,
+            file: None,
         }
     }
 
@@ -91,6 +140,7 @@ impl Diagnostic {
             code: DiagnosticCode::InvalidListStart,
             message: format!("unordered list does not accept `start`, found `{found}`"),
             primary_span,
+            file: None,
         }
     }
 
@@ -99,6 +149,7 @@ impl Diagnostic {
             code: DiagnosticCode::InvalidStringEscape,
             message: format!("invalid string escape `{found}`"),
             primary_span,
+            file: None,
         }
     }
 
@@ -545,6 +596,7 @@ impl Diagnostic {
             code,
             message,
             primary_span,
+            file: None,
         }
     }
 
@@ -553,6 +605,7 @@ impl Diagnostic {
             code: DiagnosticCode::InternalInvariant,
             message: message.to_owned(),
             primary_span,
+            file: None,
         }
     }
 
@@ -571,6 +624,7 @@ impl Diagnostic {
             code: DiagnosticCode::MissingImageArgument,
             message: format!("image requires `{name}`"),
             primary_span,
+            file: None,
         }
     }
 
@@ -579,6 +633,7 @@ impl Diagnostic {
             code: DiagnosticCode::DuplicateImageArgument,
             message: format!("image argument `{name}` may appear only once"),
             primary_span,
+            file: None,
         }
     }
 
@@ -587,6 +642,7 @@ impl Diagnostic {
             code: DiagnosticCode::UnsupportedImageArgument,
             message: format!("image argument `{name}` is not supported by inline images"),
             primary_span,
+            file: None,
         }
     }
 
@@ -599,6 +655,7 @@ impl Diagnostic {
             code: DiagnosticCode::InvalidImageArgument,
             message: format!("image argument `{name}` must be {expected}"),
             primary_span,
+            file: None,
         }
     }
 
@@ -613,6 +670,7 @@ impl Diagnostic {
                 "image {dimension} must be a positive absolute `pt`, `mm`, `cm`, or `in` length representable in EMU, found `{found}`"
             ),
             primary_span,
+            file: None,
         }
     }
 
@@ -621,6 +679,7 @@ impl Diagnostic {
             code: DiagnosticCode::AssetLoadFailed,
             message: format!("failed to load image asset `{source}`: {detail}"),
             primary_span,
+            file: None,
         }
     }
 
@@ -629,6 +688,7 @@ impl Diagnostic {
             code: DiagnosticCode::UnsupportedImageFormat,
             message: format!("image asset `{source}` must contain PNG or JPEG bytes"),
             primary_span,
+            file: None,
         }
     }
     pub(crate) fn missing_field_argument(
@@ -640,6 +700,7 @@ impl Diagnostic {
             code: DiagnosticCode::MissingFieldArgument,
             message: format!("field `{constructor}` requires `{name}`"),
             primary_span,
+            file: None,
         }
     }
 
@@ -652,6 +713,7 @@ impl Diagnostic {
             code: DiagnosticCode::DuplicateFieldArgument,
             message: format!("field `{constructor}` argument `{name}` may appear only once"),
             primary_span,
+            file: None,
         }
     }
 
@@ -665,6 +727,7 @@ impl Diagnostic {
             code: DiagnosticCode::InvalidFieldArgument,
             message: format!("field `{constructor}` argument `{name}` must be {expected}"),
             primary_span,
+            file: None,
         }
     }
 
@@ -677,6 +740,7 @@ impl Diagnostic {
             code: DiagnosticCode::UnsupportedFieldArgument,
             message: format!("field `{constructor}` does not support argument `{name}`"),
             primary_span,
+            file: None,
         }
     }
 
@@ -687,6 +751,7 @@ impl Diagnostic {
                 "unsupported field call `{found}`; expected `@word.page()`, `@word.pages()`, `@word.ref(...)`, or `@word.page_ref(...)`"
             ),
             primary_span,
+            file: None,
         }
     }
 
@@ -695,6 +760,7 @@ impl Diagnostic {
             code: DiagnosticCode::DuplicateMetadata,
             message: "metadata may be declared only once".to_owned(),
             primary_span,
+            file: None,
         }
     }
 
@@ -703,6 +769,7 @@ impl Diagnostic {
             code: DiagnosticCode::DuplicateMetadataProperty,
             message: format!("metadata property `{name}` may appear only once"),
             primary_span,
+            file: None,
         }
     }
 
@@ -715,6 +782,7 @@ impl Diagnostic {
             code: DiagnosticCode::InvalidMetadataProperty,
             message: format!("metadata property `{name}` must be {expected}"),
             primary_span,
+            file: None,
         }
     }
 
@@ -723,6 +791,7 @@ impl Diagnostic {
             code: DiagnosticCode::UnsupportedMetadataProperty,
             message: format!("metadata property `{name}` is not supported"),
             primary_span,
+            file: None,
         }
     }
 
@@ -731,6 +800,7 @@ impl Diagnostic {
             code: DiagnosticCode::DuplicateSettings,
             message: "settings may be declared only once".to_owned(),
             primary_span,
+            file: None,
         }
     }
 
@@ -739,6 +809,7 @@ impl Diagnostic {
             code: DiagnosticCode::DuplicateSettingsProperty,
             message: format!("settings property `{name}` may appear only once"),
             primary_span,
+            file: None,
         }
     }
 
@@ -751,6 +822,7 @@ impl Diagnostic {
             code: DiagnosticCode::InvalidSettingsProperty,
             message: format!("settings property `{name}` must be {expected}"),
             primary_span,
+            file: None,
         }
     }
 
@@ -759,6 +831,7 @@ impl Diagnostic {
             code: DiagnosticCode::UnsupportedSettingsProperty,
             message: format!("settings property `{name}` is not supported"),
             primary_span,
+            file: None,
         }
     }
     pub(crate) fn duplicate_theme(primary_span: SourceSpan) -> Self {
@@ -766,6 +839,7 @@ impl Diagnostic {
             code: DiagnosticCode::DuplicateTheme,
             message: "theme may be declared only once".to_owned(),
             primary_span,
+            file: None,
         }
     }
 
@@ -774,6 +848,7 @@ impl Diagnostic {
             code: DiagnosticCode::DuplicateThemeProperty,
             message: format!("theme property `{name}` may appear only once"),
             primary_span,
+            file: None,
         }
     }
 
@@ -786,6 +861,7 @@ impl Diagnostic {
             code: DiagnosticCode::InvalidThemeProperty,
             message: format!("theme property `{name}` must be {expected}"),
             primary_span,
+            file: None,
         }
     }
 
@@ -794,6 +870,7 @@ impl Diagnostic {
             code: DiagnosticCode::DuplicateStyle,
             message: format!("style `{name}` may be declared only once"),
             primary_span,
+            file: None,
         }
     }
 
@@ -802,6 +879,7 @@ impl Diagnostic {
             code: DiagnosticCode::DuplicateStyleProperty,
             message: format!("style property `{name}` may appear only once"),
             primary_span,
+            file: None,
         }
     }
 
@@ -814,6 +892,7 @@ impl Diagnostic {
             code: DiagnosticCode::InvalidStyleProperty,
             message: format!("style property `{name}` must be {expected}"),
             primary_span,
+            file: None,
         }
     }
 
@@ -822,6 +901,7 @@ impl Diagnostic {
             code: DiagnosticCode::DuplicateParagraphArgument,
             message: format!("paragraph argument `{name}` may appear only once"),
             primary_span,
+            file: None,
         }
     }
 
@@ -834,6 +914,7 @@ impl Diagnostic {
             code: DiagnosticCode::InvalidParagraphArgument,
             message: format!("paragraph argument `{name}` must be {expected}"),
             primary_span,
+            file: None,
         }
     }
 
@@ -842,6 +923,7 @@ impl Diagnostic {
             code: DiagnosticCode::UnsupportedParagraphArgument,
             message: format!("paragraph argument `{name}` is not supported"),
             primary_span,
+            file: None,
         }
     }
 
@@ -850,6 +932,7 @@ impl Diagnostic {
             code: DiagnosticCode::UnknownStyle,
             message: format!("unknown paragraph style `{name}`"),
             primary_span,
+            file: None,
         }
     }
 
@@ -857,9 +940,10 @@ impl Diagnostic {
         Self {
             code: DiagnosticCode::UnsupportedStyleKind,
             message: format!(
-                "style kind `{name}` is not supported; expected `paragraph` or `character`"
+                "style kind `{name}` is not supported; expected `paragraph`, `character`, or `table`"
             ),
             primary_span,
+            file: None,
         }
     }
 
@@ -869,6 +953,7 @@ impl Diagnostic {
             message: "span requires at least one of `style`, `font`, `color`, or a font property"
                 .to_owned(),
             primary_span,
+            file: None,
         }
     }
 
@@ -877,6 +962,7 @@ impl Diagnostic {
             code: DiagnosticCode::DuplicateSpanArgument,
             message: format!("span argument `{name}` may appear only once"),
             primary_span,
+            file: None,
         }
     }
 
@@ -889,6 +975,7 @@ impl Diagnostic {
             code: DiagnosticCode::InvalidSpanArgument,
             message: format!("span argument `{name}` must be {expected}"),
             primary_span,
+            file: None,
         }
     }
 
@@ -897,6 +984,7 @@ impl Diagnostic {
             code: DiagnosticCode::UnsupportedSpanArgument,
             message: format!("span does not support argument `{name}`"),
             primary_span,
+            file: None,
         }
     }
 
@@ -905,6 +993,7 @@ impl Diagnostic {
             code: DiagnosticCode::EmptySpan,
             message: "span must contain inline content".to_owned(),
             primary_span,
+            file: None,
         }
     }
 
@@ -913,6 +1002,16 @@ impl Diagnostic {
             code: DiagnosticCode::UnknownCharacterStyle,
             message: format!("unknown character style `{name}`"),
             primary_span,
+            file: None,
+        }
+    }
+
+    pub(crate) fn unknown_table_style(name: &str, primary_span: SourceSpan) -> Self {
+        Self {
+            code: DiagnosticCode::UnknownTableStyle,
+            message: format!("unknown table style `{name}`"),
+            primary_span,
+            file: None,
         }
     }
 
@@ -926,6 +1025,7 @@ impl Diagnostic {
             code: DiagnosticCode::WrongStyleKind,
             message: format!("style `{name}` is a {found} style; a {expected} style is required"),
             primary_span,
+            file: None,
         }
     }
 
@@ -934,6 +1034,7 @@ impl Diagnostic {
             code: DiagnosticCode::DuplicateSectionArgument,
             message: format!("section argument `{name}` may appear only once"),
             primary_span,
+            file: None,
         }
     }
 
@@ -946,6 +1047,7 @@ impl Diagnostic {
             code: DiagnosticCode::InvalidSectionArgument,
             message: format!("section argument `{name}` must be {expected}"),
             primary_span,
+            file: None,
         }
     }
 
@@ -954,6 +1056,7 @@ impl Diagnostic {
             code: DiagnosticCode::UnsupportedSectionArgument,
             message: format!("section argument `{name}` is not supported"),
             primary_span,
+            file: None,
         }
     }
 
@@ -962,6 +1065,7 @@ impl Diagnostic {
             code: DiagnosticCode::MixedSectionContent,
             message: "document blocks cannot be mixed with explicit sections".to_owned(),
             primary_span,
+            file: None,
         }
     }
 
@@ -970,6 +1074,7 @@ impl Diagnostic {
             code: DiagnosticCode::MissingTextboxArgument,
             message: format!("textbox requires `{name}`"),
             primary_span,
+            file: None,
         }
     }
 
@@ -978,6 +1083,7 @@ impl Diagnostic {
             code: DiagnosticCode::DuplicateTextboxArgument,
             message: format!("textbox argument `{name}` may appear only once"),
             primary_span,
+            file: None,
         }
     }
 
@@ -991,6 +1097,7 @@ impl Diagnostic {
             code: DiagnosticCode::InvalidTextboxArgument,
             message: format!("{constructor} argument `{name}` must be {expected}"),
             primary_span,
+            file: None,
         }
     }
 
@@ -999,6 +1106,7 @@ impl Diagnostic {
             code: DiagnosticCode::UnsupportedTextboxArgument,
             message: format!("textbox argument `{name}` is not supported"),
             primary_span,
+            file: None,
         }
     }
 
@@ -1007,6 +1115,7 @@ impl Diagnostic {
             code: DiagnosticCode::EmptyTextboxBody,
             message: "textbox requires at least one block in its body".to_owned(),
             primary_span,
+            file: None,
         }
     }
 
@@ -1015,6 +1124,96 @@ impl Diagnostic {
             code: DiagnosticCode::NestedTextbox,
             message: "a textbox cannot be nested inside another textbox".to_owned(),
             primary_span,
+            file: None,
+        }
+    }
+
+    pub(crate) fn missing_math_argument(name: &str, primary_span: SourceSpan) -> Self {
+        Self {
+            code: DiagnosticCode::MissingMathArgument,
+            message: format!("math requires {name}"),
+            primary_span,
+            file: None,
+        }
+    }
+
+    pub(crate) fn duplicate_math_argument(name: &str, primary_span: SourceSpan) -> Self {
+        Self {
+            code: DiagnosticCode::DuplicateMathArgument,
+            message: format!("math argument `{name}` may appear only once"),
+            primary_span,
+            file: None,
+        }
+    }
+
+    pub(crate) fn invalid_math_argument(
+        name: &str,
+        expected: &str,
+        primary_span: SourceSpan,
+    ) -> Self {
+        Self {
+            code: DiagnosticCode::InvalidMathArgument,
+            message: format!("math argument `{name}` must be {expected}"),
+            primary_span,
+            file: None,
+        }
+    }
+
+    pub(crate) fn invalid_math_expression(message: &str, primary_span: SourceSpan) -> Self {
+        Self {
+            code: DiagnosticCode::InvalidMathExpression,
+            message: format!("invalid math expression: {message}"),
+            primary_span,
+            file: None,
+        }
+    }
+
+    pub(crate) fn unsupported_math_argument(name: &str, primary_span: SourceSpan) -> Self {
+        Self {
+            code: DiagnosticCode::UnsupportedMathArgument,
+            message: format!("math argument `{name}` is not supported"),
+            primary_span,
+            file: None,
+        }
+    }
+
+    pub(crate) fn missing_code_argument(expected: &str, primary_span: SourceSpan) -> Self {
+        Self {
+            code: DiagnosticCode::MissingCodeArgument,
+            message: format!("`@code` requires {expected}"),
+            primary_span,
+            file: None,
+        }
+    }
+
+    pub(crate) fn duplicate_code_argument(name: &str, primary_span: SourceSpan) -> Self {
+        Self {
+            code: DiagnosticCode::DuplicateCodeArgument,
+            message: format!("`@code` argument `{name}` may appear only once"),
+            primary_span,
+            file: None,
+        }
+    }
+
+    pub(crate) fn invalid_code_argument(
+        name: &str,
+        expected: &str,
+        primary_span: SourceSpan,
+    ) -> Self {
+        Self {
+            code: DiagnosticCode::InvalidCodeArgument,
+            message: format!("`@code` argument `{name}` must be {expected}"),
+            primary_span,
+            file: None,
+        }
+    }
+
+    pub(crate) fn unsupported_code_argument(name: &str, primary_span: SourceSpan) -> Self {
+        Self {
+            code: DiagnosticCode::UnsupportedCodeArgument,
+            message: format!("`@code` argument `{name}` is not supported"),
+            primary_span,
+            file: None,
         }
     }
 

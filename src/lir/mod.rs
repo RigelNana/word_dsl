@@ -10,6 +10,7 @@ mod document;
 mod field;
 mod header_footer;
 mod image;
+mod math;
 mod note;
 mod numbering;
 mod package;
@@ -33,12 +34,17 @@ pub(crate) use custom_xml::WordCustomXmlStoreHandle;
 pub(crate) use document::DocumentBlock;
 pub use document::WordDocument;
 pub(crate) use document::blocks_mce_namespaces;
-pub(crate) use field::{FieldRepresentation, WordField};
+pub(crate) use field::{FieldRepresentation, WordField, WordReferenceMode, WordSeqFormat};
 pub(crate) use header_footer::{
     HeaderFooterHandle, HeaderFooterKind, HeaderFooterPart, HeaderFooterReference, HeaderFooterSlot,
 };
 pub use image::{Emu, EmuSize, InlineImage};
 pub(crate) use image::{ImageFormat, ImageHandle, WordImage, WordImageAlignment};
+pub(crate) use math::{
+    OmmlBarPosition, OmmlFractionType, OmmlMatrixAlign, OmmlNode, OmmlRun, OmmlScript, OmmlStyle,
+    WordMath, WordMathAlignment, WordMathBreakBinary, WordMathBreakBinarySub,
+    WordMathLimitLocation, WordMathSettings,
+};
 pub(crate) use note::{NoteReference, WordNote, WordNoteBody, WordNoteId, WordNoteKind, WordNotes};
 pub(crate) use numbering::{
     AbstractNumberId, AbstractNumbering, HeadingNumberingBinding, NumberId, NumberingInstance,

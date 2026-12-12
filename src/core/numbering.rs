@@ -243,6 +243,16 @@ impl NumberingCatalog {
         self.definitions.get(id.index())
     }
 
+    pub(crate) const fn has_heading_numbering(&self) -> bool {
+        self.heading_numbering.is_some()
+    }
+
+    pub(crate) fn register_internal(&mut self, definition: NumberingDefinition) -> NumberingId {
+        let id = NumberingId::from_index(self.definitions.len());
+        self.definitions.push(definition);
+        id
+    }
+
     pub(crate) fn into_parts(self) -> (Vec<NumberingDefinition>, Option<NumberingId>) {
         (self.definitions, self.heading_numbering)
     }

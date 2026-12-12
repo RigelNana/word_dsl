@@ -260,7 +260,7 @@ fn invalid_tables_report_precise_diagnostics_without_writing() -> Result<(), Box
         ),
         (
             "@table(columns: [1in], style: \"Grid\") { @row { @cell [x] } }\n",
-            DiagnosticCode::UnsupportedTableArgument,
+            DiagnosticCode::InvalidTableArgument,
         ),
         (
             "@table(columns: [1in], span: 2) { @row { @cell [x] } }\n",

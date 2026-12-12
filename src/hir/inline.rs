@@ -1,7 +1,9 @@
 use super::{
-    Bookmark, CharacterStyleId, CharacterStyleProperties, CommentRange, HirAssetId, HirBookmarkId,
-    ImageSizeSpec, InlineContentControl, InlineFieldIntent, NoteReference, RevisionRange,
+    Bookmark, CharacterStyleId, CharacterStyleProperties, CommentRange, FontSize, HirAssetId,
+    HirBookmarkId, ImageSizeSpec, InlineContentControl, InlineFieldIntent, NoteReference,
+    RevisionRange, RgbColor,
 };
+use crate::math::MathExpr;
 use crate::source::{SourceSpan, TextProvenance};
 
 pub(crate) struct InlineSequence {
@@ -66,6 +68,51 @@ pub(crate) enum Inline {
     Symbol(InlineSymbol),
     Link(Hyperlink),
     Image(InlineFigure),
+    Math(InlineMath),
+}
+
+pub(crate) struct InlineMath {
+    expression: MathExpr,
+    display: bool,
+    font_size: Option<FontSize>,
+    color: Option<RgbColor>,
+    origin: SourceSpan,
+}
+
+impl InlineMath {
+    pub(crate) const fn new(
+        expression: MathExpr,
+        display: bool,
+        font_size: Option<FontSize>,
+        color: Option<RgbColor>,
+        origin: SourceSpan,
+    ) -> Self {
+        Self {
+            expression,
+            display,
+            font_size,
+            color,
+            origin,
+        }
+    }
+
+    pub(crate) fn into_parts(
+        self,
+    ) -> (
+        MathExpr,
+        bool,
+        Option<FontSize>,
+        Option<RgbColor>,
+        SourceSpan,
+    ) {
+        (
+            self.expression,
+            self.display,
+            self.font_size,
+            self.color,
+            self.origin,
+        )
+    }
 }
 
 pub(crate) struct InlineSymbol {

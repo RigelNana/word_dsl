@@ -9,40 +9,242 @@ pub(super) struct ListNesting {
 
 /// Desugaring state shared by every content control in the document: the
 /// declared custom XML store namespace, the declared numbering definitions,
-/// the active list nesting state, the source-order content-control identifier
-/// allocator, and the registry of every assigned id.
+/// declared presets, the active list nesting state, the source-order content-control
+/// identifier allocator, and the registry of every assigned id.
 pub(super) struct ContentControlContext<'a> {
-    stores: &'a IndexMap<String, CustomXmlStoreId>,
+    graph: Option<&'a ModuleGraph>,
+    stores: &'a IndexMap<(ModuleId, String), CustomXmlStoreId>,
     numberings: &'a NumberingCatalog,
-    numbering_names: &'a IndexMap<String, NumberingId>,
+    numbering_names: &'a IndexMap<(ModuleId, String), NumberingId>,
+    presets: &'a PresetCatalog,
+    caption_settings: &'a CaptionSettings,
     evaluation: &'a Evaluation,
     instance: ExpansionId,
     list_nesting: Option<ListNesting>,
+    prose_style: Option<ParagraphStyleId>,
     next_ordinal: u32,
     assigned: IndexMap<u32, SourceSpan>,
 }
 
 impl<'a> ContentControlContext<'a> {
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn new(
-        stores: &'a IndexMap<String, CustomXmlStoreId>,
+        graph: Option<&'a ModuleGraph>,
+        stores: &'a IndexMap<(ModuleId, String), CustomXmlStoreId>,
         numberings: &'a NumberingCatalog,
-        numbering_names: &'a IndexMap<String, NumberingId>,
+        numbering_names: &'a IndexMap<(ModuleId, String), NumberingId>,
+        presets: &'a PresetCatalog,
+        caption_settings: &'a CaptionSettings,
+        prose_style: Option<ParagraphStyleId>,
         evaluation: &'a Evaluation,
     ) -> Self {
         Self {
+            graph,
             stores,
             numberings,
             numbering_names,
+            presets,
+            caption_settings,
             evaluation,
             instance: Evaluation::root_instance(),
             list_nesting: None,
+            prose_style,
             next_ordinal: 0,
             assigned: IndexMap::new(),
         }
     }
 
-    pub(super) fn numbering_id(&self, name: &str) -> Option<NumberingId> {
-        self.numbering_names.get(name).copied()
+    pub(super) const fn active_prose_style(&self) -> Option<ParagraphStyleId> {
+        self.prose_style
+    }
+
+    pub(super) fn replace_prose_style(
+        &mut self,
+        prose_style: Option<ParagraphStyleId>,
+    ) -> Option<ParagraphStyleId> {
+        std::mem::replace(&mut self.prose_style, prose_style)
+    }
+
+    pub(super) const fn caption_settings(&self) -> &'a CaptionSettings {
+        self.caption_settings
+    }
+
+    pub(super) fn current_module(&self) -> ModuleId {
+        self.evaluation.module_of(self.instance)
+    }
+
+    pub(super) fn current_file_id(&self) -> u32 {
+        self.current_module().raw()
+    }
+
+    pub(super) fn scope_chain(&self) -> Vec<ModuleId> {
+        self.evaluation.scope_chain(self.instance)
+    }
+
+    pub(super) fn resolve_alias(&self, alias: &str) -> Option<ModuleId> {
+        let graph = self.graph?;
+        let scope = self.scope_chain();
+        graph.resolve_alias_in_scope(&scope, alias)
+    }
+
+    pub(super) fn resolve_numbering_ref(
+        &self,
+        reference: &str,
+        origin: SourceSpan,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) -> Result<Option<NumberingId>, ()> {
+        let stamped = origin.with_file_id(self.current_file_id());
+        let parts: Vec<&str> = reference.split('.').collect();
+        match parts.as_slice() {
+            ["numbering", name] => {
+                let scope = self.scope_chain();
+                let found = scope
+                    .iter()
+                    .find_map(|&mod_id| self.numbering_names.get(&(mod_id, (*name).to_owned())))
+                    .copied();
+                if found.is_none() {
+                    diagnostics.push(Diagnostic::unknown_numbering(name, stamped));
+                }
+                Ok(found)
+            }
+            [alias, "numbering", name] => {
+                let Some(target_mod) = self.resolve_alias(alias) else {
+                    diagnostics.push(Diagnostic::unknown_import_alias(alias, stamped));
+                    return Ok(None);
+                };
+                let found = self
+                    .numbering_names
+                    .get(&(target_mod, (*name).to_owned()))
+                    .copied();
+                if found.is_none() {
+                    diagnostics.push(Diagnostic::unknown_numbering(reference, stamped));
+                }
+                Ok(found)
+            }
+            _ => Err(()),
+        }
+    }
+
+    pub(super) fn resolve_store_ref(
+        &self,
+        reference: &str,
+        origin: SourceSpan,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) -> Option<CustomXmlStoreId> {
+        let stamped = origin.with_file_id(self.current_file_id());
+        let parts: Vec<&str> = reference.split('.').collect();
+        match parts.as_slice() {
+            [name] | ["data_stores", name] => {
+                let scope = self.scope_chain();
+                let found = scope
+                    .iter()
+                    .find_map(|&mod_id| self.stores.get(&(mod_id, (*name).to_owned())))
+                    .copied();
+                if found.is_none() {
+                    diagnostics.push(Diagnostic::unknown_data_store(reference, stamped));
+                }
+                found
+            }
+            [alias, "data_stores", name] | [alias, name] => {
+                let Some(target_mod) = self.resolve_alias(alias) else {
+                    diagnostics.push(Diagnostic::unknown_import_alias(alias, stamped));
+                    return None;
+                };
+                let found = self.stores.get(&(target_mod, (*name).to_owned())).copied();
+                if found.is_none() {
+                    diagnostics.push(Diagnostic::unknown_data_store(reference, stamped));
+                }
+                found
+            }
+            _ => {
+                diagnostics.push(Diagnostic::unknown_data_store(reference, stamped));
+                None
+            }
+        }
+    }
+
+    pub(super) fn resolve_page_preset(
+        &self,
+        reference: &str,
+        origin: SourceSpan,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) -> Option<PageSetup> {
+        let stamped = origin.with_file_id(self.current_file_id());
+        let parts: Vec<&str> = reference.split('.').collect();
+        match parts.as_slice() {
+            ["presets", name] => {
+                let scope = self.scope_chain();
+                let found = scope
+                    .iter()
+                    .find_map(|&mod_id| self.presets.page.get(&(mod_id, (*name).to_owned())))
+                    .cloned();
+                if found.is_none() {
+                    diagnostics.push(Diagnostic::unknown_preset(reference, "page", stamped));
+                }
+                found
+            }
+            [alias, "presets", name] | [alias, name] => {
+                let Some(target_mod) = self.resolve_alias(alias) else {
+                    diagnostics.push(Diagnostic::unknown_import_alias(alias, stamped));
+                    return None;
+                };
+                let found = self
+                    .presets
+                    .page
+                    .get(&(target_mod, (*name).to_owned()))
+                    .cloned();
+                if found.is_none() {
+                    diagnostics.push(Diagnostic::unknown_preset(reference, "page", stamped));
+                }
+                found
+            }
+            _ => {
+                diagnostics.push(Diagnostic::unknown_preset(reference, "page", stamped));
+                None
+            }
+        }
+    }
+
+    pub(super) fn resolve_doc_grid_preset(
+        &self,
+        reference: &str,
+        origin: SourceSpan,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) -> Option<DocumentGrid> {
+        let stamped = origin.with_file_id(self.current_file_id());
+        let parts: Vec<&str> = reference.split('.').collect();
+        match parts.as_slice() {
+            ["presets", name] => {
+                let scope = self.scope_chain();
+                let found = scope
+                    .iter()
+                    .find_map(|&mod_id| self.presets.doc_grid.get(&(mod_id, (*name).to_owned())))
+                    .copied();
+                if found.is_none() {
+                    diagnostics.push(Diagnostic::unknown_preset(reference, "doc_grid", stamped));
+                }
+                found
+            }
+            [alias, "presets", name] | [alias, name] => {
+                let Some(target_mod) = self.resolve_alias(alias) else {
+                    diagnostics.push(Diagnostic::unknown_import_alias(alias, stamped));
+                    return None;
+                };
+                let found = self
+                    .presets
+                    .doc_grid
+                    .get(&(target_mod, (*name).to_owned()))
+                    .copied();
+                if found.is_none() {
+                    diagnostics.push(Diagnostic::unknown_preset(reference, "doc_grid", stamped));
+                }
+                found
+            }
+            _ => {
+                diagnostics.push(Diagnostic::unknown_preset(reference, "doc_grid", stamped));
+                None
+            }
+        }
     }
 
     pub(super) fn numbering_definition(&self, id: NumberingId) -> Option<&NumberingDefinition> {
@@ -66,6 +268,14 @@ impl<'a> ContentControlContext<'a> {
 
     pub(super) fn expanded_blocks(&self, origin: SourceSpan) -> Option<Vec<ExpandedBlock>> {
         self.evaluation.expanded_blocks(self.instance, origin)
+    }
+
+    pub(super) fn expanded_blocks_for(
+        &self,
+        instance: ExpansionId,
+        origin: SourceSpan,
+    ) -> Option<Vec<ExpandedBlock>> {
+        self.evaluation.expanded_blocks(instance, origin)
     }
 
     pub(super) fn expanded_list_entries(
@@ -105,6 +315,10 @@ impl<'a> ContentControlContext<'a> {
         self.evaluation.constructor_bool(self.instance, origin)
     }
 
+    pub(super) fn constructor_string(&self, origin: SourceSpan) -> Option<&str> {
+        self.evaluation.constructor_string(self.instance, origin)
+    }
+
     /// Assigns a deterministic id: the explicit id when provided, otherwise
     /// `0x4000_0000` plus the source-order ordinal. Generated ids skip any
     /// value already assigned, so explicit and generated ids can never
@@ -138,21 +352,25 @@ impl<'a> ContentControlContext<'a> {
     }
 }
 
-impl SurfaceDesugar {
+impl SurfaceDesugar<'_> {
     /// Lowers every `data_store` declaration into a typed catalog plus the
     /// name-to-handle namespace used by content-control bindings. A store is
     /// registered only when its name, item id, and XML payload all lower
     /// successfully; every other failure is reported and the store is absent.
     pub(super) fn lower_data_stores(
-        declarations: Vec<syntax::DataStore>,
+        declarations: Vec<(ModuleId, syntax::DataStore)>,
         diagnostics: &mut Vec<Diagnostic>,
-    ) -> (CustomXmlCatalog, IndexMap<String, CustomXmlStoreId>) {
+    ) -> (
+        CustomXmlCatalog,
+        IndexMap<(ModuleId, String), CustomXmlStoreId>,
+    ) {
         let mut catalog = CustomXmlCatalog::new();
-        let mut names = IndexMap::<String, CustomXmlStoreId>::new();
-        let mut seen_names = IndexMap::<String, ()>::new();
+        let mut names = IndexMap::<(ModuleId, String), CustomXmlStoreId>::new();
+        let mut seen_names = IndexMap::<(ModuleId, String), ()>::new();
         let mut item_ids = IndexMap::<String, ()>::new();
-        for declaration in declarations {
-            let origin = declaration.origin();
+        for (module_id, declaration) in declarations {
+            let file_id = module_id.raw();
+            let origin = declaration.origin().with_file_id(file_id);
             let Some(name_token) = declaration.name() else {
                 diagnostics.push(Diagnostic::internal_invariant(
                     "parsed data store has no name",
@@ -161,8 +379,9 @@ impl SurfaceDesugar {
                 continue;
             };
             let name = name_token.text().to_owned();
-            let name_span = SourceSpan::from_range(name_token.text_range());
-            if seen_names.insert(name.clone(), ()).is_some() {
+            let name_span = SourceSpan::from_range(name_token.text_range()).with_file_id(file_id);
+            let key = (module_id, name.clone());
+            if seen_names.insert(key.clone(), ()).is_some() {
                 diagnostics.push(Diagnostic::duplicate_data_store(&name, name_span));
                 continue;
             }
@@ -171,6 +390,7 @@ impl SurfaceDesugar {
             let mut xml = None;
             let mut schemas = None;
             let mut seen = IndexMap::<String, ()>::new();
+            let before = diagnostics.len();
             for property in declaration.properties() {
                 let property_origin = property.origin();
                 let Some(property_name_token) = property.name() else {
@@ -222,6 +442,7 @@ impl SurfaceDesugar {
             {
                 diagnostics.push(Diagnostic::duplicate_data_store_item_id(item_id, name_span));
             }
+            ModuleGraph::stamp_diagnostics(diagnostics, before, module_id);
             let Some(item_id) = item_id else { continue };
             let Some(xml) = xml else { continue };
             let id = catalog.register(CustomXmlStore::new(
@@ -230,7 +451,7 @@ impl SurfaceDesugar {
                 schemas.unwrap_or_default(),
                 origin,
             ));
-            names.insert(name, id);
+            names.insert(key, id);
         }
         (catalog, names)
     }
@@ -672,17 +893,9 @@ impl SurfaceDesugar {
             diagnostics.push(Diagnostic::missing_data_store_binding(origin));
             None
         } else if let Some(store_name) = store_name {
-            match context.stores.get(&store_name) {
-                Some(&store) => Some(DataBinding::new(
-                    store,
-                    xpath.unwrap_or_default(),
-                    prefix_mappings,
-                )),
-                None => {
-                    diagnostics.push(Diagnostic::unknown_data_store(&store_name, origin));
-                    None
-                }
-            }
+            context
+                .resolve_store_ref(&store_name, origin, diagnostics)
+                .map(|store| DataBinding::new(store, xpath.unwrap_or_default(), prefix_mappings))
         } else {
             None
         };
@@ -1046,11 +1259,15 @@ impl SurfaceDesugar {
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Option<String> {
         let origin = expression.origin();
-        let name = (!expression.is_negative())
-            .then(|| expression.scalar_token())
-            .flatten()
-            .filter(|token| token.kind() == syntax::SyntaxKind::Identifier)
-            .map(|token| token.text().to_owned());
+        let name = if let Some(qualified) = Self::qualified_name(&expression) {
+            Some(qualified)
+        } else {
+            (!expression.is_negative())
+                .then(|| expression.scalar_token())
+                .flatten()
+                .filter(|token| token.kind() == syntax::SyntaxKind::Identifier)
+                .map(|token| token.text().to_owned())
+        };
         if name.is_none() {
             diagnostics.push(Diagnostic::invalid_content_control_property(
                 "store",
@@ -1327,9 +1544,19 @@ mod tests {
         let stores = IndexMap::new();
         let numberings = NumberingCatalog::default();
         let numbering_names = IndexMap::new();
+        let presets = PresetCatalog::default();
+        let caption_settings = CaptionSettings::default();
         let evaluation = Evaluation::empty();
-        let mut context =
-            ContentControlContext::new(&stores, &numberings, &numbering_names, &evaluation);
+        let mut context = ContentControlContext::new(
+            None,
+            &stores,
+            &numberings,
+            &numbering_names,
+            &presets,
+            &caption_settings,
+            None,
+            &evaluation,
+        );
         let origin = SourceSpan::empty(0);
 
         // An explicit id that happens to fall inside the generated domain is

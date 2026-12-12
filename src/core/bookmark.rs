@@ -60,6 +60,10 @@ impl Bookmark {
         }
     }
 
+    pub(crate) fn content_mut(&mut self) -> &mut InlineSequence {
+        &mut self.content
+    }
+
     pub(crate) fn into_parts(self) -> (CoreBookmarkId, InlineSequence, SourceSpan) {
         (self.id, self.content, self.origin)
     }
@@ -84,6 +88,29 @@ impl BookmarkCatalog {
         self.by_name.insert(name, id);
         self.origins.push(origin);
         Ok(id)
+    }
+
+    /// Registers an internal generated bookmark (for bibliography jump targets) using a NUL-prefixed
+    /// key that cannot collide with user-declared bookmark names.
+    pub(crate) fn register_internal(
+        &mut self,
+        key: &str,
+        origin: SourceSpan,
+    ) -> (CoreBookmarkId, BookmarkName) {
+        let internal_name = format!("\0bib:{key}");
+        if let Some(existing) = self.by_name.get(&internal_name).copied() {
+            return (existing, BookmarkName::new(internal_name, origin));
+        }
+        let id = CoreBookmarkId::from_index(self.origins.len());
+        self.by_name.insert(internal_name.clone(), id);
+        self.origins.push(origin);
+        (id, BookmarkName::new(internal_name, origin))
+    }
+
+    pub(crate) fn name_by_id(&self, id: CoreBookmarkId) -> Option<&str> {
+        self.by_name
+            .get_index(id.index())
+            .map(|(name, _)| name.as_str())
     }
 
     pub(crate) fn into_symbols(self) -> Vec<(String, SourceSpan)> {

@@ -6,6 +6,7 @@ impl Diagnostic {
             code: DiagnosticCode::MissingRevisionArgument,
             message: format!("revision requires `{name}`"),
             primary_span,
+            file: None,
         }
     }
 
@@ -14,6 +15,7 @@ impl Diagnostic {
             code: DiagnosticCode::DuplicateRevisionArgument,
             message: format!("revision argument `{name}` may appear only once"),
             primary_span,
+            file: None,
         }
     }
 
@@ -26,6 +28,7 @@ impl Diagnostic {
             code: DiagnosticCode::InvalidRevisionArgument,
             message: format!("revision argument `{name}` must be {expected}"),
             primary_span,
+            file: None,
         }
     }
 
@@ -34,6 +37,7 @@ impl Diagnostic {
             code: DiagnosticCode::UnsupportedRevisionArgument,
             message: format!("revision does not support argument `{name}`"),
             primary_span,
+            file: None,
         }
     }
 
@@ -42,6 +46,7 @@ impl Diagnostic {
             code: DiagnosticCode::EmptyRevision,
             message: "revision must contain inline content".to_owned(),
             primary_span,
+            file: None,
         }
     }
 
@@ -50,6 +55,7 @@ impl Diagnostic {
             code: DiagnosticCode::RevisionInUnsupportedStory,
             message: format!("revision ranges are not supported in {story}"),
             primary_span,
+            file: None,
         }
     }
 
@@ -58,6 +64,7 @@ impl Diagnostic {
             code: DiagnosticCode::NestedRevision,
             message: "revision ranges cannot be nested".to_owned(),
             primary_span,
+            file: None,
         }
     }
 
@@ -66,6 +73,7 @@ impl Diagnostic {
             code: DiagnosticCode::UnsupportedRevisionContent,
             message: format!("revision content does not support {content}"),
             primary_span,
+            file: None,
         }
     }
 }

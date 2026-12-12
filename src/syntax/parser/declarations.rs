@@ -6,7 +6,13 @@ impl<'source, 'tokens> Parser<'source, 'tokens> {
         self.expect(SyntaxKind::PreambleFence);
         self.eat_root_layout();
         while !self.at_end() && !self.at(SyntaxKind::PreambleFence) {
-            if self.at_identifier_text("metadata") {
+            if self.at_identifier_text("import") {
+                self.parse_import();
+            } else if self.at_identifier_text("preset") {
+                self.parse_preset();
+            } else if self.at_identifier_text("bibliography") {
+                self.parse_bibliography_decl();
+            } else if self.at_identifier_text("metadata") {
                 self.parse_metadata();
             } else if self.at_identifier_text("settings") {
                 self.parse_settings();
@@ -35,6 +41,50 @@ impl<'source, 'tokens> Parser<'source, 'tokens> {
             self.eat_root_layout();
         }
         self.expect(SyntaxKind::PreambleFence);
+        self.finish();
+    }
+
+    fn parse_import(&mut self) {
+        self.start(SyntaxKind::Import);
+        self.bump();
+        self.eat_expression_layout();
+        self.expect(SyntaxKind::StringLiteral);
+        self.eat_expression_layout();
+        if self.at_identifier_text("as") {
+            self.bump();
+            self.eat_expression_layout();
+            self.expect(SyntaxKind::Identifier);
+        } else {
+            self.expected(SyntaxKind::Identifier);
+        }
+        self.finish();
+    }
+
+    fn parse_preset(&mut self) {
+        self.start(SyntaxKind::Preset);
+        self.bump();
+        self.eat_expression_layout();
+        self.expect(SyntaxKind::Identifier);
+        self.eat_expression_layout();
+        self.expect(SyntaxKind::Colon);
+        self.eat_expression_layout();
+        self.expect(SyntaxKind::Identifier);
+        self.eat_expression_layout();
+        self.parse_property_block(SyntaxKind::PresetProperty);
+        self.finish();
+    }
+
+    fn parse_bibliography_decl(&mut self) {
+        self.start(SyntaxKind::Bibliography);
+        self.bump();
+        self.eat_expression_layout();
+        if self.at(SyntaxKind::StringLiteral) {
+            self.bump();
+        } else if self.at(SyntaxKind::LeftBrace) {
+            self.parse_property_block(SyntaxKind::BibliographyProperty);
+        } else {
+            self.expected_description("string literal or `{`");
+        }
         self.finish();
     }
 
@@ -78,6 +128,10 @@ impl<'source, 'tokens> Parser<'source, 'tokens> {
                 self.expect(SyntaxKind::Identifier);
             }
             self.finish();
+        } else if self.at(SyntaxKind::Identifier)
+            && self.kind_after_expression_layout(self.position + 1) == Some(SyntaxKind::Dot)
+        {
+            self.parse_qualified_name_expression();
         } else {
             self.expect(SyntaxKind::Identifier);
         }
@@ -223,7 +277,7 @@ impl<'source, 'tokens> Parser<'source, 'tokens> {
             self.bump();
             self.eat_expression_layout();
             if self.expect(SyntaxKind::LeftBrace) {
-                self.parse_document_body(true, false, false);
+                self.parse_document_body(true, true, true);
                 self.expect(SyntaxKind::RightBrace);
             }
         } else if self.at(SyntaxKind::InlineKeyword) {
@@ -313,6 +367,10 @@ impl<'source, 'tokens> Parser<'source, 'tokens> {
                 }
             }
             self.expect(SyntaxKind::RightBrace);
+        } else if self.at(SyntaxKind::Identifier)
+            && self.kind_after_expression_layout(self.position + 1) == Some(SyntaxKind::Dot)
+        {
+            self.parse_qualified_name_expression();
         } else {
             self.expect(SyntaxKind::Identifier);
         }

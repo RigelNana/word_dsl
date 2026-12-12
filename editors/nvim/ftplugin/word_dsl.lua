@@ -7,5 +7,7 @@ vim.bo.softtabstop = 2
 
 local ok, word_dsl = pcall(require, "word_dsl")
 if ok then
-  word_dsl.attach_buffer_commands(vim.api.nvim_get_current_buf())
+  local bufnr = vim.api.nvim_get_current_buf()
+  word_dsl.attach_buffer_commands(bufnr)
+  word_dsl.maybe_start_treesitter(bufnr)
 end

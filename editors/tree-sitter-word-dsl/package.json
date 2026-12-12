@@ -1,0 +1,13 @@
+{
+  "name": "tree-sitter-word-dsl",
+  "version": "0.1.0",
+  "description": "Tree-sitter grammar for Word DSL (.wdsl)",
+  "license": "MIT",
+  "keywords": ["tree-sitter", "word-dsl", "docx", "ooxml"],
+  "files": [
+    "grammar.js",
+    "src",
+    "queries",
+    "tree-sitter.json"
+  ]
+}

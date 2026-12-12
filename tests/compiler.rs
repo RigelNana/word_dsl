@@ -56,6 +56,16 @@ mod textboxes;
 mod v029_academic_layout;
 #[path = "compiler/v030_east_asia_typography.rs"]
 mod v030_east_asia_typography;
+#[path = "compiler/v031_math.rs"]
+mod v031_math;
+#[path = "compiler/v032_modules.rs"]
+mod v032_modules;
+#[path = "compiler/v033_bib_and_captions.rs"]
+mod v033_bib_and_captions;
+#[path = "compiler/v034_prose_style.rs"]
+mod v034_prose_style;
+#[path = "compiler/v035_table_styles_and_code.rs"]
+mod v035_table_styles_and_code;
 
 #[derive(Debug, Eq, PartialEq)]
 struct ObservedRun {

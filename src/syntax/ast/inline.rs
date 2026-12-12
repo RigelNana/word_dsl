@@ -76,6 +76,8 @@ pub(crate) enum Inline {
     Symbol(InlineSymbol),
     Link(Link),
     Image(Image),
+    Math(InlineMath),
+    Cite(CiteInline),
 }
 
 impl Inline {
@@ -103,6 +105,8 @@ impl Inline {
             SyntaxKind::InlineSymbol => Some(Self::Symbol(InlineSymbol { syntax })),
             SyntaxKind::Link => Some(Self::Link(Link { syntax })),
             SyntaxKind::Image => Image::cast(syntax).map(Self::Image),
+            SyntaxKind::InlineMath => Some(Self::Math(InlineMath { syntax })),
+            SyntaxKind::Cite => Some(Self::Cite(CiteInline { syntax })),
             _ => None,
         }
     }
@@ -140,6 +144,24 @@ impl InlineContentControl {
 
 pub(crate) struct InlineText {
     syntax: SyntaxNode,
+}
+
+pub(crate) struct CiteInline {
+    syntax: SyntaxNode,
+}
+
+impl CiteInline {
+    pub(crate) fn call_arguments(&self) -> impl Iterator<Item = CallArgument> + '_ {
+        self.syntax
+            .children()
+            .find(|child| child.kind() == SyntaxKind::ArgumentList)
+            .into_iter()
+            .flat_map(|arguments| arguments.children().filter_map(CallArgument::cast))
+    }
+
+    pub(crate) fn origin(&self) -> SourceSpan {
+        SourceSpan::from_range(self.syntax.text_range())
+    }
 }
 
 impl InlineText {
@@ -429,6 +451,38 @@ impl Span {
 
     pub(crate) fn content(&self) -> Option<InlineSequence> {
         self.syntax.children().find_map(InlineSequence::cast)
+    }
+
+    pub(crate) fn origin(&self) -> SourceSpan {
+        SourceSpan::from_range(self.syntax.text_range())
+    }
+}
+
+pub(crate) struct InlineMath {
+    syntax: SyntaxNode,
+}
+
+impl InlineMath {
+    pub(crate) fn call_arguments(&self) -> impl Iterator<Item = CallArgument> + '_ {
+        self.syntax
+            .children()
+            .find(|child| child.kind() == SyntaxKind::ArgumentList)
+            .into_iter()
+            .flat_map(|arguments| arguments.children().filter_map(CallArgument::cast))
+    }
+
+    pub(crate) fn content_token(&self) -> Option<SyntaxToken> {
+        self.syntax
+            .children_with_tokens()
+            .filter_map(|element| element.into_token())
+            .find(|token| token.kind() == SyntaxKind::MathContent)
+    }
+
+    pub(crate) fn has_body(&self) -> bool {
+        self.syntax
+            .children_with_tokens()
+            .filter_map(|element| element.into_token())
+            .any(|token| matches!(token.kind(), SyntaxKind::LeftBracket | SyntaxKind::Dollar))
     }
 
     pub(crate) fn origin(&self) -> SourceSpan {

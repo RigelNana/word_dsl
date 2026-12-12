@@ -1,14 +1,15 @@
 use indexmap::IndexMap;
 
 use crate::diagnostic::Diagnostic;
+use crate::module::{ModuleGraph, ModuleId};
 use crate::source::SourceSpan;
 use crate::syntax::{self, SyntaxKind};
 
 use super::InputType;
-use super::callable::{CallableCatalog, validate_argument_shape};
+use super::callable::{CallableCatalog, CallableKey, CallableSpecRef};
 use super::input::{DecimalValue, EnumValue, InputValue};
 use super::match_plan::ResolvedMatchPlan;
-use super::type_catalog::TypeCatalog;
+use super::type_catalog::{EnumKey, TypeCatalog};
 
 const MAX_EXPRESSION_NODES: usize = 512;
 
@@ -68,7 +69,7 @@ pub(super) enum TypedExprNode {
         right: Box<TypedExprPlan>,
     },
     FunctionCall {
-        name: String,
+        key: CallableKey,
         arguments: Vec<Option<TypedExprPlan>>,
     },
     ListComprehension {
@@ -83,6 +84,7 @@ pub(super) enum TypedExprNode {
 pub(super) enum NameRoot {
     Params(String),
     Value(String),
+    ModuleBinding(ModuleId, String),
 }
 
 #[derive(Clone, Debug)]
@@ -123,26 +125,33 @@ struct PlanToken {
 #[allow(clippy::too_many_arguments)]
 pub(super) fn lower_expression(
     expression: &syntax::Expression,
+    scope: &[ModuleId],
+    graph: &ModuleGraph,
     parameters: &IndexMap<String, InputType>,
     values: &IndexMap<String, InputType>,
+    module_bindings: &IndexMap<(ModuleId, String), InputType>,
     types: &TypeCatalog,
     catalog: Option<&CallableCatalog>,
     expected: Option<&InputType>,
     diagnostics: &mut Vec<Diagnostic>,
 ) -> Option<TypedExprPlan> {
+    let file_id = scope.first().copied().unwrap_or(ModuleId::ROOT).raw();
     if let Some(if_expression) = expression.if_expression() {
         let branches = if_expression.expressions().collect::<Vec<_>>();
         if branches.len() != 3 {
             diagnostics.push(Diagnostic::internal_invariant(
                 "parsed conditional expression must contain three expressions",
-                if_expression.origin(),
+                if_expression.origin().with_file_id(file_id),
             ));
             return None;
         }
         let condition = lower_expression(
             &branches[0],
+            scope,
+            graph,
             parameters,
             values,
+            module_bindings,
             types,
             catalog,
             Some(&InputType::Bool),
@@ -151,17 +160,20 @@ pub(super) fn lower_expression(
         if !type_compatible(&InputType::Bool, condition.kind()) {
             diagnostics.push(Diagnostic::non_boolean_condition(
                 &condition.kind().name(),
-                branches[0].origin(),
+                branches[0].origin().with_file_id(file_id),
             ));
             return None;
         }
-        let (then_plan, else_plan) = if ScalarPlanLowerer::expected_enum_name(expected).is_none()
+        let (then_plan, else_plan) = if ScalarPlanLowerer::expected_enum_key(expected).is_none()
             && branches[1].dot_variant().is_some()
         {
             let else_plan = lower_expression(
                 &branches[2],
+                scope,
+                graph,
                 parameters,
                 values,
+                module_bindings,
                 types,
                 catalog,
                 expected,
@@ -169,8 +181,11 @@ pub(super) fn lower_expression(
             )?;
             let then_plan = lower_expression(
                 &branches[1],
+                scope,
+                graph,
                 parameters,
                 values,
+                module_bindings,
                 types,
                 catalog,
                 Some(else_plan.kind()),
@@ -180,8 +195,11 @@ pub(super) fn lower_expression(
         } else {
             let then_plan = lower_expression(
                 &branches[1],
+                scope,
+                graph,
                 parameters,
                 values,
+                module_bindings,
                 types,
                 catalog,
                 expected,
@@ -189,8 +207,11 @@ pub(super) fn lower_expression(
             )?;
             let else_plan = lower_expression(
                 &branches[2],
+                scope,
+                graph,
                 parameters,
                 values,
+                module_bindings,
                 types,
                 catalog,
                 expected.or(Some(then_plan.kind())),
@@ -207,14 +228,14 @@ pub(super) fn lower_expression(
                     then_plan.kind().name(),
                     else_plan.kind().name()
                 ),
-                if_expression.origin(),
+                if_expression.origin().with_file_id(file_id),
             ));
             return None;
         }
-        let kind = merge_compatible_types(then_plan.kind(), else_plan.kind());
+        let kind = ScalarPlanLowerer::merge_compatible_types(then_plan.kind(), else_plan.kind());
         return Some(TypedExprPlan {
             kind,
-            origin: if_expression.origin(),
+            origin: if_expression.origin().with_file_id(file_id),
             node: TypedExprNode::Conditional {
                 condition: Box::new(condition),
                 then_plan: Box::new(then_plan),
@@ -227,14 +248,17 @@ pub(super) fn lower_expression(
         let Some(scrutinee_expression) = match_expression.scrutinee() else {
             diagnostics.push(Diagnostic::internal_invariant(
                 "parsed match expression has no scrutinee",
-                match_expression.origin(),
+                match_expression.origin().with_file_id(file_id),
             ));
             return None;
         };
         let scrutinee = lower_expression(
             &scrutinee_expression,
+            scope,
+            graph,
             parameters,
             values,
+            module_bindings,
             types,
             catalog,
             None,
@@ -246,17 +270,19 @@ pub(super) fn lower_expression(
             let Some(pattern) = arm.pattern() else {
                 diagnostics.push(Diagnostic::internal_invariant(
                     "parsed match arm has no pattern",
-                    arm.origin(),
+                    arm.origin().with_file_id(file_id),
                 ));
                 return None;
             };
             patterns.push(pattern);
         }
         let match_plan = ResolvedMatchPlan::build(
+            scope,
+            graph,
             types,
             scrutinee.kind(),
             &patterns,
-            match_expression.origin(),
+            match_expression.origin().with_file_id(file_id),
             diagnostics,
         )?;
         let mut result_type: Option<InputType> = None;
@@ -265,7 +291,7 @@ pub(super) fn lower_expression(
             let Some(value) = arm.value() else {
                 diagnostics.push(Diagnostic::internal_invariant(
                     "parsed expression match arm has no value",
-                    arm.origin(),
+                    arm.origin().with_file_id(file_id),
                 ));
                 return None;
             };
@@ -277,8 +303,11 @@ pub(super) fn lower_expression(
             }
             let arm_plan = lower_expression(
                 &value,
+                scope,
+                graph,
                 parameters,
                 &scoped_values,
+                module_bindings,
                 types,
                 catalog,
                 expected.or(result_type.as_ref()),
@@ -290,11 +319,14 @@ pub(super) fn lower_expression(
                         "match",
                         "arms of the same type",
                         &format!("{} and {}", expected_arm.name(), arm_plan.kind().name()),
-                        arm.origin(),
+                        arm.origin().with_file_id(file_id),
                     ));
                     return None;
                 }
-                result_type = Some(merge_compatible_types(expected_arm, arm_plan.kind()));
+                result_type = Some(ScalarPlanLowerer::merge_compatible_types(
+                    expected_arm,
+                    arm_plan.kind(),
+                ));
             } else {
                 result_type = Some(arm_plan.kind().clone());
             }
@@ -303,7 +335,7 @@ pub(super) fn lower_expression(
         let kind = result_type.unwrap_or(InputType::Unknown);
         return Some(TypedExprPlan {
             kind,
-            origin: match_expression.origin(),
+            origin: match_expression.origin().with_file_id(file_id),
             node: TypedExprNode::Match {
                 scrutinee: Box::new(scrutinee),
                 match_plan,
@@ -318,21 +350,24 @@ pub(super) fn lower_expression(
             let Some(binding) = comprehension.binding() else {
                 diagnostics.push(Diagnostic::internal_invariant(
                     "parsed list comprehension has no binding",
-                    comprehension.origin(),
+                    comprehension.origin().with_file_id(file_id),
                 ));
                 return None;
             };
             let Some(iterable_expression) = comprehension.iterable() else {
                 diagnostics.push(Diagnostic::internal_invariant(
                     "parsed list comprehension has no iterable",
-                    comprehension.origin(),
+                    comprehension.origin().with_file_id(file_id),
                 ));
                 return None;
             };
             let iterable = lower_expression(
                 &iterable_expression,
+                scope,
+                graph,
                 parameters,
                 values,
+                module_bindings,
                 types,
                 catalog,
                 None,
@@ -343,7 +378,7 @@ pub(super) fn lower_expression(
                 found => {
                     diagnostics.push(Diagnostic::non_iterable_expression(
                         &found.name(),
-                        iterable_expression.origin(),
+                        iterable_expression.origin().with_file_id(file_id),
                     ));
                     return None;
                 }
@@ -353,8 +388,11 @@ pub(super) fn lower_expression(
             let filter = if let Some(filter_expression) = comprehension.filter() {
                 let plan = lower_expression(
                     &filter_expression,
+                    scope,
+                    graph,
                     parameters,
                     &scoped_values,
+                    module_bindings,
                     types,
                     catalog,
                     Some(&InputType::Bool),
@@ -363,7 +401,7 @@ pub(super) fn lower_expression(
                 if !type_compatible(&InputType::Bool, plan.kind()) {
                     diagnostics.push(Diagnostic::non_boolean_condition(
                         &plan.kind().name(),
-                        filter_expression.origin(),
+                        filter_expression.origin().with_file_id(file_id),
                     ));
                     return None;
                 }
@@ -374,14 +412,17 @@ pub(super) fn lower_expression(
             let Some(element_expression) = comprehension.element() else {
                 diagnostics.push(Diagnostic::internal_invariant(
                     "parsed list comprehension has no element expression",
-                    comprehension.origin(),
+                    comprehension.origin().with_file_id(file_id),
                 ));
                 return None;
             };
             let element = lower_expression(
                 &element_expression,
+                scope,
+                graph,
                 parameters,
                 &scoped_values,
+                module_bindings,
                 types,
                 catalog,
                 expected_item,
@@ -390,7 +431,7 @@ pub(super) fn lower_expression(
             let kind = InputType::List(Box::new(element.kind().clone()));
             return Some(TypedExprPlan {
                 kind,
-                origin: comprehension.origin(),
+                origin: comprehension.origin().with_file_id(file_id),
                 node: TypedExprNode::ListComprehension {
                     binding: binding.text().to_owned(),
                     iterable: Box::new(iterable),
@@ -405,8 +446,11 @@ pub(super) fn lower_expression(
         for item in list.items() {
             let plan = lower_expression(
                 &item,
+                scope,
+                graph,
                 parameters,
                 values,
+                module_bindings,
                 types,
                 catalog,
                 expected_item.or(item_type.as_ref()),
@@ -418,11 +462,14 @@ pub(super) fn lower_expression(
                         "list",
                         "items of one type",
                         &format!("{} and {}", expected_type.name(), plan.kind().name()),
-                        item.origin(),
+                        item.origin().with_file_id(file_id),
                     ));
                     return None;
                 }
-                item_type = Some(merge_compatible_types(expected_type, plan.kind()));
+                item_type = Some(ScalarPlanLowerer::merge_compatible_types(
+                    expected_type,
+                    plan.kind(),
+                ));
             } else {
                 item_type = Some(plan.kind().clone());
             }
@@ -430,7 +477,7 @@ pub(super) fn lower_expression(
         }
         return Some(TypedExprPlan {
             kind: InputType::List(Box::new(item_type.unwrap_or(InputType::Unknown))),
-            origin: list.origin(),
+            origin: list.origin().with_file_id(file_id),
             node: TypedExprNode::List(items),
         });
     }
@@ -443,7 +490,7 @@ pub(super) fn lower_expression(
             let Some(name) = argument.name() else {
                 diagnostics.push(Diagnostic::internal_invariant(
                     "parsed record field has no name",
-                    argument.origin(),
+                    argument.origin().with_file_id(file_id),
                 ));
                 return None;
             };
@@ -453,21 +500,24 @@ pub(super) fn lower_expression(
                     "record",
                     "unique field names",
                     &format!("duplicate field `{name_text}`"),
-                    SourceSpan::from_range(name.text_range()),
+                    SourceSpan::from_range(name.text_range()).with_file_id(file_id),
                 ));
                 return None;
             }
             let Some(value) = argument.value() else {
                 diagnostics.push(Diagnostic::internal_invariant(
                     "parsed record field has no value",
-                    argument.origin(),
+                    argument.origin().with_file_id(file_id),
                 ));
                 return None;
             };
             let plan = lower_expression(
                 &value,
+                scope,
+                graph,
                 parameters,
                 values,
+                module_bindings,
                 types,
                 catalog,
                 expected_fields.and_then(|map| map.get(&name_text)),
@@ -478,7 +528,7 @@ pub(super) fn lower_expression(
         }
         return Some(TypedExprPlan {
             kind: InputType::Record(field_types),
-            origin: record.origin(),
+            origin: record.origin().with_file_id(file_id),
             node: TypedExprNode::Record(fields),
         });
     }
@@ -487,31 +537,31 @@ pub(super) fn lower_expression(
         let Some((start, end)) = range.bounds() else {
             diagnostics.push(Diagnostic::internal_invariant(
                 "parsed inclusive integer range has no bounds",
-                expression.origin(),
+                expression.origin().with_file_id(file_id),
             ));
             return None;
         };
         let start_value = match start.text().parse::<i64>() {
             Ok(value) => value,
             Err(_) => {
-                diagnostics.push(Diagnostic::expression_overflow(SourceSpan::from_range(
-                    start.text_range(),
-                )));
+                diagnostics.push(Diagnostic::expression_overflow(
+                    SourceSpan::from_range(start.text_range()).with_file_id(file_id),
+                ));
                 return None;
             }
         };
         let end_value = match end.text().parse::<i64>() {
             Ok(value) => value,
             Err(_) => {
-                diagnostics.push(Diagnostic::expression_overflow(SourceSpan::from_range(
-                    end.text_range(),
-                )));
+                diagnostics.push(Diagnostic::expression_overflow(
+                    SourceSpan::from_range(end.text_range()).with_file_id(file_id),
+                ));
                 return None;
             }
         };
         return Some(TypedExprPlan {
             kind: InputType::List(Box::new(InputType::Int)),
-            origin: expression.origin(),
+            origin: expression.origin().with_file_id(file_id),
             node: TypedExprNode::InclusiveRange {
                 start: start_value,
                 end: end_value,
@@ -524,7 +574,7 @@ pub(super) fn lower_expression(
         .map(|token| PlanToken {
             kind: token.kind(),
             text: token.text().to_owned(),
-            origin: SourceSpan::from_range(token.text_range()),
+            origin: SourceSpan::from_range(token.text_range()).with_file_id(file_id),
         })
         .collect::<Vec<_>>();
     if tokens.len() > MAX_EXPRESSION_NODES {
@@ -537,13 +587,17 @@ pub(super) fn lower_expression(
         tokens,
         position: 0,
         nodes: 0,
+        scope,
+        graph,
+        file_id,
         parameters,
         values,
+        module_bindings,
         types,
         calls: expression.calls().collect(),
         catalog,
         diagnostics,
-        expression_origin: expression.origin(),
+        expression_origin: expression.origin().with_file_id(file_id),
     };
     let plan = lowerer.parse_binary(0, expected)?;
     if let Some(token) = lowerer.current() {
@@ -564,8 +618,12 @@ struct ScalarPlanLowerer<'a> {
     tokens: Vec<PlanToken>,
     position: usize,
     nodes: usize,
+    scope: &'a [ModuleId],
+    graph: &'a ModuleGraph,
+    file_id: u32,
     parameters: &'a IndexMap<String, InputType>,
     values: &'a IndexMap<String, InputType>,
+    module_bindings: &'a IndexMap<(ModuleId, String), InputType>,
     types: &'a TypeCatalog,
     calls: Vec<syntax::CallExpression>,
     catalog: Option<&'a CallableCatalog>,
@@ -579,7 +637,7 @@ impl ScalarPlanLowerer<'_> {
         minimum_precedence: u8,
         expected: Option<&InputType>,
     ) -> Option<TypedExprPlan> {
-        let mut left = if Self::expected_enum_name(expected).is_none()
+        let mut left = if Self::expected_enum_key(expected).is_none()
             && self.starts_with_dot_variant_equality(minimum_precedence)
         {
             let dot = self.tokens[self.position].clone();
@@ -588,7 +646,7 @@ impl ScalarPlanLowerer<'_> {
             self.bump_budget(dot.origin)?;
             self.bump_budget(operator.origin)?;
             self.position += 3;
-            let precedence = binary_precedence(operator.kind).unwrap_or(0);
+            let precedence = Self::binary_precedence(operator.kind).unwrap_or(0);
             let right = self.parse_binary(precedence + 1, None)?;
             let left = self.resolve_dot_variant(&dot, &variant, Some(right.kind()))?;
             let kind = self.binary_result_type(left.kind(), &operator, right.kind())?;
@@ -606,7 +664,7 @@ impl ScalarPlanLowerer<'_> {
             self.parse_prefix(expected)?
         };
         while let Some(operator) = self.current().cloned() {
-            let Some(precedence) = binary_precedence(operator.kind) else {
+            let Some(precedence) = Self::binary_precedence(operator.kind) else {
                 break;
             };
             if precedence < minimum_precedence {
@@ -648,7 +706,11 @@ impl ScalarPlanLowerer<'_> {
         dot.kind == SyntaxKind::Dot
             && Self::is_variant_token(variant.kind)
             && matches!(operator.kind, SyntaxKind::EqEq | SyntaxKind::NotEq)
-            && binary_precedence(operator.kind).is_some_and(|p| p >= minimum_precedence)
+            && Self::binary_precedence(operator.kind).is_some_and(|p| p >= minimum_precedence)
+    }
+
+    fn has_call_at(&self, start: u32) -> bool {
+        self.calls.iter().any(|call| call.origin().start() == start)
     }
 
     fn parse_prefix(&mut self, expected: Option<&InputType>) -> Option<TypedExprPlan> {
@@ -730,7 +792,7 @@ impl ScalarPlanLowerer<'_> {
             }
             SyntaxKind::StringLiteral => {
                 self.position += 1;
-                let value = match decode_string_literal(&token.text, token.origin) {
+                let value = match Self::decode_string_literal(&token.text, token.origin) {
                     Ok(value) => value,
                     Err(error) => {
                         self.diagnostics.push(error);
@@ -783,9 +845,7 @@ impl ScalarPlanLowerer<'_> {
                     node: TypedExprNode::Literal(InputValue::Option(None)),
                 })
             }
-            SyntaxKind::Identifier if self.next_kind() == Some(SyntaxKind::LeftParen) => {
-                self.parse_call()
-            }
+            SyntaxKind::Identifier if self.has_call_at(token.origin.start()) => self.parse_call(),
             SyntaxKind::Identifier => self.parse_name(),
             _ => self.invalid(
                 &token.text,
@@ -826,19 +886,47 @@ impl ScalarPlanLowerer<'_> {
         }
         if path.len() == 2
             && !optional_path[1]
-            && self
-                .types
-                .enum_type(&first.text)
-                .is_some_and(|kind| kind.contains(&path[1].text))
+            && !self.values.contains_key(&first.text)
+            && let Some((enum_key, enum_type)) =
+                self.types.resolve_local_enum(self.scope, &first.text)
+            && enum_type.contains(&path[1].text)
         {
             return Some(TypedExprPlan {
-                kind: InputType::Enum(first.text.clone()),
+                kind: InputType::Enum(enum_key.clone()),
                 origin: first.origin.cover(path[1].origin),
                 node: TypedExprNode::Literal(InputValue::Enum(EnumValue::new(
-                    &first.text,
+                    &enum_key,
                     &path[1].text,
                 ))),
             });
+        }
+        if path.len() == 3
+            && !optional_path[1]
+            && !optional_path[2]
+            && !self.values.contains_key(&first.text)
+            && let Some((enum_key, enum_type)) = self.types.resolve_qualified_enum(
+                self.scope,
+                self.graph,
+                &first.text,
+                &path[1].text,
+            )
+        {
+            if enum_type.contains(&path[2].text) {
+                return Some(TypedExprPlan {
+                    kind: InputType::Enum(enum_key.clone()),
+                    origin: first.origin.cover(path[2].origin),
+                    node: TypedExprNode::Literal(InputValue::Enum(EnumValue::new(
+                        &enum_key,
+                        &path[2].text,
+                    ))),
+                });
+            }
+            self.diagnostics.push(Diagnostic::unknown_match_variant(
+                enum_key.display_name(),
+                &path[2].text,
+                first.origin.cover(path[2].origin),
+            ));
+            return None;
         }
 
         let (root, mut kind, member_start) = if first.text == "params" {
@@ -861,13 +949,41 @@ impl ScalarPlanLowerer<'_> {
                 None
             })?;
             (NameRoot::Params(member.text.clone()), kind, 2)
-        } else {
-            let kind = self.values.get(&first.text).cloned().or_else(|| {
+        } else if let Some(kind) = self.values.get(&first.text).cloned() {
+            (NameRoot::Value(first.text.clone()), kind, 1)
+        } else if let Some(target_mod) = self.graph.resolve_alias_in_scope(self.scope, &first.text)
+        {
+            let member = path.get(1).or_else(|| {
                 self.diagnostics
-                    .push(Diagnostic::undefined_name(&first.text, first.origin));
+                    .push(Diagnostic::unknown_member("<missing>", first.origin));
                 None
             })?;
-            (NameRoot::Value(first.text.clone()), kind, 1)
+            if optional_path[1] {
+                return self.invalid(
+                    "?.",
+                    "a value before optional access",
+                    "an import alias",
+                    member.origin,
+                );
+            }
+            let kind = self
+                .module_bindings
+                .get(&(target_mod, member.text.clone()))
+                .cloned()
+                .or_else(|| {
+                    self.diagnostics
+                        .push(Diagnostic::unknown_member(&member.text, member.origin));
+                    None
+                })?;
+            (
+                NameRoot::ModuleBinding(target_mod, member.text.clone()),
+                kind,
+                2,
+            )
+        } else {
+            self.diagnostics
+                .push(Diagnostic::undefined_name(&first.text, first.origin));
+            return None;
         };
 
         let mut planned_members = Vec::with_capacity(path.len().saturating_sub(member_start));
@@ -937,33 +1053,43 @@ impl ScalarPlanLowerer<'_> {
                 ));
                 None
             })?;
-        let callee = call.callee()?;
-        let name = callee.text();
+        let call_origin = call.origin().with_file_id(self.file_id);
+        let display_name = call
+            .callee_display()
+            .map_or_else(|| "<call>".to_owned(), |(name, _)| name);
         let Some(catalog) = self.catalog else {
             self.diagnostics
-                .push(Diagnostic::unknown_callable(name, call.origin()));
+                .push(Diagnostic::unknown_callable(&display_name, call_origin));
             return None;
         };
-        let Some(function) = catalog.function(name) else {
-            let found = catalog
-                .component(name)
-                .map_or("an unknown callable", |component| match component.kind {
-                    syntax::ComponentKind::Blocks => "a blocks component",
-                    syntax::ComponentKind::Inline => "an inline component",
-                });
+        let (key, spec) = match catalog.resolve_call(self.scope, self.graph, &call) {
+            Ok(resolved) => resolved,
+            Err(error) => {
+                self.diagnostics.push(error);
+                return None;
+            }
+        };
+        let CallableSpecRef::Function(function) = spec else {
             self.diagnostics.push(Diagnostic::callable_kind_mismatch(
-                name,
+                &display_name,
                 "a data function",
-                found,
-                call.origin(),
+                spec.kind_name(),
+                call_origin,
             ));
             return None;
         };
         let mut shape_diagnostics = Vec::new();
-        let expressions =
-            validate_argument_shape(name, &function.parameters, &call, &mut shape_diagnostics);
+        let expressions = CallableCatalog::validate_argument_shape(
+            &display_name,
+            &function.parameters,
+            &call,
+            &mut shape_diagnostics,
+        );
         if !shape_diagnostics.is_empty() {
-            self.diagnostics.extend(shape_diagnostics);
+            for mut diag in shape_diagnostics {
+                diag.set_file_id_if_root(self.file_id);
+                self.diagnostics.push(diag);
+            }
             return None;
         }
         let mut arguments = Vec::with_capacity(expressions.len());
@@ -974,8 +1100,11 @@ impl ScalarPlanLowerer<'_> {
             };
             let plan = lower_expression(
                 &expression,
+                self.scope,
+                self.graph,
                 self.parameters,
                 self.values,
+                self.module_bindings,
                 self.types,
                 self.catalog,
                 Some(&parameter.kind),
@@ -984,11 +1113,11 @@ impl ScalarPlanLowerer<'_> {
             if !type_compatible(&parameter.kind, plan.kind()) {
                 self.diagnostics
                     .push(Diagnostic::callable_argument_type_mismatch(
-                        name,
+                        &display_name,
                         &parameter.name,
                         &parameter.kind.name(),
                         &plan.kind().name(),
-                        expression.origin(),
+                        expression.origin().with_file_id(self.file_id),
                     ));
                 return None;
             }
@@ -1003,11 +1132,8 @@ impl ScalarPlanLowerer<'_> {
         }
         Some(TypedExprPlan {
             kind: function.return_type.clone(),
-            origin: call.origin(),
-            node: TypedExprNode::FunctionCall {
-                name: name.to_owned(),
-                arguments,
-            },
+            origin: call_origin,
+            node: TypedExprNode::FunctionCall { key, arguments },
         })
     }
 
@@ -1063,7 +1189,7 @@ impl ScalarPlanLowerer<'_> {
                     return self.invalid("??", "an option on the left", &found, operator.origin);
                 };
                 if type_compatible(item_type, right) {
-                    Some(merge_compatible_types(item_type, right))
+                    Some(Self::merge_compatible_types(item_type, right))
                 } else {
                     self.invalid(
                         "??",
@@ -1107,7 +1233,7 @@ impl ScalarPlanLowerer<'_> {
         expected: Option<&InputType>,
     ) -> Option<TypedExprPlan> {
         let origin = dot.origin.cover(variant.origin);
-        let Some(enum_name) = Self::expected_enum_name(expected) else {
+        let Some(enum_key) = Self::expected_enum_key(expected) else {
             return self.invalid(
                 ".",
                 "a known enum type context for dot-shorthand variant",
@@ -1117,23 +1243,20 @@ impl ScalarPlanLowerer<'_> {
         };
         let enum_type = self
             .types
-            .enum_type(enum_name)
+            .enum_type(enum_key)
             .expect("resolved enum type must remain in its catalog");
         if !enum_type.contains(&variant.text) {
             self.diagnostics.push(Diagnostic::unknown_match_variant(
-                enum_name,
+                enum_key.display_name(),
                 &variant.text,
                 origin,
             ));
             return None;
         }
         Some(TypedExprPlan {
-            kind: InputType::Enum(enum_name.to_owned()),
+            kind: InputType::Enum(enum_key.clone()),
             origin,
-            node: TypedExprNode::Literal(InputValue::Enum(EnumValue::new(
-                enum_name,
-                &variant.text,
-            ))),
+            node: TypedExprNode::Literal(InputValue::Enum(EnumValue::new(enum_key, &variant.text))),
         })
     }
 
@@ -1165,10 +1288,6 @@ impl ScalarPlanLowerer<'_> {
         self.tokens.get(self.position)
     }
 
-    fn next_kind(&self) -> Option<SyntaxKind> {
-        self.tokens.get(self.position + 1).map(|token| token.kind)
-    }
-
     const fn is_variant_token(kind: SyntaxKind) -> bool {
         matches!(
             kind,
@@ -1182,11 +1301,11 @@ impl ScalarPlanLowerer<'_> {
         )
     }
 
-    fn expected_enum_name(expected: Option<&InputType>) -> Option<&str> {
+    fn expected_enum_key(expected: Option<&InputType>) -> Option<&EnumKey> {
         match expected {
-            Some(InputType::Enum(name)) => Some(name.as_str()),
+            Some(InputType::Enum(key)) => Some(key),
             Some(InputType::Option(inner)) => match inner.as_ref() {
-                InputType::Enum(name) => Some(name.as_str()),
+                InputType::Enum(key) => Some(key),
                 _ => None,
             },
             _ => None,
@@ -1215,6 +1334,120 @@ impl ScalarPlanLowerer<'_> {
             },
             _ => None,
         }
+    }
+
+    fn merge_compatible_types(left: &InputType, right: &InputType) -> InputType {
+        match (left, right) {
+            (InputType::Unknown, found) | (found, InputType::Unknown) => found.clone(),
+            (InputType::List(left), InputType::List(right)) => {
+                InputType::List(Box::new(Self::merge_compatible_types(left, right)))
+            }
+            (InputType::Option(left), InputType::Option(right)) => {
+                InputType::Option(Box::new(Self::merge_compatible_types(left, right)))
+            }
+            _ => left.clone(),
+        }
+    }
+
+    const fn binary_precedence(kind: SyntaxKind) -> Option<u8> {
+        match kind {
+            SyntaxKind::Coalesce => Some(0),
+            SyntaxKind::PipePipe => Some(1),
+            SyntaxKind::AmpAmp => Some(2),
+            SyntaxKind::EqEq | SyntaxKind::NotEq => Some(3),
+            SyntaxKind::Less | SyntaxKind::LessEq | SyntaxKind::Greater | SyntaxKind::GreaterEq => {
+                Some(4)
+            }
+            SyntaxKind::Plus => Some(5),
+            SyntaxKind::Asterisk => Some(6),
+            _ => None,
+        }
+    }
+
+    fn decode_string_literal(raw: &str, origin: SourceSpan) -> Result<String, Diagnostic> {
+        if raw.len() < 2 {
+            return Err(Diagnostic::invalid_string_escape(raw, origin));
+        }
+        let content = &raw[1..raw.len() - 1];
+        let mut text = String::new();
+        let mut cursor = 0;
+        while cursor < content.len() {
+            let character = content[cursor..]
+                .chars()
+                .next()
+                .expect("cursor is inside a non-empty string literal");
+            if character != '\\' {
+                text.push(character);
+                cursor += character.len_utf8();
+                continue;
+            }
+            let escape_start = cursor;
+            cursor += 1;
+            let Some(escaped) = content[cursor..].chars().next() else {
+                return Err(Diagnostic::invalid_string_escape(
+                    "\\",
+                    origin.byte_subspan(escape_start + 1, 1),
+                ));
+            };
+            let decoded = match escaped {
+                'n' => {
+                    cursor += 1;
+                    '\n'
+                }
+                'r' => {
+                    cursor += 1;
+                    '\r'
+                }
+                't' => {
+                    cursor += 1;
+                    '\t'
+                }
+                '\\' => {
+                    cursor += 1;
+                    '\\'
+                }
+                '"' => {
+                    cursor += 1;
+                    '"'
+                }
+                '\'' => {
+                    cursor += 1;
+                    '\''
+                }
+                'u' if content[cursor + 1..].starts_with('{') => {
+                    let digits_start = cursor + 2;
+                    let Some(relative_end) = content[digits_start..].find('}') else {
+                        return Err(Diagnostic::invalid_string_escape(
+                            &content[escape_start..],
+                            origin.byte_subspan(escape_start + 1, content.len() - escape_start),
+                        ));
+                    };
+                    let digits_end = digits_start + relative_end;
+                    let digits = &content[digits_start..digits_end];
+                    let Some(value) = (!digits.is_empty())
+                        .then(|| u32::from_str_radix(digits, 16).ok())
+                        .flatten()
+                        .and_then(char::from_u32)
+                    else {
+                        return Err(Diagnostic::invalid_string_escape(
+                            &content[escape_start..=digits_end],
+                            origin.byte_subspan(escape_start + 1, digits_end + 1 - escape_start),
+                        ));
+                    };
+                    cursor = digits_end + 1;
+                    value
+                }
+                _ => {
+                    let length = 1 + escaped.len_utf8();
+                    return Err(Diagnostic::invalid_string_escape(
+                        &content[escape_start..escape_start + length],
+                        origin.byte_subspan(escape_start + 1, length),
+                    ));
+                }
+            };
+            text.push(decoded);
+        }
+        Ok(text)
     }
 }
 
@@ -1262,118 +1495,4 @@ pub(super) fn type_compatible(expected: &InputType, found: &InputType) -> bool {
         }
         _ => expected == found,
     }
-}
-
-fn merge_compatible_types(left: &InputType, right: &InputType) -> InputType {
-    match (left, right) {
-        (InputType::Unknown, found) | (found, InputType::Unknown) => found.clone(),
-        (InputType::List(left), InputType::List(right)) => {
-            InputType::List(Box::new(merge_compatible_types(left, right)))
-        }
-        (InputType::Option(left), InputType::Option(right)) => {
-            InputType::Option(Box::new(merge_compatible_types(left, right)))
-        }
-        _ => left.clone(),
-    }
-}
-
-const fn binary_precedence(kind: SyntaxKind) -> Option<u8> {
-    match kind {
-        SyntaxKind::Coalesce => Some(0),
-        SyntaxKind::PipePipe => Some(1),
-        SyntaxKind::AmpAmp => Some(2),
-        SyntaxKind::EqEq | SyntaxKind::NotEq => Some(3),
-        SyntaxKind::Less | SyntaxKind::LessEq | SyntaxKind::Greater | SyntaxKind::GreaterEq => {
-            Some(4)
-        }
-        SyntaxKind::Plus => Some(5),
-        SyntaxKind::Asterisk => Some(6),
-        _ => None,
-    }
-}
-
-fn decode_string_literal(raw: &str, origin: SourceSpan) -> Result<String, Diagnostic> {
-    if raw.len() < 2 {
-        return Err(Diagnostic::invalid_string_escape(raw, origin));
-    }
-    let content = &raw[1..raw.len() - 1];
-    let mut text = String::new();
-    let mut cursor = 0;
-    while cursor < content.len() {
-        let character = content[cursor..]
-            .chars()
-            .next()
-            .expect("cursor is inside a non-empty string literal");
-        if character != '\\' {
-            text.push(character);
-            cursor += character.len_utf8();
-            continue;
-        }
-        let escape_start = cursor;
-        cursor += 1;
-        let Some(escaped) = content[cursor..].chars().next() else {
-            return Err(Diagnostic::invalid_string_escape(
-                "\\",
-                origin.byte_subspan(escape_start + 1, 1),
-            ));
-        };
-        let decoded = match escaped {
-            'n' => {
-                cursor += 1;
-                '\n'
-            }
-            'r' => {
-                cursor += 1;
-                '\r'
-            }
-            't' => {
-                cursor += 1;
-                '\t'
-            }
-            '\\' => {
-                cursor += 1;
-                '\\'
-            }
-            '"' => {
-                cursor += 1;
-                '"'
-            }
-            '\'' => {
-                cursor += 1;
-                '\''
-            }
-            'u' if content[cursor + 1..].starts_with('{') => {
-                let digits_start = cursor + 2;
-                let Some(relative_end) = content[digits_start..].find('}') else {
-                    return Err(Diagnostic::invalid_string_escape(
-                        &content[escape_start..],
-                        origin.byte_subspan(escape_start + 1, content.len() - escape_start),
-                    ));
-                };
-                let digits_end = digits_start + relative_end;
-                let digits = &content[digits_start..digits_end];
-                let Some(value) = (!digits.is_empty())
-                    .then(|| u32::from_str_radix(digits, 16).ok())
-                    .flatten()
-                    .and_then(char::from_u32)
-                else {
-                    return Err(Diagnostic::invalid_string_escape(
-                        &content[escape_start..=digits_end],
-                        origin.byte_subspan(escape_start + 1, digits_end + 1 - escape_start),
-                    ));
-                };
-                cursor = digits_end + 1;
-                value
-            }
-            _ => {
-                let length = 1 + escaped.len_utf8();
-                return Err(Diagnostic::invalid_string_escape(
-                    &content[escape_start..escape_start + length],
-                    origin.byte_subspan(escape_start + 1, length),
-                ));
-            }
-        };
-        text.push(decoded);
-    }
-    Ok(text)
 }

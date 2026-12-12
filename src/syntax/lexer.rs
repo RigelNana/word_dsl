@@ -154,6 +154,8 @@ pub(super) struct DirectiveTail {
     pub(super) allow_newline: bool,
     pub(super) reset_parent_line_start: bool,
     pub(super) sdt_mode: bool,
+    pub(super) math_mode: bool,
+    pub(super) code_mode: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

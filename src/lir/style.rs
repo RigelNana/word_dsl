@@ -29,17 +29,20 @@ pub(crate) struct WordStyles {
     heading_numbering: Option<HeadingNumberingBinding>,
     normal_style: Option<Box<WordParagraphStyleProperties>>,
     heading_styles: Box<[Option<WordParagraphStyleProperties>; 9]>,
+    toc_styles: Box<[Option<WordParagraphStyleProperties>; 9]>,
     paragraph_styles: Vec<WordParagraphStyle>,
     character_styles: Vec<WordCharacterStyle>,
 }
 
 impl WordStyles {
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn new(
         default_languages: Option<WordDefaultLanguages>,
         includes_headings: bool,
         heading_numbering: Option<HeadingNumberingBinding>,
         normal_style: Option<WordParagraphStyleProperties>,
         heading_styles: [Option<WordParagraphStyleProperties>; 9],
+        toc_styles: [Option<WordParagraphStyleProperties>; 9],
         paragraph_styles: Vec<WordParagraphStyle>,
         character_styles: Vec<WordCharacterStyle>,
     ) -> Self {
@@ -49,6 +52,7 @@ impl WordStyles {
             heading_numbering,
             normal_style: normal_style.map(Box::new),
             heading_styles: Box::new(heading_styles),
+            toc_styles: Box::new(toc_styles),
             paragraph_styles,
             character_styles,
         }
@@ -72,6 +76,10 @@ impl WordStyles {
 
     pub(crate) fn heading_style(&self, index: usize) -> Option<&WordParagraphStyleProperties> {
         self.heading_styles.get(index).and_then(Option::as_ref)
+    }
+
+    pub(crate) fn toc_style(&self, index: usize) -> Option<&WordParagraphStyleProperties> {
+        self.toc_styles.get(index).and_then(Option::as_ref)
     }
 
     pub(crate) fn paragraph_styles(&self) -> &[WordParagraphStyle] {

@@ -1,6 +1,6 @@
 use super::*;
 
-impl SurfaceDesugar {
+impl SurfaceDesugar<'_> {
     pub(super) fn lower_image(image: syntax::Image) -> Result<Image, Vec<Diagnostic>> {
         let origin = image.origin();
         let (source, source_origin, size, alt_text, alignment, keep_with_next) =

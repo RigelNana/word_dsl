@@ -8,6 +8,7 @@ impl Diagnostic {
             code: DiagnosticCode::DuplicateNumbering,
             message: format!("numbering `{name}` may be declared only once"),
             primary_span,
+            file: None,
         }
     }
 
@@ -16,6 +17,7 @@ impl Diagnostic {
             code: DiagnosticCode::DuplicateNumberingProperty,
             message: format!("numbering property `{name}` may appear only once"),
             primary_span,
+            file: None,
         }
     }
 
@@ -28,6 +30,7 @@ impl Diagnostic {
             code: DiagnosticCode::InvalidNumberingProperty,
             message: format!("numbering property `{name}` must be {expected}"),
             primary_span,
+            file: None,
         }
     }
 
@@ -36,6 +39,7 @@ impl Diagnostic {
             code: DiagnosticCode::UnsupportedNumberingProperty,
             message: format!("numbering property `{name}` is not supported"),
             primary_span,
+            file: None,
         }
     }
 
@@ -44,6 +48,7 @@ impl Diagnostic {
             code: DiagnosticCode::UnknownNumbering,
             message: format!("numbering `{name}` is not declared"),
             primary_span,
+            file: None,
         }
     }
 
@@ -53,6 +58,7 @@ impl Diagnostic {
             message: "only one numbering declaration may enable `apply_to_headings: true`"
                 .to_owned(),
             primary_span,
+            file: None,
         }
     }
 
@@ -61,6 +67,7 @@ impl Diagnostic {
             code: DiagnosticCode::DuplicateListArgument,
             message: format!("list argument `{name}` may appear only once"),
             primary_span,
+            file: None,
         }
     }
 
@@ -73,6 +80,7 @@ impl Diagnostic {
             code: DiagnosticCode::InvalidListArgument,
             message: format!("list argument `{name}` must be {expected}"),
             primary_span,
+            file: None,
         }
     }
 
@@ -81,6 +89,7 @@ impl Diagnostic {
             code: DiagnosticCode::UnsupportedListArgument,
             message: format!("list argument `{name}` is not supported"),
             primary_span,
+            file: None,
         }
     }
 
@@ -89,6 +98,7 @@ impl Diagnostic {
             code: DiagnosticCode::DuplicateListId,
             message: format!("list id `{id}` may be declared only once in a story"),
             primary_span,
+            file: None,
         }
     }
 
@@ -99,6 +109,7 @@ impl Diagnostic {
                 "list continuation id `{id}` does not match an earlier list in this story"
             ),
             primary_span,
+            file: None,
         }
     }
 
@@ -115,6 +126,7 @@ impl Diagnostic {
                 max_levels
             ),
             primary_span,
+            file: None,
         }
     }
 }

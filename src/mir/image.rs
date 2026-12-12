@@ -177,6 +177,10 @@ impl ImageResourceCatalog {
         ImageResourceId::from_index(index)
     }
 
+    pub(crate) fn len(&self) -> usize {
+        self.resources.len()
+    }
+
     pub(crate) fn into_resources(self) -> Vec<ImageResourcePlan> {
         self.resources
             .into_iter()

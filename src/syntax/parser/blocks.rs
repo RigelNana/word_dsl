@@ -47,21 +47,28 @@ impl<'source, 'tokens> Parser<'source, 'tokens> {
                 }
                 MarkupLine::Prose | MarkupLine::EscapedProse => self.parse_prose_paragraph(),
                 MarkupLine::Paragraph => self.parse_paragraph(),
+                MarkupLine::ProseScope => self.parse_prose_scope(),
                 MarkupLine::Heading => self.parse_heading(),
                 MarkupLine::UnorderedListItem | MarkupLine::OrderedListItem => {
                     self.parse_markdown_list();
                 }
                 MarkupLine::Toc => self.parse_toc(),
+                MarkupLine::Caption => self.parse_caption(),
+                MarkupLine::Bibliography => self.parse_bibliography_block(),
                 MarkupLine::Break => self.parse_break_block(),
                 MarkupLine::List => self.parse_explicit_list(),
                 MarkupLine::Table => self.parse_table(),
                 MarkupLine::Image => self.parse_image(),
                 MarkupLine::Textbox => self.parse_textbox(),
+                MarkupLine::Math => self.parse_math_block(),
+                MarkupLine::Code => self.parse_code_block(),
                 MarkupLine::ContentControl => self.parse_content_control_block(),
                 MarkupLine::If => self.parse_if_block(BodyContext::Document),
                 MarkupLine::For => self.parse_for_block(BodyContext::Document),
                 MarkupLine::Match => self.parse_match_block(BodyContext::Document),
                 MarkupLine::Call => self.parse_block_call(),
+                MarkupLine::Include => self.parse_include_directive(),
+                MarkupLine::Children => self.parse_children_directive(),
                 MarkupLine::Comment | MarkupLine::Blank => self.consume_layout_line(),
                 MarkupLine::CloseBlock if explicit => {
                     self.eat_horizontal_whitespace();
@@ -223,7 +230,57 @@ impl<'source, 'tokens> Parser<'source, 'tokens> {
         self.start(SyntaxKind::BlockCall);
         self.eat_horizontal_whitespace();
         self.expect(SyntaxKind::At);
-        self.parse_call_expression();
+        self.parse_block_call_expression();
+        self.eat_horizontal_whitespace();
+        if self.at(SyntaxKind::LeftBrace) {
+            self.start(SyntaxKind::BlockCallBody);
+            self.bump();
+            self.parse_document_body(true, true, true);
+            self.expect(SyntaxKind::RightBrace);
+            self.finish();
+        }
+        self.finish();
+    }
+
+    fn parse_block_call_expression(&mut self) {
+        self.start(SyntaxKind::CallExpression);
+        if self.at(SyntaxKind::Identifier)
+            && self.kind_after_expression_layout(self.position + 1) == Some(SyntaxKind::Dot)
+        {
+            self.parse_qualified_name_expression();
+        } else {
+            self.expect(SyntaxKind::Identifier);
+        }
+        self.eat_horizontal_whitespace();
+        if self.at(SyntaxKind::LeftParen) {
+            self.parse_argument_list();
+        } else if !self.at(SyntaxKind::LeftBrace) {
+            self.expected(SyntaxKind::LeftParen);
+        }
+        self.finish();
+    }
+
+    fn parse_include_directive(&mut self) {
+        self.start(SyntaxKind::IncludeDirective);
+        self.eat_horizontal_whitespace();
+        self.expect(SyntaxKind::At);
+        self.expect(SyntaxKind::Identifier);
+        self.eat_horizontal_whitespace();
+        if self.at(SyntaxKind::LeftParen) {
+            self.parse_argument_list();
+        } else if self.at(SyntaxKind::StringLiteral) {
+            self.bump();
+        } else {
+            self.expected(SyntaxKind::StringLiteral);
+        }
+        self.finish();
+    }
+
+    fn parse_children_directive(&mut self) {
+        self.start(SyntaxKind::ChildrenDirective);
+        self.eat_horizontal_whitespace();
+        self.expect(SyntaxKind::At);
+        self.expect(SyntaxKind::Identifier);
         self.finish();
     }
 
@@ -419,6 +476,25 @@ impl<'source, 'tokens> Parser<'source, 'tokens> {
         self.finish();
     }
 
+    fn parse_prose_scope(&mut self) {
+        self.start(SyntaxKind::ProseScope);
+        self.eat_horizontal_whitespace();
+        self.expect(SyntaxKind::At);
+        self.expect(SyntaxKind::Identifier);
+        self.eat_horizontal_whitespace();
+        if self.at(SyntaxKind::LeftParen) {
+            self.parse_argument_list();
+            self.eat_expression_layout();
+        } else {
+            self.expected(SyntaxKind::LeftParen);
+        }
+        if self.expect(SyntaxKind::LeftBrace) {
+            self.parse_document_body(true, false, false);
+            self.expect(SyntaxKind::RightBrace);
+        }
+        self.finish();
+    }
+
     fn parse_textbox(&mut self) {
         self.start(SyntaxKind::Textbox);
         self.eat_horizontal_whitespace();
@@ -601,9 +677,50 @@ impl<'source, 'tokens> Parser<'source, 'tokens> {
         self.expect(SyntaxKind::At);
         self.expect(SyntaxKind::Identifier);
         self.expect(SyntaxKind::Dot);
+        let directive = self
+            .tokens
+            .get(self.position)
+            .filter(|token| token.kind() == SyntaxKind::Identifier)
+            .map(|token| token.text(self.source))
+            .unwrap_or("");
         self.expect(SyntaxKind::Identifier);
         self.eat_horizontal_whitespace();
-        self.parse_argument_list();
+        if self.at(SyntaxKind::LeftParen) {
+            self.parse_argument_list();
+        } else if directive == "toc" || directive == "list_of" {
+            self.expected(SyntaxKind::LeftParen);
+        }
+        self.finish();
+    }
+
+    fn parse_caption(&mut self) {
+        self.start(SyntaxKind::Caption);
+        self.eat_horizontal_whitespace();
+        self.expect(SyntaxKind::At);
+        self.expect(SyntaxKind::Identifier);
+        self.eat_horizontal_whitespace();
+        if self.at(SyntaxKind::LeftParen) {
+            self.parse_argument_list();
+            self.eat_expression_layout();
+        }
+        if !self.expect(SyntaxKind::LeftBracket) {
+            self.finish();
+            return;
+        }
+        self.parse_inline_sequence(SyntaxKind::RightBracket);
+        self.expect(SyntaxKind::RightBracket);
+        self.finish();
+    }
+
+    fn parse_bibliography_block(&mut self) {
+        self.start(SyntaxKind::BibliographyBlock);
+        self.eat_horizontal_whitespace();
+        self.expect(SyntaxKind::At);
+        self.expect(SyntaxKind::Identifier);
+        self.eat_horizontal_whitespace();
+        if self.at(SyntaxKind::LeftParen) {
+            self.parse_argument_list();
+        }
         self.finish();
     }
 
@@ -614,6 +731,65 @@ impl<'source, 'tokens> Parser<'source, 'tokens> {
         self.expect(SyntaxKind::Identifier);
         if self.at(SyntaxKind::LeftParen) {
             self.parse_argument_list();
+        }
+        self.finish();
+    }
+
+    fn parse_math_block(&mut self) {
+        self.start(SyntaxKind::MathBlock);
+        self.eat_horizontal_whitespace();
+        if self.at(SyntaxKind::DoubleDollar) {
+            self.bump();
+            if self.at(SyntaxKind::MathContent) {
+                self.bump();
+            }
+            self.expect(SyntaxKind::DoubleDollar);
+            self.finish();
+            return;
+        }
+        self.expect(SyntaxKind::At);
+        self.expect(SyntaxKind::Identifier);
+        self.eat_horizontal_whitespace();
+        let has_args = if self.at(SyntaxKind::LeftParen) {
+            self.parse_argument_list();
+            self.eat_expression_layout();
+            true
+        } else {
+            false
+        };
+        if self.at(SyntaxKind::LeftBrace) {
+            self.bump();
+            if self.at(SyntaxKind::MathContent) {
+                self.bump();
+            }
+            self.expect(SyntaxKind::RightBrace);
+        } else if !has_args {
+            self.expected(SyntaxKind::LeftBrace);
+        }
+        self.finish();
+    }
+
+    fn parse_code_block(&mut self) {
+        self.start(SyntaxKind::CodeBlock);
+        self.eat_horizontal_whitespace();
+        self.expect(SyntaxKind::At);
+        self.expect(SyntaxKind::Identifier);
+        self.eat_horizontal_whitespace();
+        let has_args = if self.at(SyntaxKind::LeftParen) {
+            self.parse_argument_list();
+            self.eat_expression_layout();
+            true
+        } else {
+            false
+        };
+        if self.at(SyntaxKind::LeftBrace) {
+            self.bump();
+            if self.at(SyntaxKind::CodeContent) {
+                self.bump();
+            }
+            self.expect(SyntaxKind::RightBrace);
+        } else if !has_args {
+            self.expected(SyntaxKind::LeftBrace);
         }
         self.finish();
     }

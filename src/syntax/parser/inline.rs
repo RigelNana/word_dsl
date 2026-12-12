@@ -59,6 +59,8 @@ impl<'source, 'tokens> Parser<'source, 'tokens> {
                     self.bump();
                 }
                 self.finish();
+            } else if self.at(SyntaxKind::Dollar) {
+                self.parse_inline_dollar_math();
             } else if self.at(SyntaxKind::At) {
                 self.parse_inline_at();
             } else {
@@ -68,6 +70,7 @@ impl<'source, 'tokens> Parser<'source, 'tokens> {
                     if self.position >= end
                         || pairs[self.position - base].is_some()
                         || self.at(SyntaxKind::At)
+                        || self.at(SyntaxKind::Dollar)
                     {
                         break;
                     }
@@ -124,6 +127,8 @@ impl<'source, 'tokens> Parser<'source, 'tokens> {
             "symbol" => self.parse_inline_symbol(),
             "link" => self.parse_link(),
             "image" => self.parse_inline_image(),
+            "math" => self.parse_inline_math(),
+            "cite" => self.parse_cite(),
             _ => self.parse_at_value_interpolation(),
         }
     }
@@ -143,7 +148,7 @@ impl<'source, 'tokens> Parser<'source, 'tokens> {
         self.start(SyntaxKind::ValueInterpolation);
         self.expect(SyntaxKind::At);
         self.start(SyntaxKind::Expression);
-        if self.tokens.get(self.position + 1).map(|t| t.kind()) == Some(SyntaxKind::LeftParen) {
+        if self.is_call_expression_at(self.position) {
             self.parse_call_expression();
         } else if matches!(
             self.tokens.get(self.position + 1).map(|t| t.kind()),
@@ -171,6 +176,19 @@ impl<'source, 'tokens> Parser<'source, 'tokens> {
             self.expected(SyntaxKind::LeftParen);
         }
         self.finish();
+        self.finish();
+    }
+
+    fn parse_cite(&mut self) {
+        self.start(SyntaxKind::Cite);
+        self.expect(SyntaxKind::At);
+        self.expect(SyntaxKind::Identifier);
+        self.eat_horizontal_whitespace();
+        if self.at(SyntaxKind::LeftParen) {
+            self.parse_argument_list();
+        } else {
+            self.expected(SyntaxKind::LeftParen);
+        }
         self.finish();
     }
 
@@ -250,6 +268,40 @@ impl<'source, 'tokens> Parser<'source, 'tokens> {
             self.parse_argument_list();
         } else {
             self.expected(SyntaxKind::LeftParen);
+        }
+        self.finish();
+    }
+
+    fn parse_inline_dollar_math(&mut self) {
+        self.start(SyntaxKind::InlineMath);
+        self.expect(SyntaxKind::Dollar);
+        if self.at(SyntaxKind::MathContent) {
+            self.bump();
+        }
+        self.expect(SyntaxKind::Dollar);
+        self.finish();
+    }
+
+    fn parse_inline_math(&mut self) {
+        self.start(SyntaxKind::InlineMath);
+        self.expect(SyntaxKind::At);
+        self.expect(SyntaxKind::Identifier);
+        self.eat_horizontal_whitespace();
+        let has_args = if self.at(SyntaxKind::LeftParen) {
+            self.parse_argument_list();
+            self.eat_expression_layout();
+            true
+        } else {
+            false
+        };
+        if self.at(SyntaxKind::LeftBracket) {
+            self.bump();
+            if self.at(SyntaxKind::MathContent) {
+                self.bump();
+            }
+            self.expect(SyntaxKind::RightBracket);
+        } else if !has_args {
+            self.expected(SyntaxKind::LeftBracket);
         }
         self.finish();
     }
@@ -436,7 +488,7 @@ impl<'source, 'tokens> Parser<'source, 'tokens> {
 
             let previous = self.character_before(run_start);
             let next = self.character_after(position - 1);
-            let relaxed_flanking = delimiter_kind != SyntaxKind::Asterisk;
+            let relaxed_flanking = delimiter_kind != SyntaxKind::Asterisk || width >= 2;
             let can_open = next.is_some_and(|character| !character.is_whitespace())
                 && (relaxed_flanking || previous.is_none_or(Self::is_inline_boundary));
             let can_close = previous.is_some_and(|character| !character.is_whitespace())
@@ -539,6 +591,19 @@ impl<'source, 'tokens> Parser<'source, 'tokens> {
 
     fn is_inline_boundary(character: char) -> bool {
         character.is_whitespace()
+            || Self::is_cjk_word_boundary(character)
             || (character != '_' && !unicode_ident::is_xid_continue(character))
+    }
+
+    const fn is_cjk_word_boundary(character: char) -> bool {
+        matches!(
+            character as u32,
+            0x3040..=0x30FF
+                | 0x3400..=0x4DBF
+                | 0x4E00..=0x9FFF
+                | 0xAC00..=0xD7AF
+                | 0xF900..=0xFAFF
+                | 0x20000..=0x2CEAF
+        )
     }
 }

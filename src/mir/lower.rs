@@ -16,13 +16,13 @@ use super::{
     CommentCatalog, CorePropertiesPlan, Document, DrawingParagraph, Emu, EmuSize,
     HeaderFooterReferences, HeadingNumberingBinding, HyperlinkTarget, ImageFormat,
     ImageResourceCatalog, ImageResourceId, InlineDrawing, LanguageTag, MirBookmarkId, MirCommentId,
-    MirNoteId, MirRevisionId, Note, NoteCatalog, NoteKind, NoteReference, NumberingCatalog,
-    NumberingDefinitionId, NumberingInstanceId, NumberingLevel, NumberingLevelOverride,
-    NumberingReference, Paragraph, ParagraphProperties, PixelDimensions, PropertyText, RangeEvent,
-    Revision, RevisionCatalog, RevisionKind, Run, RunProperties, Section, SectionBreakKind,
-    SectionPropertiesPlan, Story, StoryArena, StoryKind, Table, TableCell, TableGrid, TableRow,
-    Textbox, TocOptions, Twips, WordBaselineOffset, WordBaselinePosition, WordBorderSize,
-    WordBorderSpace, WordBorderStyle, WordBreakClear, WordBreakKind,
+    MirMath, MirNoteId, MirRevisionId, Note, NoteCatalog, NoteKind, NoteReference,
+    NumberingCatalog, NumberingDefinitionId, NumberingInstanceId, NumberingLevel,
+    NumberingLevelOverride, NumberingReference, Paragraph, ParagraphProperties, PixelDimensions,
+    PropertyText, RangeEvent, Revision, RevisionCatalog, RevisionKind, Run, RunProperties, Section,
+    SectionBreakKind, SectionPropertiesPlan, Story, StoryArena, StoryKind, Table, TableCell,
+    TableGrid, TableRow, Textbox, TocOptions, Twips, WordBaselineOffset, WordBaselinePosition,
+    WordBorderSize, WordBorderSpace, WordBorderStyle, WordBreakClear, WordBreakKind,
     WordBuiltinParagraphStyleOverride, WordCharSpacing, WordCharacterStyle, WordCharacterStyleId,
     WordCharacterStyleProperties, WordChoiceItem, WordColor, WordColorIntent, WordColumnPlan,
     WordContentControl, WordContentControlAppearance, WordContentControlId, WordContentControlKind,
@@ -33,15 +33,16 @@ use super::{
     WordHighlightColor, WordHorizontalRelativeTo, WordHyperlink, WordHyphenation,
     WordImageAlignment, WordKerning, WordLineNumberCountBy, WordLineNumberRestart,
     WordLineNumberStart, WordLineNumbering, WordLineNumberingPlan, WordLineSpacing,
-    WordNumberingAlignment, WordNumberingFormat, WordNumberingIndentation, WordNumberingLevel,
-    WordNumberingLevelParts, WordNumberingRestart, WordNumberingSuffix, WordOutlineLevel,
-    WordPageMargins, WordPageNumberFormat, WordPageNumberStart, WordPageNumberingPlan,
-    WordPageOrientation, WordPagePlan, WordPageSize, WordParagraphAlignment, WordParagraphBorder,
-    WordParagraphBorders, WordParagraphColor, WordParagraphDirection, WordParagraphFormat,
-    WordParagraphIndentation, WordParagraphPagination, WordParagraphShading, WordParagraphSpacing,
-    WordParagraphStyle, WordParagraphStyleBase, WordParagraphStyleId, WordParagraphStyleProperties,
-    WordParagraphTypography, WordPunctuationCompression, WordShadingPattern, WordStyleCatalog,
-    WordStyleFont, WordStyleRefTarget, WordSymbol, WordTabAlignment, WordTabLeader, WordTabStop,
+    WordMathSettings, WordNumberingAlignment, WordNumberingFormat, WordNumberingIndentation,
+    WordNumberingLevel, WordNumberingLevelParts, WordNumberingRestart, WordNumberingSuffix,
+    WordOutlineLevel, WordPageMargins, WordPageNumberFormat, WordPageNumberStart,
+    WordPageNumberingPlan, WordPageOrientation, WordPagePlan, WordPageSize, WordParagraphAlignment,
+    WordParagraphBorder, WordParagraphBorders, WordParagraphColor, WordParagraphDirection,
+    WordParagraphFormat, WordParagraphIndentation, WordParagraphPagination, WordParagraphShading,
+    WordParagraphSpacing, WordParagraphStyle, WordParagraphStyleBase, WordParagraphStyleId,
+    WordParagraphStyleProperties, WordParagraphTypography, WordPunctuationCompression,
+    WordReferenceMode, WordSeqFormat, WordShadingPattern, WordStyleCatalog, WordStyleFont,
+    WordStyleRefTarget, WordSymbol, WordTabAlignment, WordTabLeader, WordTabStop,
     WordTableAlignment, WordTableBorders, WordTableCellBorders, WordTableCellFormat,
     WordTableCellMargins, WordTableCellVerticalAlignment, WordTableDirection, WordTableFormat,
     WordTableRowFormat, WordTableRowHeight, WordTextAlignment, WordTextDirection,
@@ -69,6 +70,8 @@ pub(super) struct ActiveMirList {
 pub(super) struct FlowLowerContext<'a> {
     pub(super) resource_by_asset: &'a [Option<(ImageResourceId, PixelDimensions)>],
     pub(super) includes_headings: &'a mut bool,
+    pub(super) has_math: &'a mut bool,
+    pub(super) content_width_twips: u32,
     pub(super) hir_numberings: &'a hir::NumberingCatalog,
     pub(super) numbering: &'a mut NumberingCatalog,
     pub(super) story_lists: &'a mut IndexMap<hir::HirListId, ActiveMirList>,
@@ -111,9 +114,9 @@ impl HirLower {
         } = self.document.into_parts();
         let custom_xml = Self::lower_custom_xml_stores(hir_custom_xml);
         let core_properties = metadata.map(Self::lower_core_properties);
-        let settings = settings.map(Self::lower_document_settings);
+        let mut settings = settings.map(Self::lower_document_settings);
         let theme = theme.map(Self::lower_theme);
-        let (normal_style, heading_styles, paragraph_styles, character_styles) =
+        let (normal_style, heading_styles, toc_styles, paragraph_styles, character_styles) =
             Self::lower_styles(styles);
         let bookmarks = BookmarkCatalog::new(
             symbols
@@ -178,6 +181,7 @@ impl HirLower {
         let mut flows: Vec<_> = hir_flows.into_flows().into_iter().map(Some).collect();
         let mut regions: Vec<_> = hir_regions.into_regions().into_iter().map(Some).collect();
         let mut includes_headings = false;
+        let mut has_math = false;
         let mut numbering = NumberingCatalog::new();
         let mut stories = StoryArena::new(origin);
         let mut next_fit_text_id = 1_u32;
@@ -192,6 +196,8 @@ impl HirLower {
             let mut context = FlowLowerContext {
                 resource_by_asset: &resource_by_asset,
                 includes_headings: &mut includes_headings,
+                has_math: &mut has_math,
+                content_width_twips: 9_360,
                 hir_numberings: &hir_numberings,
                 numbering: &mut numbering,
                 story_lists: &mut note_lists,
@@ -221,6 +227,8 @@ impl HirLower {
             let mut context = FlowLowerContext {
                 resource_by_asset: &resource_by_asset,
                 includes_headings: &mut includes_headings,
+                has_math: &mut has_math,
+                content_width_twips: 9_360,
                 hir_numberings: &hir_numberings,
                 numbering: &mut numbering,
                 story_lists: &mut comment_lists,
@@ -244,8 +252,15 @@ impl HirLower {
         let main_story = stories.main();
         let mut main_story_lists = IndexMap::new();
         let mut sections = Vec::with_capacity(hir_sections.len());
+        let mut inherited_content_width = 9_360_u32;
         for section in hir_sections {
             let (content, format, header_footer, explicit, section_origin) = section.into_parts();
+            let properties = explicit.then(|| Self::lower_section_properties(format));
+            let section_width = properties.map_or(
+                inherited_content_width,
+                SectionPropertiesPlan::content_width_twips,
+            );
+            inherited_content_width = section_width;
             let (flow, _) = flows[content.index()]
                 .take()
                 .expect("each HIR flow must have exactly one owner")
@@ -254,6 +269,8 @@ impl HirLower {
                 let mut context = FlowLowerContext {
                     resource_by_asset: &resource_by_asset,
                     includes_headings: &mut includes_headings,
+                    has_math: &mut has_math,
+                    content_width_twips: section_width,
                     hir_numberings: &hir_numberings,
                     numbering: &mut numbering,
                     story_lists: &mut main_story_lists,
@@ -277,6 +294,8 @@ impl HirLower {
                     &mut flows,
                     &resource_by_asset,
                     &mut includes_headings,
+                    &mut has_math,
+                    section_width,
                     &hir_numberings,
                     &mut numbering,
                     &mut stories,
@@ -297,6 +316,8 @@ impl HirLower {
                     &mut flows,
                     &resource_by_asset,
                     &mut includes_headings,
+                    &mut has_math,
+                    section_width,
                     &hir_numberings,
                     &mut numbering,
                     &mut stories,
@@ -307,7 +328,6 @@ impl HirLower {
                     references.bind_footer(Self::mir_header_footer_slot(slot), story);
                 }
             }
-            let properties = explicit.then(|| Self::lower_section_properties(format));
             sections.push(Section::new(
                 main_story,
                 block_count,
@@ -315,6 +335,24 @@ impl HirLower {
                 references,
                 section_origin,
             ));
+        }
+
+        if has_math {
+            match &mut settings {
+                Some(existing) => existing.ensure_default_math(),
+                None => {
+                    settings = Some(WordDocumentSettings::new(
+                        None,
+                        None,
+                        None,
+                        None,
+                        None,
+                        None,
+                        Some(WordMathSettings::word_default()),
+                        origin,
+                    ));
+                }
+            }
         }
 
         if heading_styles.iter().any(Option::is_some) {
@@ -345,6 +383,7 @@ impl HirLower {
                     theme,
                     normal_style,
                     heading_styles,
+                    toc_styles,
                     paragraph_styles,
                     character_styles,
                 ),
@@ -483,6 +522,8 @@ impl HirLower {
                         let mut textbox_context = FlowLowerContext {
                             resource_by_asset: context.resource_by_asset,
                             includes_headings: context.includes_headings,
+                            has_math: context.has_math,
+                            content_width_twips: context.content_width_twips,
                             hir_numberings: context.hir_numberings,
                             numbering: context.numbering,
                             story_lists: &mut textbox_lists,
@@ -609,18 +650,252 @@ impl HirLower {
                         textbox_origin,
                     )));
                 }
+                hir::Block::Math(math) => {
+                    *context.has_math = true;
+                    let (
+                        expression,
+                        alignment,
+                        number,
+                        label,
+                        style,
+                        spacing,
+                        font_size,
+                        color,
+                        math_origin,
+                    ) = math.into_parts();
+                    let font_size =
+                        font_size.map(|s| WordFontSize::from_validated(s.half_points()));
+                    let color = color.map(|c| WordColor::from_validated(c.value()));
+                    let (before, before_lines, after, after_lines, line) = spacing.into_parts();
+                    let line = line.or_else(|| {
+                        style.is_none().then_some(hir::LineSpacing::Multiple {
+                            numerator: 1,
+                            denominator: 1,
+                        })
+                    });
+                    let mir_spacing =
+                        Self::lower_paragraph_spacing(hir::ParagraphSpacing::from_validated(
+                            before,
+                            before_lines,
+                            after,
+                            after_lines,
+                            line,
+                        ));
+                    let mir_label = label.map(|id| MirBookmarkId::from_index(id.index()));
+
+                    let (runs, range_events, direct_format) = match number {
+                        hir::MathNumber::Literal(number_fragment) => {
+                            let (num_text, num_prov, num_origin) = number_fragment.into_parts();
+                            let center_pos = Twips::from_rounded(context.content_width_twips / 2);
+                            let right_pos = Twips::from_rounded(context.content_width_twips);
+                            let tabs = vec![
+                                WordTabStop::new(
+                                    center_pos,
+                                    WordTabAlignment::Center,
+                                    WordTabLeader::None,
+                                ),
+                                WordTabStop::new(
+                                    right_pos,
+                                    WordTabAlignment::End,
+                                    WordTabLeader::None,
+                                ),
+                            ];
+                            let indentation = WordParagraphIndentation::new(
+                                None,
+                                None,
+                                None,
+                                None,
+                                Some(Twips::from_rounded(0)),
+                                None,
+                                None,
+                                None,
+                            );
+                            let format = WordParagraphFormat::new(
+                                Some(WordParagraphAlignment::Left),
+                                None,
+                                None,
+                                None,
+                                indentation,
+                                mir_spacing,
+                                WordParagraphPagination::default(),
+                                WordParagraphTypography::default(),
+                                WordParagraphBorders::default(),
+                                None,
+                                tabs,
+                            );
+                            let runs = vec![
+                                Run::tab(RunProperties::default(), Some(math_origin)),
+                                Run::math(
+                                    MirMath::new(
+                                        expression, true, false, alignment, font_size, color,
+                                    ),
+                                    RunProperties::default(),
+                                    Some(math_origin),
+                                ),
+                                Run::tab(RunProperties::default(), Some(math_origin)),
+                                Run::new(num_text, RunProperties::default(), num_prov, num_origin),
+                            ];
+                            let events = mir_label.map_or_else(Vec::new, |bookmark| {
+                                vec![
+                                    RangeEvent::bookmark_start(3, bookmark, math_origin),
+                                    RangeEvent::bookmark_end(4, bookmark, math_origin),
+                                ]
+                            });
+                            (runs, events, format)
+                        }
+                        hir::MathNumber::Sequence(number_inlines) => {
+                            let center_pos = Twips::from_rounded(context.content_width_twips / 2);
+                            let right_pos = Twips::from_rounded(context.content_width_twips);
+                            let tabs = vec![
+                                WordTabStop::new(
+                                    center_pos,
+                                    WordTabAlignment::Center,
+                                    WordTabLeader::None,
+                                ),
+                                WordTabStop::new(
+                                    right_pos,
+                                    WordTabAlignment::End,
+                                    WordTabLeader::None,
+                                ),
+                            ];
+                            let indentation = WordParagraphIndentation::new(
+                                None,
+                                None,
+                                None,
+                                None,
+                                Some(Twips::from_rounded(0)),
+                                None,
+                                None,
+                                None,
+                            );
+                            let format = WordParagraphFormat::new(
+                                Some(WordParagraphAlignment::Left),
+                                None,
+                                None,
+                                None,
+                                indentation,
+                                mir_spacing,
+                                WordParagraphPagination::default(),
+                                WordParagraphTypography::default(),
+                                WordParagraphBorders::default(),
+                                None,
+                                tabs,
+                            );
+                            let (num_runs, num_events) =
+                                Self::lower_math_number_sequence(number_inlines, context);
+                            let mut runs = Vec::with_capacity(3 + num_runs.len());
+                            runs.push(Run::tab(RunProperties::default(), Some(math_origin)));
+                            runs.push(Run::math(
+                                MirMath::new(expression, true, false, alignment, font_size, color),
+                                RunProperties::default(),
+                                Some(math_origin),
+                            ));
+                            runs.push(Run::tab(RunProperties::default(), Some(math_origin)));
+                            let num_start = runs.len();
+                            runs.extend(num_runs);
+                            let num_end = runs.len();
+                            let mut events = Vec::new();
+                            if let Some(bookmark) = mir_label {
+                                events.push(RangeEvent::bookmark_start(
+                                    num_start,
+                                    bookmark,
+                                    math_origin,
+                                ));
+                            }
+                            for event in num_events {
+                                let (boundary, kind, event_origin) = event.into_parts();
+                                events.push(RangeEvent::new(
+                                    num_start + boundary,
+                                    kind,
+                                    event_origin,
+                                ));
+                            }
+                            if let Some(bookmark) = mir_label {
+                                events.push(RangeEvent::bookmark_end(
+                                    num_end,
+                                    bookmark,
+                                    math_origin,
+                                ));
+                            }
+                            (runs, events, format)
+                        }
+                        hir::MathNumber::None => {
+                            let indentation = if style.is_none() {
+                                WordParagraphIndentation::new(
+                                    None,
+                                    None,
+                                    None,
+                                    None,
+                                    Some(Twips::from_rounded(0)),
+                                    None,
+                                    None,
+                                    None,
+                                )
+                            } else {
+                                WordParagraphIndentation::default()
+                            };
+                            let format = WordParagraphFormat::new(
+                                None,
+                                None,
+                                None,
+                                None,
+                                indentation,
+                                mir_spacing,
+                                WordParagraphPagination::default(),
+                                WordParagraphTypography::default(),
+                                WordParagraphBorders::default(),
+                                None,
+                                Vec::new(),
+                            );
+                            let runs = vec![Run::math(
+                                MirMath::new(expression, true, true, alignment, font_size, color),
+                                RunProperties::default(),
+                                Some(math_origin),
+                            )];
+                            let events = mir_label.map_or_else(Vec::new, |bookmark| {
+                                vec![
+                                    RangeEvent::bookmark_start(0, bookmark, math_origin),
+                                    RangeEvent::bookmark_end(1, bookmark, math_origin),
+                                ]
+                            });
+                            (runs, events, format)
+                        }
+                    };
+                    let properties = style
+                        .map_or_else(ParagraphProperties::default, |style| {
+                            ParagraphProperties::custom_style(Self::lower_style_id(style))
+                        })
+                        .with_direct(direct_format);
+                    blocks.push(Block::Paragraph(Paragraph::new(
+                        runs,
+                        range_events,
+                        properties,
+                        math_origin,
+                        ParagraphSyntaxOrigin::Explicit,
+                    )));
+                }
                 hir::Block::TableOfContents(toc) => {
-                    let (levels, include_page_numbers, hyperlinks, toc_origin) = toc.into_parts();
-                    let (level_start, level_end) = levels.into_parts();
-                    let field = WordFieldPlan::table_of_contents(
-                        TocOptions::from_validated(
-                            level_start,
-                            level_end,
+                    let (target, include_page_numbers, hyperlinks, toc_origin) = toc.into_parts();
+                    let field = match target {
+                        hir::TocTarget::Outline(levels) => {
+                            let (level_start, level_end) = levels.into_parts();
+                            WordFieldPlan::table_of_contents(
+                                TocOptions::from_validated(
+                                    level_start,
+                                    level_end,
+                                    include_page_numbers,
+                                    hyperlinks,
+                                ),
+                                toc_origin,
+                            )
+                        }
+                        hir::TocTarget::Sequence(sequence) => WordFieldPlan::list_of_captions(
+                            sequence,
                             include_page_numbers,
                             hyperlinks,
+                            toc_origin,
                         ),
-                        toc_origin,
-                    );
+                    };
                     blocks.push(Block::Paragraph(Paragraph::new(
                         vec![Run::field(
                             field,
@@ -656,8 +931,15 @@ impl HirLower {
     }
 
     fn lower_section_properties(format: hir::SectionFormat) -> SectionPropertiesPlan {
-        let (page, columns, line_numbering, break_type, page_numbering, doc_grid) =
-            format.into_parts();
+        let (
+            page,
+            columns,
+            line_numbering,
+            break_type,
+            page_numbering,
+            doc_grid,
+            different_first_page,
+        ) = format.into_parts();
         let page = match page {
             hir::PageIntent::ConsumerDefault => None,
             hir::PageIntent::Explicit(page) => {
@@ -778,6 +1060,7 @@ impl HirLower {
             page_numbering,
             break_type,
             doc_grid,
+            different_first_page,
         )
     }
 
@@ -798,16 +1081,26 @@ impl HirLower {
     ) -> (
         Option<WordBuiltinParagraphStyleOverride>,
         [Option<WordBuiltinParagraphStyleOverride>; 9],
+        [Option<WordBuiltinParagraphStyleOverride>; 9],
         Vec<WordParagraphStyle>,
         Vec<WordCharacterStyle>,
     ) {
-        let (source_normal, source_headings, source_paragraphs, source_characters) =
+        let (source_normal, source_headings, source_tocs, source_paragraphs, source_characters) =
             styles.into_parts();
         let normal_style = source_normal.map(|style| {
             let (properties, origin) = style.into_parts();
             WordBuiltinParagraphStyleOverride::new(Self::lower_style_properties(properties), origin)
         });
         let heading_styles = source_headings.map(|entry| {
+            entry.map(|style| {
+                let (properties, origin) = style.into_parts();
+                WordBuiltinParagraphStyleOverride::new(
+                    Self::lower_style_properties(properties),
+                    origin,
+                )
+            })
+        });
+        let toc_styles = source_tocs.map(|entry| {
             entry.map(|style| {
                 let (properties, origin) = style.into_parts();
                 WordBuiltinParagraphStyleOverride::new(
@@ -849,6 +1142,7 @@ impl HirLower {
         (
             normal_style,
             heading_styles,
+            toc_styles,
             paragraph_styles,
             character_styles,
         )
@@ -1048,6 +1342,7 @@ impl HirLower {
             default_tab_stop,
             latin_language,
             east_asia_language,
+            math,
             origin,
         ) = settings.into_parts();
         let punctuation_compression = punctuation_compression.map(|value| match value {
@@ -1061,6 +1356,19 @@ impl HirLower {
         let lower_language = |language: hir::LanguageTag| {
             LanguageTag::from_validated(Self::lower_property_text(language.into_value()))
         };
+        let math = math.map(|m| WordMathSettings {
+            font: m.font.map(Self::lower_property_text),
+            break_binary: m.break_binary,
+            break_binary_sub: m.break_binary_sub,
+            small_frac: m.small_frac,
+            display_defaults: m.display_defaults,
+            left_margin: m.left_margin.map(Self::lower_nonnegative_twips),
+            right_margin: m.right_margin.map(Self::lower_nonnegative_twips),
+            default_alignment: m.default_alignment,
+            wrap_indent: m.wrap_indent.map(Self::lower_nonnegative_twips),
+            integral_limits: m.integral_limits,
+            nary_limits: m.nary_limits,
+        });
         WordDocumentSettings::new(
             punctuation_compression,
             punctuation_kerning,
@@ -1068,6 +1376,7 @@ impl HirLower {
             default_tab_stop,
             latin_language.map(lower_language),
             east_asia_language.map(lower_language),
+            math,
             origin,
         )
     }

@@ -5,23 +5,35 @@ mod tabs;
 pub(crate) enum DiagnosticReporter {
     Paragraph,
     Style,
+    TableStyle,
     Table,
+    Math,
+    Caption,
+    Bibliography,
 }
 
 impl DiagnosticReporter {
     pub(super) fn invalid(self, name: &str, expected: &str, span: SourceSpan) -> Diagnostic {
         match self {
             Self::Paragraph => Diagnostic::invalid_paragraph_argument(name, expected, span),
-            Self::Style => Diagnostic::invalid_style_property(name, expected, span),
+            Self::Style | Self::TableStyle => {
+                Diagnostic::invalid_style_property(name, expected, span)
+            }
             Self::Table => Diagnostic::invalid_table_argument(name, expected, span),
+            Self::Math => Diagnostic::invalid_math_argument(name, expected, span),
+            Self::Caption => Diagnostic::invalid_caption_argument(name, expected, span),
+            Self::Bibliography => Diagnostic::invalid_bibliography_property(name, expected, span),
         }
     }
 
     pub(super) fn duplicate(self, name: &str, span: SourceSpan) -> Diagnostic {
         match self {
             Self::Paragraph => Diagnostic::duplicate_paragraph_argument(name, span),
-            Self::Style => Diagnostic::duplicate_style_property(name, span),
+            Self::Style | Self::TableStyle => Diagnostic::duplicate_style_property(name, span),
             Self::Table => Diagnostic::duplicate_table_argument(name, span),
+            Self::Math => Diagnostic::duplicate_math_argument(name, span),
+            Self::Caption => Diagnostic::duplicate_caption_argument(name, span),
+            Self::Bibliography => Diagnostic::duplicate_bibliography_property(name, span),
         }
     }
 
@@ -33,12 +45,18 @@ impl DiagnosticReporter {
                 "a supported paragraph style property",
                 span,
             ),
+            Self::TableStyle => {
+                Diagnostic::invalid_style_property(name, "a supported table style property", span)
+            }
             Self::Table => Diagnostic::unsupported_table_argument(name, span),
+            Self::Math => Diagnostic::unsupported_math_argument(name, span),
+            Self::Caption => Diagnostic::unsupported_caption_argument(name, span),
+            Self::Bibliography => Diagnostic::unsupported_bibliography_property(name, span),
         }
     }
 }
 
-impl SurfaceDesugar {
+impl SurfaceDesugar<'_> {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn lower_explicit_paragraph(
         paragraph: syntax::Paragraph,
@@ -280,45 +298,36 @@ impl SurfaceDesugar {
         )
     }
 
-    fn lower_paragraph_style_reference(
+    pub(super) fn lower_paragraph_style_reference(
         value: syntax::Expression,
         style_names: StyleNames<'_>,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Option<ParagraphStyleId> {
+        let origin = value.origin();
         let Some(reference) = Self::qualified_name(&value) else {
             diagnostics.push(Diagnostic::invalid_paragraph_argument(
                 "style",
                 "a typed style reference such as `styles.body`",
-                value.origin(),
+                origin,
             ));
             return None;
         };
-        let Some(style_name) = reference
-            .strip_prefix("styles.")
-            .or_else(|| reference.strip_prefix("word.styles."))
-        else {
-            diagnostics.push(Diagnostic::invalid_paragraph_argument(
-                "style",
-                "a typed style reference such as `styles.body`",
-                value.origin(),
-            ));
+        if reference == "word.styles.normal" || reference == "styles.normal" {
             return None;
-        };
-        if style_name == "normal" {
-            None
-        } else if let Some(id) = style_names.paragraphs.get(style_name) {
-            Some(*id)
-        } else if style_names.characters.contains_key(style_name) {
-            diagnostics.push(Diagnostic::wrong_style_kind(
-                style_name,
-                "character",
-                "paragraph",
-                value.origin(),
-            ));
-            None
-        } else {
-            diagnostics.push(Diagnostic::unknown_style(style_name, value.origin()));
-            None
+        }
+        if let Some(style_name) = reference.strip_prefix("word.styles.") {
+            return style_names.resolve_local_paragraph_style(style_name, origin, diagnostics);
+        }
+        match style_names.resolve_paragraph_style(&reference, origin, diagnostics) {
+            Ok(id) => id,
+            Err(()) => {
+                diagnostics.push(Diagnostic::invalid_paragraph_argument(
+                    "style",
+                    "a typed style reference such as `styles.body`",
+                    origin,
+                ));
+                None
+            }
         }
     }
 
@@ -1395,7 +1404,7 @@ impl SurfaceDesugar {
         Some(ParagraphShading::new(fill, color, pattern))
     }
 
-    fn lower_shading_pattern(
+    pub(super) fn lower_shading_pattern(
         expression: syntax::Expression,
         name: &str,
         reporter: DiagnosticReporter,

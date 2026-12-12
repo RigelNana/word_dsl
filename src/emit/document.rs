@@ -15,6 +15,7 @@ impl<W: Write + Seek> Emitter<W> {
         let mce = blocks_mce_namespaces(document.blocks());
         let has_images = document.blocks().iter().any(Self::block_has_images);
         let has_textboxes = document.blocks().iter().any(Self::block_has_textbox);
+        let has_math = document.blocks().iter().any(Self::block_has_math);
         let has_external_hyperlinks = document
             .blocks()
             .iter()
@@ -42,6 +43,9 @@ impl<W: Write + Seek> Emitter<W> {
         }
         if has_textboxes {
             root.push_attribute(("xmlns:wps", WORDPROCESSING_SHAPE_NAMESPACE));
+        }
+        if has_math {
+            root.push_attribute(("xmlns:m", OFFICE_MATH_NAMESPACE));
         }
         Self::write_mce_namespaces(&mut root, mce);
         root.push_attribute(("w:conformance", "transitional"));
@@ -75,6 +79,7 @@ impl<W: Write + Seek> Emitter<W> {
         let mce = blocks_mce_namespaces(part.blocks());
         let has_images = part.blocks().iter().any(Self::block_has_images);
         let has_textboxes = part.blocks().iter().any(Self::block_has_textbox);
+        let has_math = part.blocks().iter().any(Self::block_has_math);
         let has_external_hyperlinks = part
             .blocks()
             .iter()
@@ -89,6 +94,9 @@ impl<W: Write + Seek> Emitter<W> {
         }
         if has_textboxes {
             root.push_attribute(("xmlns:wps", WORDPROCESSING_SHAPE_NAMESPACE));
+        }
+        if has_math {
+            root.push_attribute(("xmlns:m", OFFICE_MATH_NAMESPACE));
         }
         Self::write_mce_namespaces(&mut root, mce);
         xml.write_event(Event::Start(root))?;
@@ -169,6 +177,26 @@ impl<W: Write + Seek> Emitter<W> {
                 control.blocks().iter().any(Self::block_has_textbox)
             }
             DocumentBlock::Paragraph(_) | DocumentBlock::InlineImage(_) => false,
+        }
+    }
+
+    pub(super) fn block_has_math(block: &DocumentBlock) -> bool {
+        match block {
+            DocumentBlock::Paragraph(paragraph) => {
+                paragraph.runs().iter().any(|run| run.math().is_some())
+            }
+            DocumentBlock::Table(table) => table
+                .header()
+                .into_iter()
+                .chain(table.rows())
+                .flat_map(TableRow::cells)
+                .flat_map(TableCell::blocks)
+                .any(Self::block_has_math),
+            DocumentBlock::Textbox(textbox) => textbox.blocks().iter().any(Self::block_has_math),
+            DocumentBlock::ContentControl(control) => {
+                control.blocks().iter().any(Self::block_has_math)
+            }
+            DocumentBlock::InlineImage(_) => false,
         }
     }
 
@@ -374,6 +402,9 @@ impl<W: Write + Seek> Emitter<W> {
         run: &Run,
         text_element: &'static str,
     ) -> Result<(), EmitError> {
+        if let Some(math) = run.math() {
+            return Self::write_word_math(xml, package, math, run);
+        }
         if let Some(field) = run.field() {
             return Self::write_field(xml, package, source, field, run);
         }
@@ -540,6 +571,9 @@ impl<W: Write + Seek> Emitter<W> {
         Self::write_declaration(&mut xml)?;
         let mut root = BytesStart::new("w:settings");
         root.push_attribute(("xmlns:w", WORDPROCESSINGML_NAMESPACE));
+        if settings.math().is_some() {
+            root.push_attribute(("xmlns:m", OFFICE_MATH_NAMESPACE));
+        }
         xml.write_event(Event::Start(root))?;
         if let Some(tab_stop) = settings.default_tab_stop() {
             let value = tab_stop.value().to_string();
@@ -575,6 +609,9 @@ impl<W: Write + Seek> Emitter<W> {
             compat_setting.push_attribute(("w:val", "15"));
             xml.write_event(Event::Empty(compat_setting))?;
             xml.write_event(Event::End(BytesEnd::new("w:compat")))?;
+        }
+        if let Some(math) = settings.math() {
+            Self::write_math_settings(&mut xml, math)?;
         }
         if settings.latin_language().is_some() || settings.east_asia_language().is_some() {
             let mut theme_lang = BytesStart::new("w:themeFontLang");

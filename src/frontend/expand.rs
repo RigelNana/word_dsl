@@ -1,14 +1,12 @@
 use indexmap::IndexMap;
 
 use crate::diagnostic::Diagnostic;
+use crate::module::{MAX_MODULE_DEPTH, ModuleGraph, ModuleId};
 use crate::source::{SourceSpan, TextProvenance};
 use crate::syntax::{self, SyntaxKind};
 
-use super::callable::CallableCatalog;
-use super::eval::{
-    EvalEnvironment, ExpressionEngine, evaluate_call_arguments, expression_is_boolean_literal,
-    expression_references_runtime,
-};
+use super::callable::{CallableCatalog, CallableSpecRef};
+use super::eval::{EvalEnvironment, ExpressionEngine};
 use super::input::InputValue;
 use super::match_plan::MatchPlanCatalog;
 
@@ -16,6 +14,12 @@ const MAX_EXPANDED_BLOCKS: usize = 50_000;
 const MAX_EXPANSION_DEPTH: usize = 128;
 
 pub(crate) type ExpansionId = u32;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct ExpansionScope {
+    pub(crate) source: ModuleId,
+    pub(crate) parent_instance: Option<ExpansionId>,
+}
 
 #[derive(Clone, Copy)]
 enum ExpansionContext {
@@ -102,17 +106,51 @@ impl ExpandedInline {
     }
 }
 
+struct ActiveChildren {
+    blocks: Vec<syntax::Block>,
+    caller_scope: ExpansionScope,
+    caller_locals: Vec<(String, InputValue)>,
+}
+
 /// Fully checked evaluator output consumed while surface syntax is erased into Core.
 pub(crate) struct Evaluation {
     interpolations: IndexMap<(ExpansionId, SourceSpan), String>,
     constructor_values: IndexMap<(ExpansionId, SourceSpan), InputValue>,
     expansions: IndexMap<(ExpansionId, SourceSpan), Vec<ExpandedSyntaxNode>>,
     inline_expansions: IndexMap<(ExpansionId, SourceSpan), ExpandedInline>,
+    instance_scopes: Vec<ExpansionScope>,
 }
 
 impl Evaluation {
     pub(crate) const fn root_instance() -> ExpansionId {
         0
+    }
+
+    pub(crate) fn module_of(&self, instance: ExpansionId) -> ModuleId {
+        self.instance_scopes
+            .get(instance as usize)
+            .map_or(ModuleId::ROOT, |scope| scope.source)
+    }
+
+    pub(crate) fn scope_chain(&self, instance: ExpansionId) -> Vec<ModuleId> {
+        let mut chain = Vec::new();
+        let mut cursor = Some(instance);
+        while let Some(id) = cursor {
+            let Some(scope) = self.instance_scopes.get(id as usize) else {
+                break;
+            };
+            if !chain.contains(&scope.source) {
+                chain.push(scope.source);
+            }
+            if chain.len() > MAX_MODULE_DEPTH {
+                break;
+            }
+            cursor = scope.parent_instance;
+        }
+        if chain.is_empty() {
+            chain.push(ModuleId::ROOT);
+        }
+        chain
     }
 
     pub(crate) fn expanded_blocks(
@@ -197,8 +235,9 @@ impl Evaluation {
         origin: SourceSpan,
     ) -> Option<(&str, TextProvenance)> {
         let text = self.interpolations.get(&(instance, origin))?;
+        let stamped = origin.with_file_id(self.module_of(instance).raw());
         let mut provenance = TextProvenance::new();
-        provenance.push(0, text.len(), origin);
+        provenance.push(0, text.len(), stamped);
         Some((text, provenance))
     }
 
@@ -213,6 +252,17 @@ impl Evaluation {
         }
     }
 
+    pub(crate) fn constructor_string(
+        &self,
+        instance: ExpansionId,
+        origin: SourceSpan,
+    ) -> Option<&str> {
+        match self.constructor_values.get(&(instance, origin)) {
+            Some(InputValue::String(value)) => Some(value.as_str()),
+            _ => None,
+        }
+    }
+
     #[cfg(test)]
     pub(crate) fn empty() -> Self {
         Self {
@@ -220,20 +270,26 @@ impl Evaluation {
             constructor_values: IndexMap::new(),
             expansions: IndexMap::new(),
             inline_expansions: IndexMap::new(),
+            instance_scopes: vec![ExpansionScope {
+                source: ModuleId::ROOT,
+                parent_instance: None,
+            }],
         }
     }
 }
 
 pub(super) struct ExpansionPlanner<'a> {
+    graph: &'a ModuleGraph,
     params: &'a IndexMap<String, InputValue>,
-    bindings: &'a IndexMap<String, InputValue>,
+    bindings: &'a IndexMap<(ModuleId, String), InputValue>,
     callables: &'a CallableCatalog,
     interpolations: IndexMap<(ExpansionId, SourceSpan), String>,
     constructor_values: IndexMap<(ExpansionId, SourceSpan), InputValue>,
     match_plans: MatchPlanCatalog,
     expansions: IndexMap<(ExpansionId, SourceSpan), Vec<ExpandedSyntaxNode>>,
     inline_expansions: IndexMap<(ExpansionId, SourceSpan), ExpandedInline>,
-    next_instance: ExpansionId,
+    instance_scopes: Vec<ExpansionScope>,
+    children_stack: Vec<ActiveChildren>,
     expanded_blocks: usize,
     expansion_exhausted: bool,
     expansion_depth: usize,
@@ -242,13 +298,15 @@ pub(super) struct ExpansionPlanner<'a> {
 
 impl<'a> ExpansionPlanner<'a> {
     pub(super) fn new(
+        graph: &'a ModuleGraph,
         params: &'a IndexMap<String, InputValue>,
-        bindings: &'a IndexMap<String, InputValue>,
+        bindings: &'a IndexMap<(ModuleId, String), InputValue>,
         callables: &'a CallableCatalog,
         expression_engine: ExpressionEngine,
         match_plans: MatchPlanCatalog,
     ) -> Self {
         Self {
+            graph,
             params,
             bindings,
             callables,
@@ -256,7 +314,11 @@ impl<'a> ExpansionPlanner<'a> {
             constructor_values: IndexMap::new(),
             expansions: IndexMap::new(),
             inline_expansions: IndexMap::new(),
-            next_instance: 1,
+            instance_scopes: vec![ExpansionScope {
+                source: ModuleId::ROOT,
+                parent_instance: None,
+            }],
+            children_stack: Vec::new(),
             expanded_blocks: 0,
             expansion_exhausted: false,
             expansion_depth: 0,
@@ -271,15 +333,57 @@ impl<'a> ExpansionPlanner<'a> {
             constructor_values: self.constructor_values,
             expansions: self.expansions,
             inline_expansions: self.inline_expansions,
+            instance_scopes: self.instance_scopes,
         }
     }
 
-    fn next_instance(&mut self, origin: SourceSpan) -> Result<ExpansionId, Diagnostic> {
-        let instance = self.next_instance;
-        self.next_instance = self
-            .next_instance
-            .checked_add(1)
-            .ok_or_else(|| Diagnostic::expansion_budget_exceeded(origin))?;
+    fn scope_of(&self, instance: ExpansionId) -> ExpansionScope {
+        self.instance_scopes
+            .get(instance as usize)
+            .copied()
+            .unwrap_or(ExpansionScope {
+                source: ModuleId::ROOT,
+                parent_instance: None,
+            })
+    }
+
+    fn module_of(&self, instance: ExpansionId) -> ModuleId {
+        self.scope_of(instance).source
+    }
+
+    fn scope_chain(&self, instance: ExpansionId) -> Vec<ModuleId> {
+        let mut chain = Vec::new();
+        let mut cursor = Some(instance);
+        while let Some(id) = cursor {
+            let Some(scope) = self.instance_scopes.get(id as usize) else {
+                break;
+            };
+            if !chain.contains(&scope.source) {
+                chain.push(scope.source);
+            }
+            if chain.len() > MAX_MODULE_DEPTH {
+                break;
+            }
+            cursor = scope.parent_instance;
+        }
+        if chain.is_empty() {
+            chain.push(ModuleId::ROOT);
+        }
+        chain
+    }
+
+    fn next_instance(
+        &mut self,
+        source: ModuleId,
+        parent_instance: Option<ExpansionId>,
+        origin: SourceSpan,
+    ) -> Result<ExpansionId, Diagnostic> {
+        let instance = u32::try_from(self.instance_scopes.len())
+            .map_err(|_| Diagnostic::expansion_budget_exceeded(origin))?;
+        self.instance_scopes.push(ExpansionScope {
+            source,
+            parent_instance,
+        });
         Ok(instance)
     }
 
@@ -338,6 +442,18 @@ impl<'a> ExpansionPlanner<'a> {
                 }
                 return;
             }
+            SyntaxKind::IncludeDirective => {
+                if let Some(include) = syntax::IncludeDirective::cast(node) {
+                    self.visit_include(include, context, instance, locals, diagnostics);
+                }
+                return;
+            }
+            SyntaxKind::ChildrenDirective => {
+                if let Some(children) = syntax::ChildrenDirective::cast(node) {
+                    self.visit_children(children, context, instance, diagnostics);
+                }
+                return;
+            }
             SyntaxKind::ValueInterpolation => {
                 if let Some(interpolation) = syntax::ValueInterpolation::cast(node) {
                     self.visit_interpolation(interpolation, instance, locals, diagnostics);
@@ -355,26 +471,64 @@ impl<'a> ExpansionPlanner<'a> {
                 return;
             }
             SyntaxKind::PositionalArgument => {
+                let current_mod = self.module_of(instance);
+                let scope = self.scope_chain(instance);
+                let grandparent_kind = node
+                    .parent()
+                    .and_then(|parent| parent.parent())
+                    .map(|grand| grand.kind());
                 if node.parent().is_some_and(|parent| {
                     parent.kind() == SyntaxKind::ArgumentList
-                        && parent
-                            .parent()
-                            .is_none_or(|grand| grand.kind() != SyntaxKind::CallExpression)
+                        && grandparent_kind != Some(SyntaxKind::CallExpression)
                 }) && let Some(argument) = syntax::CallArgument::cast(node.clone())
                     && let Some(expression) = argument.value()
-                    && expression_references_runtime(&expression, self.bindings, locals)
+                    && ExpressionEngine::expression_references_runtime(
+                        &expression,
+                        &scope,
+                        self.graph,
+                        self.bindings,
+                        locals,
+                    )
                 {
-                    diagnostics.push(Diagnostic::unsupported_runtime_expression(
-                        expression.origin(),
-                    ));
+                    if matches!(
+                        grandparent_kind,
+                        Some(
+                            SyntaxKind::Cite
+                                | SyntaxKind::MathBlock
+                                | SyntaxKind::InlineMath
+                                | SyntaxKind::CodeBlock
+                        )
+                    ) {
+                        match self.evaluate(&expression, instance, locals) {
+                            Ok(value @ InputValue::String(_)) => {
+                                self.constructor_values
+                                    .insert((instance, expression.origin()), value);
+                            }
+                            Ok(value) => diagnostics.push(Diagnostic::invalid_expression_type(
+                                "argument",
+                                "string",
+                                value.kind_name(),
+                                expression.origin().with_file_id(current_mod.raw()),
+                            )),
+                            Err(error) => diagnostics.push(error),
+                        }
+                    } else {
+                        diagnostics.push(Diagnostic::unsupported_runtime_expression(
+                            expression.origin().with_file_id(current_mod.raw()),
+                        ));
+                    }
                 }
                 return;
             }
             _ => {}
         }
 
+        let current_mod = self.module_of(instance);
         if context.accepts(node.clone())
-            && !self.bump_expanded_block(SourceSpan::from_range(node.text_range()), diagnostics)
+            && !self.bump_expanded_block(
+                SourceSpan::from_range(node.text_range()).with_file_id(current_mod.raw()),
+                diagnostics,
+            )
         {
             return;
         }
@@ -440,105 +594,107 @@ impl<'a> ExpansionPlanner<'a> {
         }
     }
 
-    fn visit_block_call(
+    fn visit_include(
         &mut self,
-        call: syntax::BlockCall,
+        include: syntax::IncludeDirective,
+        context: ExpansionContext,
         instance: ExpansionId,
         locals: &mut Vec<(String, InputValue)>,
         diagnostics: &mut Vec<Diagnostic>,
     ) {
-        let origin = call.origin();
-        let Some(expression) = call.call() else {
-            diagnostics.push(Diagnostic::internal_invariant(
-                "parsed block component call has no call expression",
-                origin,
-            ));
-            return;
-        };
-        let Some(callee) = expression.callee() else {
-            diagnostics.push(Diagnostic::internal_invariant(
-                "parsed block component call has no callee",
-                origin,
-            ));
-            return;
-        };
-        let name = callee.text();
-        let Some(component) = self.callables.component(name).cloned() else {
-            let found = self
-                .callables
-                .function(name)
-                .map_or("an unknown callable", |_| "a data function");
-            diagnostics.push(Diagnostic::callable_kind_mismatch(
-                name,
-                "a blocks component",
-                found,
-                origin,
-            ));
+        let origin = include.origin();
+        let current_mod = self.module_of(instance);
+        let stamped_origin = origin.with_file_id(current_mod.raw());
+        let Some(target_mod) = self.graph.module(current_mod).include_target(origin) else {
             self.expansions.insert((instance, origin), Vec::new());
             return;
         };
-        if component.kind != syntax::ComponentKind::Blocks {
-            diagnostics.push(Diagnostic::callable_kind_mismatch(
-                name,
-                "a blocks component",
-                "an inline component",
-                origin,
-            ));
+        if !self.enter_expansion(stamped_origin, diagnostics) {
             self.expansions.insert((instance, origin), Vec::new());
             return;
         }
-        if let Err(error) = self.expression_engine.enter_call(origin) {
-            diagnostics.push(error);
-            self.expansions.insert((instance, origin), Vec::new());
-            return;
-        }
-        let caller_environment = EvalEnvironment {
-            params: self.params,
-            bindings: self.bindings,
-            locals,
-            callables: Some(self.callables),
-        };
-        let arguments = match evaluate_call_arguments(
-            name,
-            &component.parameters,
-            &expression,
-            &caller_environment,
-            &mut self.expression_engine,
-        ) {
-            Ok(arguments) => arguments,
+        let child_instance = match self.next_instance(target_mod, Some(instance), stamped_origin) {
+            Ok(id) => id,
             Err(error) => {
                 diagnostics.push(error);
-                self.expression_engine.leave_call();
-                self.expansions.insert((instance, origin), Vec::new());
-                return;
-            }
-        };
-        if !self.enter_expansion(origin, diagnostics) {
-            self.expression_engine.leave_call();
-            self.expansions.insert((instance, origin), Vec::new());
-            return;
-        }
-        let locals_before = locals.len();
-        locals.extend(arguments);
-        let child_instance = match self.next_instance(origin) {
-            Ok(instance) => instance,
-            Err(error) => {
-                diagnostics.push(error);
-                locals.truncate(locals_before);
                 self.leave_expansion();
-                self.expression_engine.leave_call();
                 self.expansions.insert((instance, origin), Vec::new());
                 return;
             }
         };
         let mut expanded = Vec::new();
-        for block in component.blocks() {
+        if let Some(document) = self.graph.module(target_mod).parse().document() {
+            for block in document.top_level_blocks() {
+                let node = block.syntax().clone();
+                if !context.accepts(node.clone()) {
+                    continue;
+                }
+                self.visit_node_in_context(
+                    node.clone(),
+                    context,
+                    child_instance,
+                    locals,
+                    diagnostics,
+                );
+                if self.expansion_exhausted {
+                    break;
+                }
+                expanded.push(ExpandedSyntaxNode {
+                    node,
+                    instance: child_instance,
+                });
+            }
+        }
+        self.leave_expansion();
+        self.expansions.insert((instance, origin), expanded);
+    }
+
+    fn visit_children(
+        &mut self,
+        children: syntax::ChildrenDirective,
+        context: ExpansionContext,
+        instance: ExpansionId,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) {
+        let origin = children.origin();
+        let current_mod = self.module_of(instance);
+        let stamped_origin = origin.with_file_id(current_mod.raw());
+        let Some(active) = self.children_stack.pop() else {
+            diagnostics.push(Diagnostic::children_outside_component(stamped_origin));
+            self.expansions.insert((instance, origin), Vec::new());
+            return;
+        };
+        if !self.enter_expansion(stamped_origin, diagnostics) {
+            self.children_stack.push(active);
+            self.expansions.insert((instance, origin), Vec::new());
+            return;
+        }
+        let child_instance = match self.next_instance(
+            active.caller_scope.source,
+            active.caller_scope.parent_instance,
+            stamped_origin,
+        ) {
+            Ok(id) => id,
+            Err(error) => {
+                diagnostics.push(error);
+                self.leave_expansion();
+                self.children_stack.push(active);
+                self.expansions.insert((instance, origin), Vec::new());
+                return;
+            }
+        };
+        let mut caller_locals = active.caller_locals.clone();
+        let mut expanded = Vec::new();
+        for block in &active.blocks {
             let node = block.syntax().clone();
+            if !context.accepts(node.clone()) {
+                continue;
+            }
             self.visit_node_in_context(
                 node.clone(),
-                ExpansionContext::Blocks,
+                context,
                 child_instance,
-                locals,
+                &mut caller_locals,
                 diagnostics,
             );
             if self.expansion_exhausted {
@@ -549,7 +705,143 @@ impl<'a> ExpansionPlanner<'a> {
                 instance: child_instance,
             });
         }
-        locals.truncate(locals_before);
+        self.leave_expansion();
+        self.children_stack.push(active);
+        self.expansions.insert((instance, origin), expanded);
+    }
+
+    fn visit_block_call(
+        &mut self,
+        call: syntax::BlockCall,
+        instance: ExpansionId,
+        locals: &mut Vec<(String, InputValue)>,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) {
+        let origin = call.origin();
+        let current_mod = self.module_of(instance);
+        let stamped_origin = origin.with_file_id(current_mod.raw());
+        let Some(expression) = call.call() else {
+            diagnostics.push(Diagnostic::internal_invariant(
+                "parsed block component call has no call expression",
+                stamped_origin,
+            ));
+            return;
+        };
+        let scope = self.scope_chain(instance);
+        let (_, spec) = match self.callables.resolve_call(&scope, self.graph, &expression) {
+            Ok(resolved) => resolved,
+            Err(error) => {
+                diagnostics.push(error);
+                self.expansions.insert((instance, origin), Vec::new());
+                return;
+            }
+        };
+        let display_name = expression
+            .callee_display()
+            .map_or_else(|| spec.name().to_owned(), |(name, _)| name);
+        let CallableSpecRef::Component(component) = spec else {
+            diagnostics.push(Diagnostic::callable_kind_mismatch(
+                &display_name,
+                "a blocks component",
+                spec.kind_name(),
+                stamped_origin,
+            ));
+            self.expansions.insert((instance, origin), Vec::new());
+            return;
+        };
+        let component = component.clone();
+        if component.kind != syntax::ComponentKind::Blocks {
+            diagnostics.push(Diagnostic::callable_kind_mismatch(
+                &display_name,
+                "a blocks component",
+                "an inline component",
+                stamped_origin,
+            ));
+            self.expansions.insert((instance, origin), Vec::new());
+            return;
+        }
+        if let Some(body) = call.body()
+            && !component.has_children_slot
+        {
+            diagnostics.push(Diagnostic::unexpected_component_body(
+                &display_name,
+                body.origin().with_file_id(current_mod.raw()),
+            ));
+            self.expansions.insert((instance, origin), Vec::new());
+            return;
+        }
+        if let Err(error) = self.expression_engine.enter_call(stamped_origin) {
+            diagnostics.push(error);
+            self.expansions.insert((instance, origin), Vec::new());
+            return;
+        }
+        let caller_environment = EvalEnvironment {
+            params: self.params,
+            bindings: self.bindings,
+            locals,
+            callables: Some(self.callables),
+            scope: &scope,
+            graph: self.graph,
+        };
+        let arguments = match self.expression_engine.evaluate_call_arguments(
+            &display_name,
+            component.owner,
+            &component.parameters,
+            &expression,
+            &caller_environment,
+        ) {
+            Ok(arguments) => arguments,
+            Err(error) => {
+                diagnostics.push(error);
+                self.expression_engine.leave_call();
+                self.expansions.insert((instance, origin), Vec::new());
+                return;
+            }
+        };
+        if !self.enter_expansion(stamped_origin, diagnostics) {
+            self.expression_engine.leave_call();
+            self.expansions.insert((instance, origin), Vec::new());
+            return;
+        }
+        let child_instance = match self.next_instance(component.owner, None, stamped_origin) {
+            Ok(id) => id,
+            Err(error) => {
+                diagnostics.push(error);
+                self.leave_expansion();
+                self.expression_engine.leave_call();
+                self.expansions.insert((instance, origin), Vec::new());
+                return;
+            }
+        };
+        let caller_blocks = call
+            .body()
+            .map(|body| body.blocks().collect())
+            .unwrap_or_default();
+        self.children_stack.push(ActiveChildren {
+            blocks: caller_blocks,
+            caller_scope: self.scope_of(instance),
+            caller_locals: locals.clone(),
+        });
+        let mut component_locals = arguments;
+        let mut expanded = Vec::new();
+        for block in component.blocks() {
+            let node = block.syntax().clone();
+            self.visit_node_in_context(
+                node.clone(),
+                ExpansionContext::Blocks,
+                child_instance,
+                &mut component_locals,
+                diagnostics,
+            );
+            if self.expansion_exhausted {
+                break;
+            }
+            expanded.push(ExpandedSyntaxNode {
+                node,
+                instance: child_instance,
+            });
+        }
+        self.children_stack.pop();
         self.leave_expansion();
         self.expression_engine.leave_call();
         self.expansions.insert((instance, origin), expanded);
@@ -564,28 +856,39 @@ impl<'a> ExpansionPlanner<'a> {
         diagnostics: &mut Vec<Diagnostic>,
     ) {
         let origin = interpolation.origin();
-        let Some(callee) = expression.callee() else {
-            diagnostics.push(Diagnostic::internal_invariant(
-                "parsed inline component call has no callee",
-                origin,
+        let current_mod = self.module_of(instance);
+        let stamped_origin = origin.with_file_id(current_mod.raw());
+        let scope = self.scope_chain(instance);
+        let (_, spec) = match self.callables.resolve_call(&scope, self.graph, &expression) {
+            Ok(resolved) => resolved,
+            Err(error) => {
+                diagnostics.push(error);
+                return;
+            }
+        };
+        let display_name = expression
+            .callee_display()
+            .map_or_else(|| spec.name().to_owned(), |(name, _)| name);
+        let CallableSpecRef::Component(component) = spec else {
+            diagnostics.push(Diagnostic::callable_kind_mismatch(
+                &display_name,
+                "an inline component",
+                spec.kind_name(),
+                stamped_origin,
             ));
             return;
         };
-        let name = callee.text();
-        let Some(component) = self.callables.component(name).cloned() else {
-            diagnostics.push(Diagnostic::unknown_callable(name, origin));
-            return;
-        };
+        let component = component.clone();
         if component.kind != syntax::ComponentKind::Inline {
             diagnostics.push(Diagnostic::callable_kind_mismatch(
-                name,
+                &display_name,
                 "an inline component",
                 "a blocks component",
-                origin,
+                stamped_origin,
             ));
             return;
         }
-        if let Err(error) = self.expression_engine.enter_call(origin) {
+        if let Err(error) = self.expression_engine.enter_call(stamped_origin) {
             diagnostics.push(error);
             return;
         }
@@ -594,13 +897,15 @@ impl<'a> ExpansionPlanner<'a> {
             bindings: self.bindings,
             locals,
             callables: Some(self.callables),
+            scope: &scope,
+            graph: self.graph,
         };
-        let arguments = match evaluate_call_arguments(
-            name,
+        let arguments = match self.expression_engine.evaluate_call_arguments(
+            &display_name,
+            component.owner,
             &component.parameters,
             &expression,
             &caller_environment,
-            &mut self.expression_engine,
         ) {
             Ok(arguments) => arguments,
             Err(error) => {
@@ -609,27 +914,25 @@ impl<'a> ExpansionPlanner<'a> {
                 return;
             }
         };
-        if !self.enter_expansion(origin, diagnostics) {
+        if !self.enter_expansion(stamped_origin, diagnostics) {
             self.expression_engine.leave_call();
             return;
         }
-        let locals_before = locals.len();
-        locals.extend(arguments);
-        let child_instance = match self.next_instance(origin) {
-            Ok(instance) => instance,
+        let child_instance = match self.next_instance(component.owner, None, stamped_origin) {
+            Ok(id) => id,
             Err(error) => {
                 diagnostics.push(error);
-                locals.truncate(locals_before);
                 self.leave_expansion();
                 self.expression_engine.leave_call();
                 return;
             }
         };
+        let mut component_locals = arguments;
         if let Some(sequence) = component.inline_body() {
             self.visit_node(
                 sequence.syntax().clone(),
                 child_instance,
-                locals,
+                &mut component_locals,
                 diagnostics,
             );
             self.inline_expansions.insert(
@@ -640,7 +943,6 @@ impl<'a> ExpansionPlanner<'a> {
                 },
             );
         }
-        locals.truncate(locals_before);
         self.leave_expansion();
         self.expression_engine.leave_call();
     }
@@ -653,14 +955,16 @@ impl<'a> ExpansionPlanner<'a> {
         locals: &mut Vec<(String, InputValue)>,
         diagnostics: &mut Vec<Diagnostic>,
     ) {
+        let current_mod = self.module_of(instance);
+        let stamped_origin = block.origin().with_file_id(current_mod.raw());
         let Some(condition) = block.condition() else {
             diagnostics.push(Diagnostic::internal_invariant(
                 "parsed if block has no condition",
-                block.origin(),
+                stamped_origin,
             ));
             return;
         };
-        let selected = match self.evaluate(&condition, locals) {
+        let selected = match self.evaluate(&condition, instance, locals) {
             Ok(InputValue::Bool(true)) => block
                 .then_nodes()
                 .filter(|node| context.accepts(node.clone()))
@@ -672,7 +976,7 @@ impl<'a> ExpansionPlanner<'a> {
             Ok(value) => {
                 diagnostics.push(Diagnostic::non_boolean_condition(
                     value.kind_name(),
-                    condition.origin(),
+                    condition.origin().with_file_id(current_mod.raw()),
                 ));
                 Vec::new()
             }
@@ -686,7 +990,7 @@ impl<'a> ExpansionPlanner<'a> {
                 .insert((instance, block.origin()), Vec::new());
             return;
         }
-        if !self.enter_expansion(block.origin(), diagnostics) {
+        if !self.enter_expansion(stamped_origin, diagnostics) {
             self.expansions
                 .insert((instance, block.origin()), Vec::new());
             return;
@@ -714,14 +1018,16 @@ impl<'a> ExpansionPlanner<'a> {
         locals: &mut Vec<(String, InputValue)>,
         diagnostics: &mut Vec<Diagnostic>,
     ) {
+        let current_mod = self.module_of(instance);
+        let stamped_origin = block.origin().with_file_id(current_mod.raw());
         let Some(scrutinee) = block.scrutinee() else {
             diagnostics.push(Diagnostic::internal_invariant(
                 "parsed match block has no scrutinee",
-                block.origin(),
+                stamped_origin,
             ));
             return;
         };
-        let value = match self.evaluate(&scrutinee, locals) {
+        let value = match self.evaluate(&scrutinee, instance, locals) {
             Ok(value) => value,
             Err(error) => {
                 diagnostics.push(error);
@@ -730,10 +1036,10 @@ impl<'a> ExpansionPlanner<'a> {
                 return;
             }
         };
-        let Some(plan) = self.match_plans.get(block.origin()) else {
+        let Some(plan) = self.match_plans.get(stamped_origin) else {
             diagnostics.push(Diagnostic::internal_invariant(
                 "validated match block has no typed plan",
-                block.origin(),
+                stamped_origin,
             ));
             self.expansions
                 .insert((instance, block.origin()), Vec::new());
@@ -742,7 +1048,7 @@ impl<'a> ExpansionPlanner<'a> {
         let Some((selected, binding)) = plan.select(&value) else {
             diagnostics.push(Diagnostic::internal_invariant(
                 "validated exhaustive match block selected no arm",
-                block.origin(),
+                stamped_origin,
             ));
             self.expansions
                 .insert((instance, block.origin()), Vec::new());
@@ -752,13 +1058,13 @@ impl<'a> ExpansionPlanner<'a> {
         let Some(arm) = block.arms().nth(selected) else {
             diagnostics.push(Diagnostic::internal_invariant(
                 "typed match block plan does not align with syntax arms",
-                block.origin(),
+                stamped_origin,
             ));
             self.expansions
                 .insert((instance, block.origin()), Vec::new());
             return;
         };
-        if !self.enter_expansion(block.origin(), diagnostics) {
+        if !self.enter_expansion(stamped_origin, diagnostics) {
             self.expansions
                 .insert((instance, block.origin()), Vec::new());
             return;
@@ -794,26 +1100,29 @@ impl<'a> ExpansionPlanner<'a> {
         locals: &mut Vec<(String, InputValue)>,
         diagnostics: &mut Vec<Diagnostic>,
     ) {
+        let current_mod = self.module_of(instance);
+        let current_scope = self.scope_of(instance);
+        let stamped_origin = block.origin().with_file_id(current_mod.raw());
         let Some(binding) = block.binding() else {
             diagnostics.push(Diagnostic::internal_invariant(
                 "parsed for block has no binding",
-                block.origin(),
+                stamped_origin,
             ));
             return;
         };
         let Some(iterable) = block.iterable() else {
             diagnostics.push(Diagnostic::internal_invariant(
                 "parsed for block has no iterable",
-                block.origin(),
+                stamped_origin,
             ));
             return;
         };
-        let items = match self.evaluate(&iterable, locals) {
+        let items = match self.evaluate(&iterable, instance, locals) {
             Ok(InputValue::List(items)) => items,
             Ok(value) => {
                 diagnostics.push(Diagnostic::non_iterable_expression(
                     value.kind_name(),
-                    iterable.origin(),
+                    iterable.origin().with_file_id(current_mod.raw()),
                 ));
                 Vec::new()
             }
@@ -822,10 +1131,10 @@ impl<'a> ExpansionPlanner<'a> {
                 Vec::new()
             }
         };
-        if let Err(error) = self
-            .expression_engine
-            .consume_iterations(items.len(), iterable.origin())
-        {
+        if let Err(error) = self.expression_engine.consume_iterations(
+            items.len(),
+            iterable.origin().with_file_id(current_mod.raw()),
+        ) {
             diagnostics.push(error);
             self.expansions
                 .insert((instance, block.origin()), Vec::new());
@@ -836,7 +1145,7 @@ impl<'a> ExpansionPlanner<'a> {
                 .insert((instance, block.origin()), Vec::new());
             return;
         }
-        if !self.enter_expansion(block.origin(), diagnostics) {
+        if !self.enter_expansion(stamped_origin, diagnostics) {
             self.expansions
                 .insert((instance, block.origin()), Vec::new());
             return;
@@ -848,8 +1157,12 @@ impl<'a> ExpansionPlanner<'a> {
             .collect::<Vec<_>>();
         let mut expanded = Vec::new();
         'items: for item in items {
-            let child_instance = match self.next_instance(block.origin()) {
-                Ok(instance) => instance,
+            let child_instance = match self.next_instance(
+                current_scope.source,
+                current_scope.parent_instance,
+                stamped_origin,
+            ) {
+                Ok(id) => id,
                 Err(error) => {
                     diagnostics.push(error);
                     break;
@@ -879,6 +1192,7 @@ impl<'a> ExpansionPlanner<'a> {
         self.leave_expansion();
         self.expansions.insert((instance, block.origin()), expanded);
     }
+
     fn visit_interpolation(
         &mut self,
         interpolation: syntax::ValueInterpolation,
@@ -886,22 +1200,26 @@ impl<'a> ExpansionPlanner<'a> {
         locals: &mut Vec<(String, InputValue)>,
         diagnostics: &mut Vec<Diagnostic>,
     ) {
+        let current_mod = self.module_of(instance);
+        let stamped_origin = interpolation.origin().with_file_id(current_mod.raw());
         let Some(expression) = interpolation.expression() else {
             diagnostics.push(Diagnostic::internal_invariant(
                 "parsed value interpolation has no expression",
-                interpolation.origin(),
+                stamped_origin,
             ));
             return;
         };
+        let scope = self.scope_chain(instance);
         if let Some(call) = expression.call()
-            && call
-                .callee()
-                .is_some_and(|callee| self.callables.component(callee.text()).is_some())
+            && self
+                .callables
+                .resolve_call(&scope, self.graph, &call)
+                .is_ok_and(|(_, spec)| matches!(spec, CallableSpecRef::Component(_)))
         {
             self.visit_inline_call(interpolation, call, instance, locals, diagnostics);
             return;
         }
-        match self.evaluate(&expression, locals) {
+        match self.evaluate(&expression, instance, locals) {
             Ok(value) => match value.canonical_text() {
                 Some(text) => {
                     self.interpolations
@@ -909,7 +1227,7 @@ impl<'a> ExpansionPlanner<'a> {
                 }
                 None => diagnostics.push(Diagnostic::invalid_interpolation_type(
                     value.kind_name(),
-                    interpolation.origin(),
+                    stamped_origin,
                 )),
             },
             Err(error) => diagnostics.push(error),
@@ -927,6 +1245,8 @@ impl<'a> ExpansionPlanner<'a> {
         let Some(expression) = argument.value() else {
             return;
         };
+        let current_mod = self.module_of(instance);
+        let scope = self.scope_chain(instance);
         let name = argument.name().map(|token| token.text().to_owned());
         let inside_table_structure = node.ancestors().any(|ancestor| {
             matches!(
@@ -954,29 +1274,87 @@ impl<'a> ExpansionPlanner<'a> {
             }
             return;
         }
+        let inside_math = node.ancestors().any(|ancestor| {
+            matches!(
+                ancestor.kind(),
+                SyntaxKind::MathBlock | SyntaxKind::InlineMath
+            )
+        });
+        let inside_code = node
+            .ancestors()
+            .any(|ancestor| ancestor.kind() == SyntaxKind::CodeBlock);
+        let inside_caption = node
+            .ancestors()
+            .any(|ancestor| ancestor.kind() == SyntaxKind::Caption);
+        let inside_cite = node
+            .ancestors()
+            .any(|ancestor| ancestor.kind() == SyntaxKind::Cite);
+        let supported_dynamic_string = (inside_math
+            && matches!(name.as_deref(), Some("expr" | "number" | "label")))
+            || (inside_code && matches!(name.as_deref(), Some("lang" | "source" | "title")))
+            || (inside_caption
+                && matches!(
+                    name.as_deref(),
+                    Some("label" | "prefix" | "separator" | "seq")
+                ))
+            || (inside_cite && matches!(name.as_deref(), Some("locator" | "prefix" | "suffix")));
+        let supported_math_bool = inside_math && name.as_deref() == Some("display");
+        let supported_code_bool = inside_code && name.as_deref() == Some("line_numbers");
         let inside_content_control = node.ancestors().any(|ancestor| {
             ancestor.kind() == SyntaxKind::ContentControl
                 || syntax::NamedArgument::cast(ancestor).is_some_and(|argument| {
                     argument.name().is_some_and(|name| name.text() == "sdt")
                 })
         });
-        let supported_boolean = inside_content_control
-            && matches!(
-                name.as_deref(),
-                Some("checked" | "allow_insert_delete" | "multiline" | "temporary")
-            );
+        let supported_boolean = supported_math_bool
+            || supported_code_bool
+            || (inside_content_control
+                && matches!(
+                    name.as_deref(),
+                    Some("checked" | "allow_insert_delete" | "multiline" | "temporary")
+                ));
+        if supported_dynamic_string {
+            if ExpressionEngine::expression_references_runtime(
+                &expression,
+                &scope,
+                self.graph,
+                self.bindings,
+                locals,
+            ) {
+                match self.evaluate(&expression, instance, locals) {
+                    Ok(value @ InputValue::String(_)) => {
+                        self.constructor_values
+                            .insert((instance, expression.origin()), value);
+                    }
+                    Ok(value) => diagnostics.push(Diagnostic::invalid_expression_type(
+                        "constructor argument",
+                        "string",
+                        value.kind_name(),
+                        expression.origin().with_file_id(current_mod.raw()),
+                    )),
+                    Err(error) => diagnostics.push(error),
+                }
+            }
+            return;
+        }
         if !supported_boolean {
-            if expression_references_runtime(&expression, self.bindings, locals) {
+            if ExpressionEngine::expression_references_runtime(
+                &expression,
+                &scope,
+                self.graph,
+                self.bindings,
+                locals,
+            ) {
                 diagnostics.push(Diagnostic::unsupported_runtime_expression(
-                    expression.origin(),
+                    expression.origin().with_file_id(current_mod.raw()),
                 ));
             }
             return;
         }
-        if expression_is_boolean_literal(&expression) {
+        if ExpressionEngine::expression_is_boolean_literal(&expression) {
             return;
         }
-        match self.evaluate(&expression, locals) {
+        match self.evaluate(&expression, instance, locals) {
             Ok(value @ InputValue::Bool(_)) => {
                 self.constructor_values
                     .insert((instance, expression.origin()), value);
@@ -985,7 +1363,7 @@ impl<'a> ExpansionPlanner<'a> {
                 "constructor argument",
                 "bool",
                 value.kind_name(),
-                expression.origin(),
+                expression.origin().with_file_id(current_mod.raw()),
             )),
             Err(error) => diagnostics.push(error),
         }
@@ -994,8 +1372,10 @@ impl<'a> ExpansionPlanner<'a> {
     fn evaluate(
         &mut self,
         expression: &syntax::Expression,
+        instance: ExpansionId,
         locals: &[(String, InputValue)],
     ) -> Result<InputValue, Diagnostic> {
+        let scope = self.scope_chain(instance);
         self.expression_engine.evaluate(
             expression,
             &EvalEnvironment {
@@ -1003,6 +1383,8 @@ impl<'a> ExpansionPlanner<'a> {
                 bindings: self.bindings,
                 locals,
                 callables: Some(self.callables),
+                scope: &scope,
+                graph: self.graph,
             },
         )
     }

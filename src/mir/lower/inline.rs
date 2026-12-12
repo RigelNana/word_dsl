@@ -140,6 +140,21 @@ impl HirLower {
         Paragraph::new(runs, range_events, properties, origin, syntax)
     }
 
+    pub(super) fn lower_math_number_sequence(
+        content: hir::InlineSequence,
+        context: &mut FlowLowerContext<'_>,
+    ) -> (Vec<Run>, Vec<RangeEvent>) {
+        let mut builder = InlineRunBuilder::new();
+        Self::lower_inline_sequence(
+            content,
+            &RunProperties::default(),
+            None,
+            &mut builder,
+            context,
+        );
+        builder.into_parts()
+    }
+
     fn lower_inline_sequence(
         sequence: hir::InlineSequence,
         properties: &RunProperties,
@@ -303,10 +318,47 @@ impl HirLower {
                             WordFieldPlan::page_number(field_origin)
                         }
                         hir::InlineFieldKind::PageCount => WordFieldPlan::page_count(field_origin),
-                        hir::InlineFieldKind::Reference(bookmark) => WordFieldPlan::reference(
-                            MirBookmarkId::from_index(bookmark.index()),
-                            field_origin,
-                        ),
+                        hir::InlineFieldKind::Reference {
+                            target: bookmark,
+                            mode,
+                            suppress_non_delimiters,
+                            hyperlink,
+                            cached_result,
+                        } => {
+                            let bookmark = MirBookmarkId::from_index(bookmark.index());
+                            let mode = match mode {
+                                hir::ReferenceMode::Text => WordReferenceMode::Text,
+                                hir::ReferenceMode::Number => WordReferenceMode::Number,
+                                hir::ReferenceMode::NumberNoContext => {
+                                    WordReferenceMode::NumberNoContext
+                                }
+                                hir::ReferenceMode::NumberFull => WordReferenceMode::NumberFull,
+                            };
+                            if let Some(cached) = cached_result {
+                                let run = Run::new(
+                                    cached,
+                                    properties.clone(),
+                                    crate::source::TextProvenance::new(),
+                                    Some(field_origin),
+                                );
+                                WordFieldPlan::reference_with_cached(
+                                    bookmark,
+                                    mode,
+                                    suppress_non_delimiters,
+                                    hyperlink,
+                                    vec![run],
+                                    field_origin,
+                                )
+                            } else {
+                                WordFieldPlan::reference(
+                                    bookmark,
+                                    mode,
+                                    suppress_non_delimiters,
+                                    hyperlink,
+                                    field_origin,
+                                )
+                            }
+                        }
                         hir::InlineFieldKind::PageReference(bookmark) => {
                             WordFieldPlan::page_reference(
                                 MirBookmarkId::from_index(bookmark.index()),
@@ -328,6 +380,52 @@ impl HirLower {
                                 }
                             };
                             WordFieldPlan::style_reference(target, include_number, field_origin)
+                        }
+                        hir::InlineFieldKind::StyleReferenceChapter {
+                            level,
+                            cached_result,
+                        } => {
+                            *context.includes_headings = true;
+                            let cached_runs = cached_result.map(|cached| {
+                                vec![Run::new(
+                                    cached,
+                                    properties.clone(),
+                                    crate::source::TextProvenance::new(),
+                                    Some(field_origin),
+                                )]
+                            });
+                            WordFieldPlan::style_reference_chapter(level, cached_runs, field_origin)
+                        }
+                        hir::InlineFieldKind::Seq {
+                            identifier,
+                            format,
+                            reset_at_heading,
+                            restart,
+                            cached_result,
+                        } => {
+                            let format = match format {
+                                hir::SeqNumberFormat::Arabic => WordSeqFormat::Arabic,
+                                hir::SeqNumberFormat::UpperRoman => WordSeqFormat::UpperRoman,
+                                hir::SeqNumberFormat::LowerRoman => WordSeqFormat::LowerRoman,
+                                hir::SeqNumberFormat::UpperLetter => WordSeqFormat::UpperLetter,
+                                hir::SeqNumberFormat::LowerLetter => WordSeqFormat::LowerLetter,
+                            };
+                            let cached_runs = cached_result.map(|cached| {
+                                vec![Run::new(
+                                    cached,
+                                    properties.clone(),
+                                    crate::source::TextProvenance::new(),
+                                    Some(field_origin),
+                                )]
+                            });
+                            WordFieldPlan::seq(
+                                identifier,
+                                format,
+                                reset_at_heading,
+                                restart,
+                                cached_runs,
+                                field_origin,
+                            )
                         }
                     };
                     builder.push_atomic(Run::field(
@@ -431,6 +529,22 @@ impl HirLower {
                         ),
                         properties.clone(),
                         Self::cover_origins(Some(image_origin), style_origin),
+                    ));
+                }
+                hir::Inline::Math(math) => {
+                    let (expression, display, font_size, color, math_origin) = math.into_parts();
+                    *context.has_math = true;
+                    builder.push_atomic(Run::math(
+                        MirMath::new(
+                            expression,
+                            display,
+                            false,
+                            crate::math::MathAlignment::Center,
+                            font_size.map(|s| WordFontSize::from_validated(s.half_points())),
+                            color.map(|c| WordColor::from_validated(c.value())),
+                        ),
+                        properties.clone(),
+                        Self::cover_origins(Some(math_origin), style_origin),
                     ));
                 }
             }

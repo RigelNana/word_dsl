@@ -33,6 +33,10 @@ impl<W: Write + Seek> Emitter<W> {
             WordNoteBody::Content(blocks) => blocks.iter().any(Self::block_has_textbox),
             WordNoteBody::Separator | WordNoteBody::ContinuationSeparator => false,
         });
+        let has_math = notes.entries().iter().any(|entry| match entry.body() {
+            WordNoteBody::Content(blocks) => blocks.iter().any(Self::block_has_math),
+            WordNoteBody::Separator | WordNoteBody::ContinuationSeparator => false,
+        });
         let has_external_hyperlinks = notes.entries().iter().any(|entry| match entry.body() {
             WordNoteBody::Content(blocks) => blocks.iter().any(Self::block_has_external_hyperlinks),
             WordNoteBody::Separator | WordNoteBody::ContinuationSeparator => false,
@@ -49,6 +53,9 @@ impl<W: Write + Seek> Emitter<W> {
         }
         if has_textboxes {
             root.push_attribute(("xmlns:wps", WORDPROCESSING_SHAPE_NAMESPACE));
+        }
+        if has_math {
+            root.push_attribute(("xmlns:m", OFFICE_MATH_NAMESPACE));
         }
         Self::write_mce_namespaces(&mut root, mce);
         xml.write_event(Event::Start(root))?;

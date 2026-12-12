@@ -93,10 +93,39 @@ impl CallExpression {
     }
 
     pub(crate) fn callee(&self) -> Option<SyntaxToken> {
+        if self.qualified_callee().is_some() {
+            return None;
+        }
         self.syntax
             .children_with_tokens()
             .filter_map(|element| element.into_token())
             .find(|token| token.kind() == SyntaxKind::Identifier)
+    }
+
+    pub(crate) fn qualified_callee(&self) -> Option<(Vec<String>, SourceSpan)> {
+        let node = self
+            .syntax
+            .children()
+            .find(|child| child.kind() == SyntaxKind::QualifiedNameExpression)?;
+        let parts: Vec<String> = node
+            .children_with_tokens()
+            .filter_map(|element| element.into_token())
+            .filter(|token| token.kind() == SyntaxKind::Identifier)
+            .map(|token| token.text().to_owned())
+            .collect();
+        (!parts.is_empty()).then(|| (parts, SourceSpan::from_range(node.text_range())))
+    }
+
+    pub(crate) fn callee_display(&self) -> Option<(String, SourceSpan)> {
+        if let Some((parts, span)) = self.qualified_callee() {
+            return Some((parts.join("."), span));
+        }
+        self.callee().map(|token| {
+            (
+                token.text().to_owned(),
+                SourceSpan::from_range(token.text_range()),
+            )
+        })
     }
 
     pub(crate) fn arguments(&self) -> impl Iterator<Item = CallArgument> + '_ {
@@ -159,8 +188,8 @@ impl MatchPattern {
         tokens.next()
     }
 
-    pub(crate) fn qualified_variant(&self) -> Option<(SyntaxToken, SyntaxToken)> {
-        let mut tokens = self
+    pub(crate) fn qualified_segments(&self) -> Option<Vec<SyntaxToken>> {
+        let tokens: Vec<_> = self
             .syntax
             .children_with_tokens()
             .filter_map(|element| element.into_token())
@@ -169,18 +198,22 @@ impl MatchPattern {
                     token.kind(),
                     SyntaxKind::Whitespace | SyntaxKind::Newline | SyntaxKind::LineComment
                 )
-            });
-        let first = tokens.next()?;
-        let dot = tokens.next()?;
-        let second = tokens.next()?;
-        if first.kind() == SyntaxKind::Identifier
-            && dot.kind() == SyntaxKind::Dot
-            && tokens.next().is_none()
-        {
-            Some((first, second))
-        } else {
-            None
+            })
+            .collect();
+        if tokens.len() < 3 || tokens.len() % 2 == 0 || tokens[0].kind() != SyntaxKind::Identifier {
+            return None;
         }
+        let mut segments = Vec::with_capacity(tokens.len().div_ceil(2));
+        for (index, token) in tokens.into_iter().enumerate() {
+            if index % 2 == 1 {
+                if token.kind() != SyntaxKind::Dot {
+                    return None;
+                }
+            } else {
+                segments.push(token);
+            }
+        }
+        Some(segments)
     }
 
     pub(crate) fn identifiers(&self) -> Vec<SyntaxToken> {

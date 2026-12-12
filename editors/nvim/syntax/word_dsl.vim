@@ -11,11 +11,11 @@ syntax match wordDslFence /^---$/ contained
 
 " Shared code elements (inside preamble, argument lists, and @{...} interpolations)
 syntax match wordDslComment /\/\/.*$/
-syntax keyword wordDslKeyword contained params enum let fn component metadata theme style numbering data_store if else for in match blocks inline
-syntax keyword wordDslType contained string bool int decimal option list paragraph character
+syntax keyword wordDslKeyword contained import as preset bibliography settings params enum let fn component metadata theme style numbering data_store if else for in match blocks inline
+syntax keyword wordDslType contained string bool int decimal option list paragraph character table page doc_grid
 syntax keyword wordDslBoolean contained true false
 syntax keyword wordDslNone contained none
-syntax keyword wordDslNamespace contained styles numbering params theme word sdt
+syntax keyword wordDslNamespace contained styles presets numbering data_stores params theme word sdt
 syntax region wordDslString contained start=/"/ skip=/\\./ end=/"/
 syntax region wordDslString contained start=/'/ skip=/\\./ end=/'/
 syntax match wordDslColor contained /#\x\{6}\>/
@@ -33,7 +33,7 @@ syntax match wordDslEscape /\\[@\[\]*_^~\\]/
 
 " Directives (`@section`, `@table`, `@word.page`, `@sdt.rich_text`, `@if`, etc.)
 syntax match wordDslControlDirective /@\%(if\|else\|for\|match\)\>/
-syntax match wordDslDirective /@\%(document\|section\|header\|footer\|p\|heading\|list\|item\|table\|thead\|row\|cell\|image\|textbox\|page_break\|column_break\|br\|tab\|symbol\|link\|span\|bookmark\|comment\|ins\|del\|footnote\|endnote\)\>/
+syntax match wordDslDirective /@\%(document\|section\|header\|footer\|p\|prose\|heading\|list\|item\|table\|thead\|row\|cell\|image\|textbox\|math\|code\|caption\|cite\|bibliography\|include\|children\|page_break\|column_break\|br\|tab\|symbol\|link\|span\|bookmark\|comment\|ins\|del\|footnote\|endnote\)\>/
 syntax match wordDslBuiltinDirective /@\%(word\|sdt\)\.[A-Za-z_][A-Za-z0-9_]*/
 
 " Value / component interpolations (avoid matching email addresses like a@b.com)

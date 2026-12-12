@@ -423,7 +423,7 @@ impl Lexer<'_> {
         }
     }
 
-    fn lex_string_literal(&mut self, quote: char) {
+    pub(super) fn lex_string_literal(&mut self, quote: char) {
         let start = self.cursor;
         self.advance_character();
         let mut escaped = false;

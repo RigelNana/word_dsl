@@ -2,22 +2,29 @@ use super::{CodeFrame, DirectiveTail, LexFrame, Lexer, MarkupFrame, MarkupKind};
 use crate::syntax::SyntaxKind;
 
 impl DirectiveTail {
-    /// Returns `(allow_bracket, allow_brace, exclusive_body, reset_parent_line_start, sdt_mode)`.
-    pub(super) fn spec(path: &str) -> (bool, bool, bool, bool, bool) {
+    /// Returns `(allow_bracket, allow_brace, exclusive_body, reset_parent_line_start, sdt_mode, math_mode, code_mode)`.
+    pub(super) fn spec(path: &str) -> (bool, bool, bool, bool, bool, bool, bool) {
         if path.starts_with("sdt.") {
-            return (true, true, true, false, true);
+            return (true, true, true, false, true, false, false);
         }
         match path {
-            "p" | "heading" => (true, false, false, true, false),
-            "span" | "bookmark" | "ins" | "del" | "link" => (true, false, false, false, false),
+            "p" | "heading" | "caption" => (true, false, false, true, false, false, false),
+            "span" | "bookmark" | "ins" | "del" | "link" => {
+                (true, false, false, false, false, false, false)
+            }
+            "math" => (true, true, true, false, false, true, false),
+            "code" => (false, true, true, true, false, false, true),
             "document" | "section" | "header" | "footer" | "list" | "table" | "thead" | "row"
-            | "textbox" | "else" => (false, true, false, true, false),
-            "footnote" | "endnote" => (false, true, false, false, false),
-            "cell" | "item" => (true, true, true, true, false),
-            "comment" => (true, true, false, false, false),
-            "word.toc" => (false, false, false, true, false),
-            "image" => (false, false, false, false, false),
-            _ => (false, false, false, false, false),
+            | "textbox" | "else" => (false, true, false, true, false, false, false),
+            "footnote" | "endnote" => (false, true, false, false, false, false, false),
+            "cell" | "item" => (true, true, true, true, false, false, false),
+            "comment" => (true, true, false, false, false, false, false),
+            "word.toc" | "word.tof" | "word.tot" | "word.list_of" | "bibliography" => {
+                (false, false, false, true, false, false, false)
+            }
+            "include" | "children" => (false, false, false, true, false, false, false),
+            "image" => (false, false, false, false, false, false, false),
+            _ => (false, false, false, false, false, false, false),
         }
     }
 }
@@ -75,6 +82,14 @@ impl Lexer<'_> {
                     self.advance_character();
                     self.push_range(SyntaxKind::ProseText, escaped_start);
                 }
+                self.frames.push(LexFrame::Markup(frame));
+                return;
+            }
+            if line.starts_with("$$") {
+                self.cursor += 2;
+                self.push_range(SyntaxKind::DoubleDollar, start);
+                self.lex_double_dollar_math_body();
+                frame.at_line_start = false;
                 self.frames.push(LexFrame::Markup(frame));
                 return;
             }
@@ -163,6 +178,14 @@ impl Lexer<'_> {
             return;
         }
 
+        if character == '$'
+            && let Some(close_pos) = self.find_inline_math_close()
+        {
+            self.lex_inline_dollar_math(start, close_pos);
+            self.frames.push(LexFrame::Markup(frame));
+            return;
+        }
+
         if self.at_directive_trigger(false) {
             self.frames.push(LexFrame::Markup(frame));
             self.lex_at_trigger(false);
@@ -175,6 +198,7 @@ impl Lexer<'_> {
                 || Self::inline_delimiter_kind(ch).is_some()
                 || self.at_inline_escape()
                 || self.at_directive_trigger(self.cursor > start)
+                || (ch == '$' && self.find_inline_math_close().is_some())
             {
                 break;
             }
@@ -226,6 +250,13 @@ impl Lexer<'_> {
             self.frames.push(LexFrame::Markup(frame));
             return;
         }
+        if character == '$'
+            && let Some(close_pos) = self.find_inline_math_close()
+        {
+            self.lex_inline_dollar_math(start, close_pos);
+            self.frames.push(LexFrame::Markup(frame));
+            return;
+        }
         if self.at_directive_trigger(false) {
             self.frames.push(LexFrame::Markup(frame));
             self.lex_at_trigger(false);
@@ -236,6 +267,7 @@ impl Lexer<'_> {
             if Self::inline_delimiter_kind(ch).is_some()
                 || self.at_inline_escape()
                 || self.at_directive_trigger(self.cursor > start)
+                || (ch == '$' && self.find_inline_math_close().is_some())
             {
                 break;
             }
@@ -316,6 +348,8 @@ impl Lexer<'_> {
                     allow_newline: false,
                     reset_parent_line_start: true,
                     sdt_mode: false,
+                    math_mode: false,
+                    code_mode: false,
                 }));
                 return;
             }
@@ -360,8 +394,37 @@ impl Lexer<'_> {
         }
 
         let full_path = &self.source[path_start..self.cursor];
-        let (allow_bracket, allow_brace, exclusive_body, reset_parent_line_start, sdt_mode) =
-            DirectiveTail::spec(full_path);
+        let (
+            allow_bracket,
+            allow_brace,
+            exclusive_body,
+            reset_parent_line_start,
+            sdt_mode,
+            math_mode,
+            code_mode,
+        ) = DirectiveTail::spec(full_path);
+
+        // Support `@include "path.wdsl"` shorthand in addition to `@include("path.wdsl")`.
+        if full_path == "include"
+            && self.peek_tail_opener('(', true, false).is_none()
+            && let Some(quote_offset) = self.peek_tail_opener('"', true, false)
+        {
+            self.emit_tail_layout_until(quote_offset);
+            self.lex_string_literal('"');
+            self.reset_enclosing_markup_line_start();
+            return;
+        }
+
+        let is_user_block_callable = started_at_line_start
+            && !allow_bracket
+            && !allow_brace
+            && !reset_parent_line_start
+            && !matches!(
+                full_path,
+                "image" | "symbol" | "br" | "tab" | "page_break" | "column_break" | "document"
+            )
+            && !full_path.starts_with("word.")
+            && !full_path.starts_with("sdt.");
         let allow_ws_before_paren = allow_bracket
             || allow_brace
             || reset_parent_line_start
@@ -373,33 +436,42 @@ impl Lexer<'_> {
             self.emit_tail_layout_until(paren_offset);
             let paren_start = self.cursor;
             self.push_character(SyntaxKind::LeftParen, paren_start, '(');
-            if allow_bracket || allow_brace || reset_parent_line_start {
+            if allow_bracket || allow_brace || reset_parent_line_start || is_user_block_callable {
                 self.frames.push(LexFrame::DirectiveTail(DirectiveTail {
                     allow_bracket,
-                    allow_brace,
+                    allow_brace: allow_brace || is_user_block_callable,
                     exclusive_body,
                     allow_ws_before_bracket: true,
                     allow_ws_before_brace: true,
-                    allow_newline: true,
+                    allow_newline: !is_user_block_callable,
                     reset_parent_line_start,
                     sdt_mode,
+                    math_mode,
+                    code_mode,
                 }));
             }
             self.frames.push(LexFrame::Code(CodeFrame::paren()));
             return;
         }
 
-        if allow_bracket || allow_brace {
+        if allow_bracket
+            || allow_brace
+            || (is_user_block_callable && self.peek_tail_opener('{', true, false).is_some())
+        {
             self.frames.push(LexFrame::DirectiveTail(DirectiveTail {
                 allow_bracket,
-                allow_brace,
+                allow_brace: allow_brace || is_user_block_callable,
                 exclusive_body,
                 allow_ws_before_bracket: started_at_line_start,
                 allow_ws_before_brace: true,
                 allow_newline: false,
-                reset_parent_line_start,
+                reset_parent_line_start: reset_parent_line_start || is_user_block_callable,
                 sdt_mode,
+                math_mode,
+                code_mode,
             }));
+        } else if reset_parent_line_start {
+            self.reset_enclosing_markup_line_start();
         }
     }
 
@@ -415,6 +487,10 @@ impl Lexer<'_> {
             self.emit_tail_layout_until(target_offset);
             let bracket_start = self.cursor;
             self.push_character(SyntaxKind::LeftBracket, bracket_start, '[');
+            if tail.math_mode {
+                self.lex_balanced_math_body('[', ']', SyntaxKind::RightBracket);
+                return;
+            }
             let reset = if tail.sdt_mode {
                 false
             } else {
@@ -441,6 +517,16 @@ impl Lexer<'_> {
             self.emit_tail_layout_until(target_offset);
             let brace_start = self.cursor;
             self.push_character(SyntaxKind::LeftBrace, brace_start, '{');
+            if tail.math_mode {
+                self.lex_balanced_math_body('{', '}', SyntaxKind::RightBrace);
+                self.reset_enclosing_markup_line_start();
+                return;
+            }
+            if tail.code_mode {
+                self.lex_balanced_code_body();
+                self.reset_enclosing_markup_line_start();
+                return;
+            }
             let reset = if tail.sdt_mode {
                 true
             } else {
@@ -504,6 +590,13 @@ impl Lexer<'_> {
         if after_at.starts_with('{') {
             return true;
         }
+        if !after_at
+            .chars()
+            .next()
+            .is_some_and(Self::is_identifier_start)
+        {
+            return false;
+        }
         let preceded_by_prose = scanning_prose
             || self.tokens.last().is_some_and(|token| {
                 matches!(token.kind(), SyntaxKind::ProseText | SyntaxKind::Text)
@@ -513,11 +606,70 @@ impl Lexer<'_> {
                 .chars()
                 .next_back()
                 .is_some_and(|ch| ch.is_ascii_alphanumeric() || ch == '_');
-        !preceded_by_ascii_ident
-            && after_at
-                .chars()
-                .next()
-                .is_some_and(Self::is_identifier_start)
+        !preceded_by_ascii_ident || Self::looks_like_attached_inline_directive(after_at)
+    }
+
+    fn looks_like_attached_inline_directive(after_at: &str) -> bool {
+        let mut chars = after_at.chars();
+        let Some(first) = chars.next() else {
+            return false;
+        };
+        if !Self::is_identifier_start(first) {
+            return false;
+        }
+        let mut offset = first.len_utf8();
+        while let Some(ch) = after_at[offset..].chars().next() {
+            if Self::is_identifier_continue(ch) {
+                offset += ch.len_utf8();
+            } else {
+                break;
+            }
+        }
+        loop {
+            let rest = &after_at[offset..];
+            let sep_len = if let Some(after_dot) = rest.strip_prefix("?.")
+                && after_dot
+                    .chars()
+                    .next()
+                    .is_some_and(Self::is_identifier_start)
+            {
+                2
+            } else if let Some(after_dot) = rest.strip_prefix('.')
+                && after_dot
+                    .chars()
+                    .next()
+                    .is_some_and(Self::is_identifier_start)
+            {
+                1
+            } else {
+                break;
+            };
+            offset += sep_len;
+            while let Some(ch) = after_at[offset..].chars().next() {
+                if Self::is_identifier_continue(ch) {
+                    offset += ch.len_utf8();
+                } else {
+                    break;
+                }
+            }
+        }
+        let path = &after_at[..offset];
+        let tail = &after_at[offset..];
+        let (allow_bracket, allow_brace, _, reset_parent_line_start, _, _, _) =
+            DirectiveTail::spec(path);
+        if reset_parent_line_start {
+            return false;
+        }
+        if tail.starts_with('(') {
+            return true;
+        }
+        if allow_bracket && tail.starts_with('[') {
+            return true;
+        }
+        allow_brace
+            && tail
+                .trim_start_matches(Self::is_horizontal_whitespace)
+                .starts_with('{')
     }
 
     fn at_inline_escape(&self) -> bool {
@@ -527,9 +679,188 @@ impl Lexer<'_> {
             .is_some_and(|ch| {
                 matches!(
                     ch,
-                    '*' | '_' | '^' | '~' | '@' | '[' | ']' | '{' | '}' | '\\'
+                    '*' | '_' | '^' | '~' | '@' | '$' | '[' | ']' | '{' | '}' | '\\'
                 )
             })
+    }
+
+    fn find_inline_math_close(&self) -> Option<usize> {
+        let rest = &self.source[self.cursor..];
+        let after_open = rest.strip_prefix('$')?;
+        let first = after_open.chars().next()?;
+        if first == '$' || Self::is_horizontal_whitespace(first) || Self::is_newline(first) {
+            return None;
+        }
+        let mut offset = 1_usize;
+        let mut prev_char = first;
+        while offset < rest.len() {
+            let ch = rest[offset..].chars().next()?;
+            if Self::is_newline(ch) {
+                return None;
+            }
+            if ch == '\\' {
+                offset += 1;
+                if offset < rest.len() {
+                    let escaped = rest[offset..].chars().next()?;
+                    if Self::is_newline(escaped) {
+                        return None;
+                    }
+                    prev_char = escaped;
+                    offset += escaped.len_utf8();
+                }
+                continue;
+            }
+            if ch == '$' {
+                if Self::is_horizontal_whitespace(prev_char) {
+                    return None;
+                }
+                let after_close = &rest[offset + 1..];
+                if after_close
+                    .chars()
+                    .next()
+                    .is_some_and(|next| next.is_ascii_digit() || next == '$')
+                {
+                    return None;
+                }
+                return Some(self.cursor + offset);
+            }
+            prev_char = ch;
+            offset += ch.len_utf8();
+        }
+        None
+    }
+
+    fn lex_inline_dollar_math(&mut self, start: usize, close_pos: usize) {
+        self.push_character(SyntaxKind::Dollar, start, '$');
+        let content_start = self.cursor;
+        if close_pos > content_start {
+            self.cursor = close_pos;
+            self.push_range(SyntaxKind::MathContent, content_start);
+        }
+        let close_start = self.cursor;
+        self.push_character(SyntaxKind::Dollar, close_start, '$');
+    }
+
+    fn lex_double_dollar_math_body(&mut self) {
+        let content_start = self.cursor;
+        let bytes = self.source.as_bytes();
+        while self.cursor < bytes.len() {
+            if bytes[self.cursor] == b'\\' && self.cursor + 1 < bytes.len() {
+                self.advance_character();
+                self.advance_character();
+                continue;
+            }
+            if self.source[self.cursor..].starts_with("$$") {
+                if self.cursor > content_start {
+                    self.push_range(SyntaxKind::MathContent, content_start);
+                }
+                let close_start = self.cursor;
+                self.cursor += 2;
+                self.push_range(SyntaxKind::DoubleDollar, close_start);
+                return;
+            }
+            self.advance_character();
+        }
+        if self.cursor > content_start {
+            self.push_range(SyntaxKind::MathContent, content_start);
+        }
+    }
+
+    fn lex_balanced_code_body(&mut self) {
+        let content_start = self.cursor;
+        let mut depth = 1_u32;
+        while let Some(ch) = self.current_character() {
+            // Skip single-line string literals `"..."` so braces inside strings don't unbalance `{ ... }`.
+            if ch == '"' {
+                self.advance_character();
+                while let Some(inner) = self.current_character() {
+                    if inner == '\\' {
+                        self.advance_character();
+                        if self
+                            .current_character()
+                            .is_some_and(|c| !Self::is_newline(c))
+                        {
+                            self.advance_character();
+                        }
+                        continue;
+                    }
+                    if Self::is_newline(inner) {
+                        break;
+                    }
+                    self.advance_character();
+                    if inner == '"' {
+                        break;
+                    }
+                }
+                continue;
+            }
+            // Skip exact char literals `'{'` / `'}'` without disturbing Rust lifetimes like `'a`.
+            if ch == '\''
+                && (self.source[self.cursor..].starts_with("'{'")
+                    || self.source[self.cursor..].starts_with("'}'"))
+            {
+                self.cursor += 3;
+                continue;
+            }
+            if ch == '{' {
+                depth += 1;
+                self.advance_character();
+                continue;
+            }
+            if ch == '}' {
+                depth -= 1;
+                if depth == 0 {
+                    if self.cursor > content_start {
+                        self.push_range(SyntaxKind::CodeContent, content_start);
+                    }
+                    let close_start = self.cursor;
+                    self.push_character(SyntaxKind::RightBrace, close_start, '}');
+                    return;
+                }
+                self.advance_character();
+                continue;
+            }
+            self.advance_character();
+        }
+        if self.cursor > content_start {
+            self.push_range(SyntaxKind::CodeContent, content_start);
+        }
+    }
+
+    fn lex_balanced_math_body(&mut self, open: char, close: char, close_kind: SyntaxKind) {
+        let content_start = self.cursor;
+        let mut depth = 1_u32;
+        while let Some(ch) = self.current_character() {
+            if ch == '\\' {
+                self.advance_character();
+                if self.current_character().is_some() {
+                    self.advance_character();
+                }
+                continue;
+            }
+            if ch == open {
+                depth += 1;
+                self.advance_character();
+                continue;
+            }
+            if ch == close {
+                depth -= 1;
+                if depth == 0 {
+                    if self.cursor > content_start {
+                        self.push_range(SyntaxKind::MathContent, content_start);
+                    }
+                    let close_start = self.cursor;
+                    self.push_character(close_kind, close_start, close);
+                    return;
+                }
+                self.advance_character();
+                continue;
+            }
+            self.advance_character();
+        }
+        if self.cursor > content_start {
+            self.push_range(SyntaxKind::MathContent, content_start);
+        }
     }
 
     fn only_horizontal_ws_before_closing_brace(&self) -> bool {

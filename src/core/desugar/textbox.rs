@@ -4,7 +4,7 @@ use super::*;
 /// (both are 32-bit signed quantities in the OOXML schemas).
 const MAX_TEXTBOX_EMU: u128 = i32::MAX as u128;
 
-impl SurfaceDesugar {
+impl SurfaceDesugar<'_> {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn lower_textbox(
         textbox: syntax::Textbox,
@@ -196,6 +196,7 @@ impl SurfaceDesugar {
         };
 
         let previous_nesting = content_controls.replace_list_nesting(None);
+        let previous_prose = content_controls.replace_prose_style(None);
         let blocks = Self::lower_blocks(
             textbox.blocks(),
             style_names,
@@ -204,6 +205,7 @@ impl SurfaceDesugar {
             ContentStory::TextBox,
             diagnostics,
         );
+        content_controls.replace_prose_style(previous_prose);
         content_controls.replace_list_nesting(previous_nesting);
         if blocks.is_empty() {
             diagnostics.push(Diagnostic::empty_textbox_body(origin));

@@ -1,25 +1,35 @@
 use super::*;
 
-impl SurfaceDesugar {
+impl SurfaceDesugar<'_> {
     pub(super) fn lower_theme(
-        declarations: Vec<syntax::Theme>,
+        graph: Option<&ModuleGraph>,
+        declarations: Vec<(ModuleId, syntax::Theme)>,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Option<Theme> {
-        let mut declarations = declarations.into_iter();
-        let theme =
-            declarations.next().and_then(|declaration| {
+        let mut per_module = IndexMap::<ModuleId, Vec<syntax::Theme>>::new();
+        for (module_id, declaration) in declarations {
+            per_module.entry(module_id).or_default().push(declaration);
+        }
+        let mut candidates = Vec::new();
+        for (module_id, module_decls) in per_module {
+            let mut iter = module_decls.into_iter();
+            if let Some(declaration) = iter.next() {
+                let origin = declaration.origin().with_file_id(module_id.raw());
                 match Self::lower_theme_declaration(declaration) {
-                    Ok(theme) => Some(theme),
+                    Ok(theme) => candidates.push((module_id, theme, origin)),
                     Err(mut errors) => {
+                        ModuleGraph::stamp_diagnostics(&mut errors, 0, module_id);
                         diagnostics.append(&mut errors);
-                        None
                     }
                 }
-            });
-        for duplicate in declarations {
-            diagnostics.push(Diagnostic::duplicate_theme(duplicate.origin()));
+            }
+            for duplicate in iter {
+                diagnostics.push(Diagnostic::duplicate_theme(
+                    duplicate.origin().with_file_id(module_id.raw()),
+                ));
+            }
         }
-        theme
+        Self::resolve_singleton(graph, "theme", candidates, diagnostics)
     }
     pub(super) fn lower_theme_declaration(
         declaration: syntax::Theme,

@@ -6,6 +6,7 @@ impl Diagnostic {
             code: DiagnosticCode::UnsupportedNoteArgument,
             message: format!("note does not support argument `{name}`"),
             primary_span,
+            file: None,
         }
     }
 
@@ -14,6 +15,7 @@ impl Diagnostic {
             code: DiagnosticCode::EmptyNote,
             message: "note body must contain at least one block".to_owned(),
             primary_span,
+            file: None,
         }
     }
 
@@ -22,6 +24,7 @@ impl Diagnostic {
             code: DiagnosticCode::NoteInUnsupportedStory,
             message: format!("notes are not allowed in {story}"),
             primary_span,
+            file: None,
         }
     }
 
@@ -30,6 +33,7 @@ impl Diagnostic {
             code: DiagnosticCode::NestedNote,
             message: "a note body cannot contain another note".to_owned(),
             primary_span,
+            file: None,
         }
     }
 }

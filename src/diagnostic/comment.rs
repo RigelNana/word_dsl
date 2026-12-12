@@ -6,6 +6,7 @@ impl Diagnostic {
             code: DiagnosticCode::MissingCommentArgument,
             message: format!("comment requires `{name}`"),
             primary_span,
+            file: None,
         }
     }
 
@@ -14,6 +15,7 @@ impl Diagnostic {
             code: DiagnosticCode::DuplicateCommentArgument,
             message: format!("comment argument `{name}` may appear only once"),
             primary_span,
+            file: None,
         }
     }
 
@@ -26,6 +28,7 @@ impl Diagnostic {
             code: DiagnosticCode::InvalidCommentArgument,
             message: format!("comment argument `{name}` must be {expected}"),
             primary_span,
+            file: None,
         }
     }
 
@@ -34,6 +37,7 @@ impl Diagnostic {
             code: DiagnosticCode::UnsupportedCommentArgument,
             message: format!("comment does not support argument `{name}`"),
             primary_span,
+            file: None,
         }
     }
 
@@ -42,6 +46,7 @@ impl Diagnostic {
             code: DiagnosticCode::EmptyCommentAnchor,
             message: "comment anchor must contain inline content".to_owned(),
             primary_span,
+            file: None,
         }
     }
 
@@ -50,6 +55,7 @@ impl Diagnostic {
             code: DiagnosticCode::EmptyCommentBody,
             message: "comment body must contain at least one block".to_owned(),
             primary_span,
+            file: None,
         }
     }
 
@@ -58,6 +64,7 @@ impl Diagnostic {
             code: DiagnosticCode::CommentInUnsupportedStory,
             message: format!("comment ranges are not supported in {story}"),
             primary_span,
+            file: None,
         }
     }
 
@@ -66,6 +73,7 @@ impl Diagnostic {
             code: DiagnosticCode::NestedComment,
             message: "comment ranges cannot be nested".to_owned(),
             primary_span,
+            file: None,
         }
     }
 }

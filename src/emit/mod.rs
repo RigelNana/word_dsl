@@ -9,6 +9,7 @@ use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, DateTime, ZipWriter};
 
 mod document;
+mod math;
 mod note;
 mod numbering;
 mod package;
@@ -21,16 +22,19 @@ mod xml;
 
 use crate::lir::{
     BuiltinParagraphStyle, CoreProperties, DocumentBlock, DocumentGridType, FieldRepresentation,
-    HeaderFooterKind, HeaderFooterPart, InlineImage, LineNumberRestart, MceNamespaces, PackagePlan,
-    PageNumberFormat, PageOrientation, Paragraph, ParagraphStyleReference, Part, PartBody, PartId,
-    PartKind, RangeMarkerKind, RelationshipSource, RelationshipTarget, Run, SectionBreakKind,
-    SectionProperties, Table, TableCell, TableRow, Text, WordBaselinePosition, WordBorderStyle,
-    WordBreak, WordBreakClear, WordCharacterStyle, WordChoiceItem, WordColorIntent, WordComments,
-    WordContentControl, WordContentControlKind, WordContentControlProperties,
-    WordCustomXmlProperties, WordCustomXmlStore, WordDocument, WordEmphasisMark, WordField,
-    WordFontFamilyIntent, WordFontFamilyPlan, WordHighlightColor, WordHyperlinkTarget,
-    WordHyphenation, WordImageAlignment, WordLineNumbering, WordLineSpacing, WordNote,
-    WordNoteBody, WordNoteKind, WordNotes, WordNumbering, WordOutlineLevel, WordParagraphAlignment,
+    HeaderFooterKind, HeaderFooterPart, InlineImage, LineNumberRestart, MceNamespaces,
+    OmmlBarPosition, OmmlFractionType, OmmlMatrixAlign, OmmlNode, OmmlRun, OmmlScript, OmmlStyle,
+    PackagePlan, PageNumberFormat, PageOrientation, Paragraph, ParagraphStyleReference, Part,
+    PartBody, PartId, PartKind, RangeMarkerKind, RelationshipSource, RelationshipTarget, RgbColor,
+    Run, SectionBreakKind, SectionProperties, Table, TableCell, TableRow, Text,
+    WordBaselinePosition, WordBorderStyle, WordBreak, WordBreakClear, WordCharacterStyle,
+    WordChoiceItem, WordColorIntent, WordComments, WordContentControl, WordContentControlKind,
+    WordContentControlProperties, WordCustomXmlProperties, WordCustomXmlStore, WordDocument,
+    WordEmphasisMark, WordField, WordFontFamilyIntent, WordFontFamilyPlan, WordFontSize,
+    WordHighlightColor, WordHyperlinkTarget, WordHyphenation, WordImageAlignment,
+    WordLineNumbering, WordLineSpacing, WordMath, WordMathAlignment, WordMathBreakBinary,
+    WordMathBreakBinarySub, WordMathLimitLocation, WordMathSettings, WordNote, WordNoteBody,
+    WordNoteKind, WordNotes, WordNumbering, WordOutlineLevel, WordParagraphAlignment,
     WordParagraphColor, WordParagraphDirection, WordParagraphStyle, WordPunctuationCompression,
     WordSettings, WordShadingPattern, WordStyleFont, WordStyles, WordTabAlignment, WordTabLeader,
     WordTableLayout, WordTableWidth, WordTextAlignment, WordTextDirection, WordTheme,
@@ -64,6 +68,7 @@ const WORDPROCESSING_2010_NAMESPACE: &str = "http://schemas.microsoft.com/office
 const WORDPROCESSING_2012_NAMESPACE: &str = "http://schemas.microsoft.com/office/word/2012/wordml";
 const CUSTOM_XML_NAMESPACE: &str =
     "http://schemas.openxmlformats.org/officeDocument/2006/customXml";
+const OFFICE_MATH_NAMESPACE: &str = "http://schemas.openxmlformats.org/officeDocument/2006/math";
 const RELATIONSHIPS_CONTENT_TYPE: &str = "application/vnd.openxmlformats-package.relationships+xml";
 
 /// Streams a validated package plan into a deterministic DOCX archive.
@@ -93,7 +98,8 @@ where
     ///
     /// Returns [`EmitError`] when the destination or ZIP writer rejects a write. The destination
     /// may contain a partial archive after an error and must not be treated as a DOCX.
-    pub fn emit(self, package: &PackagePlan) -> Result<EmitOutcome<W>, EmitError> {
+    pub fn emit(mut self, package: &PackagePlan) -> Result<EmitOutcome<W>, EmitError> {
+        let start_position = self.output.stream_position().unwrap_or(0);
         let mut archive = ZipWriter::new(self.output);
         let relationship_part_count = package
             .parts()
@@ -131,7 +137,9 @@ where
             }
         }
 
-        let output = archive.finish()?;
+        let mut output = archive.finish()?;
+        let end_position = output.stream_position().unwrap_or(start_position);
+        manifest.byte_len = end_position.saturating_sub(start_position);
         Ok(EmitOutcome { output, manifest })
     }
 }
@@ -159,12 +167,14 @@ impl<W> EmitOutcome<W> {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct EmitManifest {
     entries: Vec<String>,
+    byte_len: u64,
 }
 
 impl EmitManifest {
     fn new(capacity: usize) -> Self {
         Self {
             entries: Vec::with_capacity(capacity),
+            byte_len: 0,
         }
     }
 
@@ -175,6 +185,11 @@ impl EmitManifest {
     /// Returns entry names in ZIP order.
     pub fn entries(&self) -> &[String] {
         &self.entries
+    }
+
+    /// Returns the total written archive size in bytes.
+    pub const fn byte_len(&self) -> u64 {
+        self.byte_len
     }
 }
 

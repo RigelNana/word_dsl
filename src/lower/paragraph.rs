@@ -1,7 +1,10 @@
 use super::*;
 
 impl MirLower {
-    pub(super) fn lower_paragraph_format(format: mir::WordParagraphFormat) -> WordParagraphFormat {
+    pub(super) fn lower_paragraph_format(
+        format: mir::WordParagraphFormat,
+        effective_font_half_points: Option<u16>,
+    ) -> WordParagraphFormat {
         let (
             alignment,
             direction,
@@ -50,14 +53,46 @@ impl MirLower {
             hanging,
             hanging_chars,
         ) = indentation.into_parts();
+        let start = start.or_else(|| {
+            start_chars
+                .zip(effective_font_half_points)
+                .and_then(|(chars, half_points)| {
+                    Self::character_indent_fallback_twips(chars, half_points)
+                })
+        });
+        let end = end.or_else(|| {
+            end_chars
+                .zip(effective_font_half_points)
+                .and_then(|(chars, half_points)| {
+                    Self::character_indent_fallback_twips(chars, half_points)
+                })
+        });
+        let first_line = first_line
+            .map(|value| Twips::from_validated(value.value()))
+            .or_else(|| {
+                first_line_chars
+                    .zip(effective_font_half_points)
+                    .and_then(|(chars, half_points)| {
+                        Self::character_indent_fallback_unsigned_twips(chars, half_points)
+                    })
+            });
+        let hanging = hanging
+            .map(|value| Twips::from_validated(value.value()))
+            .or_else(|| {
+                hanging_chars
+                    .zip(effective_font_half_points)
+                    .and_then(|(chars, half_points)| {
+                        Self::character_indent_fallback_unsigned_twips(chars, half_points)
+                    })
+            });
         let indentation = WordParagraphIndentation::from_validated(
             start,
             start_chars,
             end,
             end_chars,
-            first_line.map(|value| Twips::from_validated(value.value())),
+            first_line,
             first_line_chars,
-            hanging.map(|value| Twips::from_validated(value.value())),
+            hanging,
             hanging_chars,
         );
         let (before, before_lines, after, after_lines, line) = spacing.into_parts();
@@ -248,5 +283,26 @@ impl MirLower {
                 mir::WordShadingPattern::Percent75 => WordShadingPattern::Percent75,
             },
         )
+    }
+
+    fn character_indent_fallback_twips(
+        chars_hundredths: i32,
+        font_half_points: u16,
+    ) -> Option<i32> {
+        let scaled = i64::from(chars_hundredths).checked_mul(i64::from(font_half_points))?;
+        let rounded = if scaled >= 0 {
+            scaled.checked_add(5)? / 10
+        } else {
+            scaled.checked_sub(5)? / 10
+        };
+        i32::try_from(rounded).ok()
+    }
+
+    fn character_indent_fallback_unsigned_twips(
+        chars_hundredths: i32,
+        font_half_points: u16,
+    ) -> Option<Twips> {
+        let twips = Self::character_indent_fallback_twips(chars_hundredths, font_half_points)?;
+        u32::try_from(twips).ok().map(Twips::from_validated)
     }
 }

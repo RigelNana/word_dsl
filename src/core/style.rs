@@ -81,6 +81,19 @@ impl CharacterStyleId {
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub(crate) struct TableStyleId(u32);
+
+impl TableStyleId {
+    pub(crate) const fn from_index(index: usize) -> Self {
+        Self(index as u32)
+    }
+
+    pub(crate) const fn index(self) -> usize {
+        self.0 as usize
+    }
+}
+
 pub(crate) struct BuiltinParagraphStyleOverride {
     properties: ParagraphStyleProperties,
     origin: SourceSpan,
@@ -99,6 +112,7 @@ impl BuiltinParagraphStyleOverride {
 pub(crate) struct StyleCatalog {
     normal: Option<BuiltinParagraphStyleOverride>,
     headings: [Option<BuiltinParagraphStyleOverride>; 9],
+    tocs: [Option<BuiltinParagraphStyleOverride>; 9],
     paragraph_styles: Vec<ParagraphStyle>,
     character_styles: Vec<CharacterStyle>,
 }
@@ -107,12 +121,14 @@ impl StyleCatalog {
     pub(crate) const fn new(
         normal: Option<BuiltinParagraphStyleOverride>,
         headings: [Option<BuiltinParagraphStyleOverride>; 9],
+        tocs: [Option<BuiltinParagraphStyleOverride>; 9],
         paragraph_styles: Vec<ParagraphStyle>,
         character_styles: Vec<CharacterStyle>,
     ) -> Self {
         Self {
             normal,
             headings,
+            tocs,
             paragraph_styles,
             character_styles,
         }
@@ -124,12 +140,14 @@ impl StyleCatalog {
     ) -> (
         Option<BuiltinParagraphStyleOverride>,
         [Option<BuiltinParagraphStyleOverride>; 9],
+        [Option<BuiltinParagraphStyleOverride>; 9],
         Vec<ParagraphStyle>,
         Vec<CharacterStyle>,
     ) {
         (
             self.normal,
             self.headings,
+            self.tocs,
             self.paragraph_styles,
             self.character_styles,
         )

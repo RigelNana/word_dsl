@@ -1,0 +1,18 @@
+[
+  (preamble)
+  (style_declaration)
+  (preset_declaration)
+  (numbering_declaration)
+  (data_store_declaration)
+  (metadata_declaration)
+  (settings_declaration)
+  (theme_declaration)
+  (params_declaration)
+  (enum_declaration)
+  (component_declaration)
+  (bibliography_declaration)
+  (block_body)
+  (math_block)
+  (code_block)
+  (display_math)
+] @fold

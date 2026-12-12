@@ -1,6 +1,6 @@
 use super::*;
 
-impl SurfaceDesugar {
+impl SurfaceDesugar<'_> {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn lower_heading(
         heading: syntax::Heading,
@@ -316,18 +316,18 @@ impl SurfaceDesugar {
                             continue;
                         }
                         numbering_seen = true;
-                        if let Some(name) = reference.strip_prefix("numbering.") {
-                            match content_controls.numbering_id(name) {
-                                Some(def_id) => numbering_ref = Some((def_id, value.origin())),
-                                None => diagnostics
-                                    .push(Diagnostic::unknown_numbering(name, value.origin())),
-                            }
-                        } else {
-                            diagnostics.push(Diagnostic::invalid_list_argument(
+                        match content_controls.resolve_numbering_ref(
+                            &reference,
+                            value.origin(),
+                            diagnostics,
+                        ) {
+                            Ok(Some(def_id)) => numbering_ref = Some((def_id, value.origin())),
+                            Ok(None) => {}
+                            Err(()) => diagnostics.push(Diagnostic::invalid_list_argument(
                                 "numbering",
                                 "a declared numbering reference `numbering.<name>` or list kind `.unordered`/`.ordered`",
                                 value.origin(),
-                            ));
+                            )),
                         }
                     } else {
                         if kind.is_some() {
@@ -364,15 +364,19 @@ impl SurfaceDesugar {
                                 continue;
                             }
                             numbering_seen = true;
-                            if let Some(reference) = Self::qualified_name(&value)
-                                && let Some(ref_name) = reference.strip_prefix("numbering.")
-                            {
-                                match content_controls.numbering_id(ref_name) {
-                                    Some(def_id) => {
+                            if let Some(reference) = Self::qualified_name(&value) {
+                                match content_controls.resolve_numbering_ref(
+                                    &reference,
+                                    value.origin(),
+                                    diagnostics,
+                                ) {
+                                    Ok(Some(def_id)) => {
                                         numbering_ref = Some((def_id, value.origin()));
                                     }
-                                    None => diagnostics.push(Diagnostic::unknown_numbering(
-                                        ref_name,
+                                    Ok(None) => {}
+                                    Err(()) => diagnostics.push(Diagnostic::invalid_list_argument(
+                                        "numbering",
+                                        "a declared numbering reference `numbering.<name>`",
                                         value.origin(),
                                     )),
                                 }
@@ -869,7 +873,7 @@ impl SurfaceDesugar {
                         let previous = content_controls.replace_instance(instance);
                         Self::lower_list_entries(
                             [entry],
-                            style_names,
+                            style_names.with_instance(instance),
                             content_controls,
                             notes,
                             bookmarks,
@@ -891,7 +895,7 @@ impl SurfaceDesugar {
                         let previous = content_controls.replace_instance(instance);
                         Self::lower_list_entries(
                             [entry],
-                            style_names,
+                            style_names.with_instance(instance),
                             content_controls,
                             notes,
                             bookmarks,
@@ -913,7 +917,7 @@ impl SurfaceDesugar {
                         let previous = content_controls.replace_instance(instance);
                         Self::lower_list_entries(
                             [entry],
-                            style_names,
+                            style_names.with_instance(instance),
                             content_controls,
                             notes,
                             bookmarks,
@@ -953,6 +957,7 @@ impl SurfaceDesugar {
                 ));
                 return None;
             }
+            let previous_prose = content_controls.replace_prose_style(None);
             let blocks = Self::lower_blocks(
                 source_blocks,
                 style_names,
@@ -961,6 +966,7 @@ impl SurfaceDesugar {
                 story,
                 diagnostics,
             );
+            content_controls.replace_prose_style(previous_prose);
             Some(ListItem::blocks(blocks, origin))
         } else {
             let content = match item.content() {
@@ -985,7 +991,16 @@ impl SurfaceDesugar {
             Some(ListItem::inline(content, origin))
         }
     }
-    pub(super) fn lower_toc(toc: syntax::Toc) -> Result<TableOfContentsIntent, Vec<Diagnostic>> {
+    pub(super) fn lower_toc(
+        toc: syntax::Toc,
+        caption_settings: &CaptionSettings,
+    ) -> Result<TableOfContentsIntent, Vec<Diagnostic>> {
+        if let Some(directive) = toc.directive_name() {
+            let name = directive.text();
+            if matches!(name, "tof" | "tot" | "list_of") {
+                return Self::lower_list_of_captions(toc, name, caption_settings);
+            }
+        }
         const CONSTRUCTOR: &str = "word.toc";
 
         let origin = toc.origin();
@@ -1092,7 +1107,7 @@ impl SurfaceDesugar {
 
         if diagnostics.is_empty() {
             Ok(TableOfContentsIntent::new(
-                levels.expect("validated field has levels"),
+                TocTarget::Outline(levels.expect("validated field has levels")),
                 include_page_numbers.expect("validated field has page-number option"),
                 hyperlinks.expect("validated field has hyperlink option"),
                 origin,

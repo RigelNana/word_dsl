@@ -16,6 +16,9 @@ pub(super) struct StoryLowerRefs<'a> {
     pub(super) comments: &'a [crate::lir::WordCommentId],
     pub(super) revisions: &'a [crate::lir::WordRevision],
     pub(super) paragraph_style_names: &'a [String],
+    pub(super) normal_font_size: Option<u16>,
+    pub(super) heading_font_sizes: &'a [Option<u16>; 9],
+    pub(super) paragraph_style_font_sizes: &'a [Option<u16>],
 }
 
 impl MirLower {

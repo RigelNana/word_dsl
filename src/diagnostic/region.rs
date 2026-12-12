@@ -12,6 +12,7 @@ impl Diagnostic {
             code: DiagnosticCode::DuplicateHeaderFooterArgument,
             message: format!("{constructor} argument `{name}` may appear only once"),
             primary_span,
+            file: None,
         }
     }
 
@@ -27,6 +28,7 @@ impl Diagnostic {
                 "{constructor} argument `{name}` must be `.default`, `.first`, or `.even`, found `{found}`"
             ),
             primary_span,
+            file: None,
         }
     }
 
@@ -39,6 +41,7 @@ impl Diagnostic {
             code: DiagnosticCode::UnsupportedHeaderFooterArgument,
             message: format!("{constructor} argument `{name}` is not supported"),
             primary_span,
+            file: None,
         }
     }
 
@@ -51,6 +54,7 @@ impl Diagnostic {
             code: DiagnosticCode::DuplicateHeaderFooter,
             message: format!("section may define @{constructor}(.{kind}) only once"),
             primary_span,
+            file: None,
         }
     }
 }

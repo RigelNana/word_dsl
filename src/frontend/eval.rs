@@ -4,11 +4,12 @@ use std::rc::Rc;
 use indexmap::IndexMap;
 
 use crate::diagnostic::Diagnostic;
+use crate::module::{ModuleGraph, ModuleId};
 use crate::source::SourceSpan;
 use crate::syntax::{self, SyntaxKind};
 
 use super::InputType;
-use super::callable::{CallableCatalog, CallableParameter, validate_argument_shape};
+use super::callable::{CallableCatalog, CallableKey, CallableParameter};
 use super::expression::{
     BinaryOperator, NameMember, NameRoot, TypedExprNode, TypedExprPlan, UnaryOperator,
     lower_expression,
@@ -21,14 +22,24 @@ const MAX_CALL_DEPTH: usize = 128;
 
 pub(super) struct EvalEnvironment<'a> {
     pub(super) params: &'a IndexMap<String, InputValue>,
-    pub(super) bindings: &'a IndexMap<String, InputValue>,
+    pub(super) bindings: &'a IndexMap<(ModuleId, String), InputValue>,
     pub(super) locals: &'a [(String, InputValue)],
     pub(super) callables: Option<&'a CallableCatalog>,
+    pub(super) scope: &'a [ModuleId],
+    pub(super) graph: &'a ModuleGraph,
+}
+
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+struct PlanCacheKey {
+    source_module: ModuleId,
+    parent_module: Option<ModuleId>,
+    origin: SourceSpan,
 }
 
 pub(super) struct ExpressionEngine {
-    plans: IndexMap<SourceSpan, Rc<TypedExprPlan>>,
+    plans: IndexMap<PlanCacheKey, Rc<TypedExprPlan>>,
     types: TypeCatalog,
+    module_binding_types: IndexMap<(ModuleId, String), InputType>,
     calls: usize,
     call_depth: usize,
     collection_items: usize,
@@ -40,15 +51,36 @@ impl ExpressionEngine {
         Self {
             plans: IndexMap::new(),
             types,
+            module_binding_types: IndexMap::new(),
             calls: 0,
             call_depth: 0,
             collection_items: 0,
             iteration_steps: 0,
         }
     }
+
+    pub(super) fn set_module_binding_types(
+        &mut self,
+        binding_types: IndexMap<(ModuleId, String), InputType>,
+    ) {
+        self.module_binding_types = binding_types;
+    }
+
+    pub(super) fn insert_module_binding_type(
+        &mut self,
+        module: ModuleId,
+        name: String,
+        kind: InputType,
+    ) {
+        self.module_binding_types.insert((module, name), kind);
+    }
+
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn prepare(
         &mut self,
         expression: &syntax::Expression,
+        scope: &[ModuleId],
+        graph: &ModuleGraph,
         parameter_types: &IndexMap<String, InputType>,
         value_types: &IndexMap<String, InputType>,
         callables: Option<&CallableCatalog>,
@@ -56,6 +88,8 @@ impl ExpressionEngine {
     ) -> Option<InputType> {
         self.prepare_with_expected(
             expression,
+            scope,
+            graph,
             parameter_types,
             value_types,
             callables,
@@ -64,24 +98,35 @@ impl ExpressionEngine {
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn prepare_with_expected(
         &mut self,
         expression: &syntax::Expression,
+        scope: &[ModuleId],
+        graph: &ModuleGraph,
         parameter_types: &IndexMap<String, InputType>,
         value_types: &IndexMap<String, InputType>,
         callables: Option<&CallableCatalog>,
         expected: Option<&InputType>,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Option<InputType> {
-        let origin = expression.origin();
-        if let Some(plan) = self.plans.get(&origin) {
+        let source_module = scope.first().copied().unwrap_or(ModuleId::ROOT);
+        let cache_key = PlanCacheKey {
+            source_module,
+            parent_module: scope.get(1).copied(),
+            origin: expression.origin().with_file_id(source_module.raw()),
+        };
+        if let Some(plan) = self.plans.get(&cache_key) {
             return Some(plan.kind().clone());
         }
         let diagnostic_count = diagnostics.len();
         let plan = lower_expression(
             expression,
+            scope,
+            graph,
             parameter_types,
             value_types,
+            &self.module_binding_types,
             &self.types,
             callables,
             expected,
@@ -91,7 +136,7 @@ impl ExpressionEngine {
             return None;
         }
         let kind = plan.kind().clone();
-        self.plans.insert(origin, Rc::new(plan));
+        self.plans.insert(cache_key, Rc::new(plan));
         Some(kind)
     }
 
@@ -109,47 +154,107 @@ impl ExpressionEngine {
         environment: &EvalEnvironment<'_>,
         expected: Option<&InputType>,
     ) -> Result<InputValue, Diagnostic> {
-        let origin = expression.origin();
-        if !self.plans.contains_key(&origin) {
-            let parameter_types = environment
-                .params
-                .iter()
-                .map(|(name, value)| (name.clone(), InputType::from_value(value)))
-                .collect();
-            let mut value_types = environment
-                .bindings
-                .iter()
-                .map(|(name, value)| (name.clone(), InputType::from_value(value)))
-                .collect::<IndexMap<_, _>>();
+        self.evaluate_with_expected_and_local_types(expression, environment, expected, None)
+    }
+
+    fn evaluate_with_expected_and_local_types(
+        &mut self,
+        expression: &syntax::Expression,
+        environment: &EvalEnvironment<'_>,
+        expected: Option<&InputType>,
+        declared_local_types: Option<&[CallableParameter]>,
+    ) -> Result<InputValue, Diagnostic> {
+        let source_module = environment.scope.first().copied().unwrap_or(ModuleId::ROOT);
+        let origin = expression.origin().with_file_id(source_module.raw());
+        let cache_key = PlanCacheKey {
+            source_module,
+            parent_module: environment.scope.get(1).copied(),
+            origin,
+        };
+        if !self.plans.contains_key(&cache_key) {
+            self.prepare_missing_plan(
+                expression,
+                environment,
+                expected,
+                declared_local_types,
+                source_module,
+                origin,
+            )?;
+        }
+        let plan = Rc::clone(
+            self.plans
+                .get(&cache_key)
+                .expect("prepared expression plan must be cached"),
+        );
+        self.evaluate_plan(&plan, environment, &mut Vec::new())
+    }
+
+    #[inline(never)]
+    fn prepare_missing_plan(
+        &mut self,
+        expression: &syntax::Expression,
+        environment: &EvalEnvironment<'_>,
+        expected: Option<&InputType>,
+        declared_local_types: Option<&[CallableParameter]>,
+        source_module: ModuleId,
+        origin: SourceSpan,
+    ) -> Result<(), Diagnostic> {
+        let parameter_types = environment
+            .params
+            .iter()
+            .map(|(name, value)| (name.clone(), InputType::from_value(value)))
+            .collect();
+        let mut value_types = IndexMap::<String, InputType>::new();
+        for &module_id in environment.scope.iter().rev() {
+            if !self.module_binding_types.is_empty() {
+                for ((owner, name), kind) in &self.module_binding_types {
+                    if *owner == module_id {
+                        value_types.insert(name.clone(), kind.clone());
+                    }
+                }
+            } else {
+                for ((owner, name), value) in environment.bindings {
+                    if *owner == module_id {
+                        value_types.insert(name.clone(), InputType::from_value(value));
+                    }
+                }
+            }
+        }
+        if let Some(declared) = declared_local_types {
+            for parameter in declared {
+                value_types.insert(parameter.name.clone(), parameter.kind.clone());
+            }
+        } else {
             for (name, value) in environment.locals {
                 value_types.insert(name.clone(), InputType::from_value(value));
             }
-            let mut diagnostics = Vec::new();
-            if self
-                .prepare_with_expected(
-                    expression,
-                    &parameter_types,
-                    &value_types,
-                    environment.callables,
-                    expected,
-                    &mut diagnostics,
-                )
-                .is_none()
-            {
-                return Err(diagnostics.into_iter().next().unwrap_or_else(|| {
+        }
+        let mut diagnostics = Vec::new();
+        if self
+            .prepare_with_expected(
+                expression,
+                environment.scope,
+                environment.graph,
+                &parameter_types,
+                &value_types,
+                environment.callables,
+                expected,
+                &mut diagnostics,
+            )
+            .is_none()
+        {
+            return Err(diagnostics
+                .into_iter()
+                .next()
+                .unwrap_or_else(|| {
                     Diagnostic::internal_invariant(
                         "expression lowering failed without a diagnostic",
                         origin,
                     )
-                }));
-            }
+                })
+                .with_file_id_if_root(source_module.raw()));
         }
-        let plan = Rc::clone(
-            self.plans
-                .get(&origin)
-                .expect("prepared expression plan must be cached"),
-        );
-        self.evaluate_plan(&plan, environment, &mut Vec::new())
+        Ok(())
     }
 
     pub(super) fn enter_call(&mut self, origin: SourceSpan) -> Result<(), Diagnostic> {
@@ -205,7 +310,7 @@ impl ExpressionEngine {
         match plan.node() {
             TypedExprNode::Literal(value) => Ok(value.clone()),
             TypedExprNode::Name { root, members } => {
-                evaluate_name(root, members, environment, dynamic_locals)
+                Self::evaluate_name(root, members, environment, dynamic_locals)
             }
             TypedExprNode::List(items) => {
                 self.consume_collection(items.len(), plan.origin())?;
@@ -285,7 +390,7 @@ impl ExpressionEngine {
                 operand,
             } => {
                 let value = self.evaluate_plan(operand, environment, dynamic_locals)?;
-                apply_unary(*operator, *operator_origin, value)
+                Self::apply_unary(*operator, *operator_origin, value)
             }
             TypedExprNode::Binary {
                 operator,
@@ -309,10 +414,10 @@ impl ExpressionEngine {
                     };
                 }
                 let right = self.evaluate_plan(right, environment, dynamic_locals)?;
-                apply_binary(left, *operator, *operator_origin, right)
+                Self::apply_binary(left, *operator, *operator_origin, right)
             }
-            TypedExprNode::FunctionCall { name, arguments } => self.evaluate_function_call(
-                name,
+            TypedExprNode::FunctionCall { key, arguments } => self.evaluate_function_call(
+                key,
                 arguments,
                 plan.origin(),
                 environment,
@@ -364,312 +469,356 @@ impl ExpressionEngine {
 
     fn evaluate_function_call(
         &mut self,
-        name: &str,
+        key: &CallableKey,
         arguments: &[Option<TypedExprPlan>],
         origin: SourceSpan,
         caller_environment: &EvalEnvironment<'_>,
         dynamic_locals: &mut Vec<(String, InputValue)>,
     ) -> Result<InputValue, Diagnostic> {
         let Some(catalog) = caller_environment.callables else {
-            return Err(Diagnostic::unknown_callable(name, origin));
+            return Err(Diagnostic::unknown_callable(&key.name, origin));
         };
-        let Some(function) = catalog.function(name).cloned() else {
+        let Some(function) = catalog.function(key).cloned() else {
             let found = catalog
-                .component(name)
+                .component(key)
                 .map_or("an unknown callable", |component| match component.kind {
                     syntax::ComponentKind::Blocks => "a blocks component",
                     syntax::ComponentKind::Inline => "an inline component",
                 });
             return Err(Diagnostic::callable_kind_mismatch(
-                name,
+                &key.name,
                 "a data function",
                 found,
                 origin,
             ));
         };
         self.enter_call(origin)?;
-        let result = (|| {
-            let mut locals = Vec::with_capacity(function.parameters.len());
-            for (parameter, argument) in function.parameters.iter().zip(arguments) {
-                let value_origin = argument
-                    .as_ref()
-                    .map_or(parameter.origin, TypedExprPlan::origin);
-                let value = if let Some(argument) = argument {
-                    self.evaluate_plan(argument, caller_environment, dynamic_locals)?
-                } else {
-                    let Some(default) = parameter.default.as_ref() else {
-                        return Err(Diagnostic::missing_callable_argument(
-                            name,
-                            &parameter.name,
-                            origin,
-                        ));
-                    };
-                    let default_environment = EvalEnvironment {
-                        params: caller_environment.params,
-                        bindings: caller_environment.bindings,
-                        locals: &locals,
-                        callables: caller_environment.callables,
-                    };
-                    self.evaluate_with_expected(
-                        default,
-                        &default_environment,
-                        Some(&parameter.kind),
-                    )?
-                };
-                if !parameter.kind.accepts(&value) {
-                    return Err(Diagnostic::callable_argument_type_mismatch(
-                        name,
-                        &parameter.name,
-                        &parameter.kind.name(),
-                        value.kind_name(),
-                        value_origin,
-                    ));
-                }
-                locals.push((parameter.name.clone(), value));
-            }
-            let function_environment = EvalEnvironment {
-                params: caller_environment.params,
-                bindings: caller_environment.bindings,
-                locals: &locals,
-                callables: caller_environment.callables,
-            };
-            let value = self.evaluate_with_expected(
-                &function.body,
-                &function_environment,
-                Some(&function.return_type),
-            )?;
-            if !function.return_type.accepts(&value) {
-                return Err(Diagnostic::callable_return_type_mismatch(
-                    &function.name,
-                    &function.return_type.name(),
-                    value.kind_name(),
-                    function.body.origin(),
-                ));
-            }
-            Ok(value)
-        })();
+        let owner_scope = [function.owner];
+        let result = self.run_function_body(
+            &function,
+            arguments,
+            origin,
+            &owner_scope,
+            caller_environment,
+            dynamic_locals,
+        );
         self.leave_call();
         result
     }
-}
 
-pub(super) fn evaluate_call_arguments(
-    callable: &str,
-    parameters: &[CallableParameter],
-    call: &syntax::CallExpression,
-    caller_environment: &EvalEnvironment<'_>,
-    engine: &mut ExpressionEngine,
-) -> Result<Vec<(String, InputValue)>, Diagnostic> {
-    let mut diagnostics = Vec::new();
-    let expressions = validate_argument_shape(callable, parameters, call, &mut diagnostics);
-    if let Some(error) = diagnostics.into_iter().next() {
-        return Err(error);
-    }
-    let mut values = Vec::with_capacity(parameters.len());
-    for (parameter, expression) in parameters.iter().zip(expressions) {
-        let value_origin = expression
-            .as_ref()
-            .map_or(parameter.origin, syntax::Expression::origin);
-        let value = if let Some(expression) = expression {
-            engine.evaluate_with_expected(&expression, caller_environment, Some(&parameter.kind))?
-        } else {
-            let Some(default) = parameter.default.as_ref() else {
-                return Err(Diagnostic::missing_callable_argument(
-                    callable,
+    fn run_function_body(
+        &mut self,
+        function: &super::callable::FunctionSpec,
+        arguments: &[Option<TypedExprPlan>],
+        origin: SourceSpan,
+        owner_scope: &[ModuleId],
+        caller_environment: &EvalEnvironment<'_>,
+        dynamic_locals: &mut Vec<(String, InputValue)>,
+    ) -> Result<InputValue, Diagnostic> {
+        let mut locals = Vec::with_capacity(function.parameters.len());
+        for (index, (parameter, argument)) in function.parameters.iter().zip(arguments).enumerate()
+        {
+            let value_origin = argument
+                .as_ref()
+                .map_or(parameter.origin, TypedExprPlan::origin);
+            let value = if let Some(argument) = argument {
+                self.evaluate_plan(argument, caller_environment, dynamic_locals)?
+            } else {
+                let Some(default) = parameter.default.as_ref() else {
+                    return Err(Diagnostic::missing_callable_argument(
+                        &function.name,
+                        &parameter.name,
+                        origin,
+                    ));
+                };
+                let default_environment = EvalEnvironment {
+                    params: caller_environment.params,
+                    bindings: caller_environment.bindings,
+                    locals: &locals,
+                    callables: caller_environment.callables,
+                    scope: owner_scope,
+                    graph: caller_environment.graph,
+                };
+                self.evaluate_with_expected_and_local_types(
+                    default,
+                    &default_environment,
+                    Some(&parameter.kind),
+                    Some(&function.parameters[..index]),
+                )?
+            };
+            if !parameter.kind.accepts(&value) {
+                return Err(Diagnostic::callable_argument_type_mismatch(
+                    &function.name,
                     &parameter.name,
-                    call.origin(),
+                    &parameter.kind.name(),
+                    value.kind_name(),
+                    value_origin,
                 ));
-            };
-            let default_environment = EvalEnvironment {
-                params: caller_environment.params,
-                bindings: caller_environment.bindings,
-                locals: &values,
-                callables: caller_environment.callables,
-            };
-            engine.evaluate_with_expected(default, &default_environment, Some(&parameter.kind))?
+            }
+            locals.push((parameter.name.clone(), value));
+        }
+        let function_environment = EvalEnvironment {
+            params: caller_environment.params,
+            bindings: caller_environment.bindings,
+            locals: &locals,
+            callables: caller_environment.callables,
+            scope: owner_scope,
+            graph: caller_environment.graph,
         };
-        if !parameter.kind.accepts(&value) {
-            return Err(Diagnostic::callable_argument_type_mismatch(
-                callable,
-                &parameter.name,
-                &parameter.kind.name(),
+        let value = self.evaluate_with_expected_and_local_types(
+            &function.body,
+            &function_environment,
+            Some(&function.return_type),
+            Some(&function.parameters),
+        )?;
+        if !function.return_type.accepts(&value) {
+            return Err(Diagnostic::callable_return_type_mismatch(
+                &function.name,
+                &function.return_type.name(),
                 value.kind_name(),
-                value_origin,
+                function.body.origin().with_file_id(function.owner.raw()),
             ));
         }
-        values.push((parameter.name.clone(), value));
+        Ok(value)
     }
-    Ok(values)
-}
 
-pub(super) fn expression_has_name_reference(
-    expression: &syntax::Expression,
-    types: &TypeCatalog,
-) -> bool {
-    expression_has_free_name(expression, &mut Vec::new(), types)
-}
-
-fn expression_has_free_name(
-    expression: &syntax::Expression,
-    locals: &mut Vec<String>,
-    types: &TypeCatalog,
-) -> bool {
-    if let Some(if_expression) = expression.if_expression() {
-        return if_expression
-            .expressions()
-            .any(|branch| expression_has_free_name(&branch, locals, types));
-    }
-    if let Some(match_expression) = expression.match_expression() {
-        if match_expression
-            .scrutinee()
-            .is_none_or(|scrutinee| expression_has_free_name(&scrutinee, locals, types))
-        {
-            return true;
+    pub(super) fn evaluate_call_arguments(
+        &mut self,
+        callable: &str,
+        owner: ModuleId,
+        parameters: &[CallableParameter],
+        call: &syntax::CallExpression,
+        caller_environment: &EvalEnvironment<'_>,
+    ) -> Result<Vec<(String, InputValue)>, Diagnostic> {
+        let caller_file_id = caller_environment
+            .scope
+            .first()
+            .copied()
+            .unwrap_or(ModuleId::ROOT)
+            .raw();
+        let mut diagnostics = Vec::new();
+        let expressions =
+            CallableCatalog::validate_argument_shape(callable, parameters, call, &mut diagnostics);
+        if let Some(error) = diagnostics.into_iter().next() {
+            return Err(error.with_file_id_if_root(caller_file_id));
         }
-        for arm in match_expression.arms() {
-            let binding = arm.pattern().and_then(|pattern| {
-                if pattern.dot_variant().is_some() || pattern.qualified_variant().is_some() {
-                    return None;
-                }
-                let identifiers = pattern.identifiers();
-                (identifiers.len() == 1).then(|| identifiers[0].text().to_owned())
+        let owner_scope = [owner];
+        let mut values = Vec::with_capacity(parameters.len());
+        for (index, (parameter, expression)) in parameters.iter().zip(expressions).enumerate() {
+            let value_origin = expression.as_ref().map_or(parameter.origin, |expr| {
+                expr.origin().with_file_id(caller_file_id)
             });
-            if let Some(binding) = &binding {
-                locals.push(binding.clone());
+            let value = if let Some(expression) = expression {
+                self.evaluate_with_expected(&expression, caller_environment, Some(&parameter.kind))?
+            } else {
+                let Some(default) = parameter.default.as_ref() else {
+                    return Err(Diagnostic::missing_callable_argument(
+                        callable,
+                        &parameter.name,
+                        call.origin().with_file_id(caller_file_id),
+                    ));
+                };
+                let default_environment = EvalEnvironment {
+                    params: caller_environment.params,
+                    bindings: caller_environment.bindings,
+                    locals: &values,
+                    callables: caller_environment.callables,
+                    scope: &owner_scope,
+                    graph: caller_environment.graph,
+                };
+                self.evaluate_with_expected_and_local_types(
+                    default,
+                    &default_environment,
+                    Some(&parameter.kind),
+                    Some(&parameters[..index]),
+                )?
+            };
+            if !parameter.kind.accepts(&value) {
+                return Err(Diagnostic::callable_argument_type_mismatch(
+                    callable,
+                    &parameter.name,
+                    &parameter.kind.name(),
+                    value.kind_name(),
+                    value_origin,
+                ));
             }
-            let found = arm
-                .value()
-                .is_none_or(|value| expression_has_free_name(&value, locals, types));
-            if binding.is_some() {
-                locals.pop();
-            }
-            if found {
+            values.push((parameter.name.clone(), value));
+        }
+        Ok(values)
+    }
+
+    pub(super) fn expression_has_name_reference(
+        expression: &syntax::Expression,
+        scope: &[ModuleId],
+        graph: &ModuleGraph,
+        types: &TypeCatalog,
+    ) -> bool {
+        Self::expression_has_free_name(expression, &mut Vec::new(), scope, graph, types)
+    }
+
+    fn expression_has_free_name(
+        expression: &syntax::Expression,
+        locals: &mut Vec<String>,
+        scope: &[ModuleId],
+        graph: &ModuleGraph,
+        types: &TypeCatalog,
+    ) -> bool {
+        if let Some(if_expression) = expression.if_expression() {
+            return if_expression.expressions().any(|branch| {
+                Self::expression_has_free_name(&branch, locals, scope, graph, types)
+            });
+        }
+        if let Some(match_expression) = expression.match_expression() {
+            if match_expression.scrutinee().is_none_or(|scrutinee| {
+                Self::expression_has_free_name(&scrutinee, locals, scope, graph, types)
+            }) {
                 return true;
             }
+            for arm in match_expression.arms() {
+                let binding = arm.pattern().and_then(|pattern| {
+                    if pattern.dot_variant().is_some() || pattern.qualified_segments().is_some() {
+                        return None;
+                    }
+                    let identifiers = pattern.identifiers();
+                    (identifiers.len() == 1).then(|| identifiers[0].text().to_owned())
+                });
+                if let Some(binding) = &binding {
+                    locals.push(binding.clone());
+                }
+                let found = arm.value().is_none_or(|value| {
+                    Self::expression_has_free_name(&value, locals, scope, graph, types)
+                });
+                if binding.is_some() {
+                    locals.pop();
+                }
+                if found {
+                    return true;
+                }
+            }
+            return false;
         }
-        return false;
-    }
-    if let Some(list) = expression.list() {
-        if let Some(comprehension) = list.comprehension() {
-            if comprehension
-                .iterable()
-                .is_some_and(|iterable| expression_has_free_name(&iterable, locals, types))
+        if let Some(list) = expression.list() {
+            if let Some(comprehension) = list.comprehension() {
+                if comprehension.iterable().is_some_and(|iterable| {
+                    Self::expression_has_free_name(&iterable, locals, scope, graph, types)
+                }) {
+                    return true;
+                }
+                let Some(binding) = comprehension.binding() else {
+                    return true;
+                };
+                locals.push(binding.text().to_owned());
+                let found = comprehension.element().is_some_and(|element| {
+                    Self::expression_has_free_name(&element, locals, scope, graph, types)
+                }) || comprehension.filter().is_some_and(|filter| {
+                    Self::expression_has_free_name(&filter, locals, scope, graph, types)
+                });
+                locals.pop();
+                return found;
+            }
+            return list
+                .items()
+                .any(|item| Self::expression_has_free_name(&item, locals, scope, graph, types));
+        }
+        if let Some(record) = expression.record() {
+            return record.arguments().any(|argument| {
+                argument.value().is_none_or(|value| {
+                    Self::expression_has_free_name(&value, locals, scope, graph, types)
+                })
+            });
+        }
+        if expression.integer_range().is_some() {
+            return false;
+        }
+        let tokens = expression.tokens().collect::<Vec<_>>();
+        for (index, token) in tokens.iter().enumerate() {
+            if token.kind() != SyntaxKind::Identifier {
+                continue;
+            }
+            let previous_is_access = index > 0
+                && matches!(
+                    tokens[index - 1].kind(),
+                    SyntaxKind::Dot | SyntaxKind::OptionalDot
+                );
+            let local_enum_constructor = tokens
+                .get(index + 1)
+                .is_some_and(|next| next.kind() == SyntaxKind::Dot)
+                && types.resolve_local_enum(scope, token.text()).is_some();
+            let qualified_enum_constructor = tokens
+                .get(index + 1)
+                .is_some_and(|next| next.kind() == SyntaxKind::Dot)
+                && tokens
+                    .get(index + 2)
+                    .is_some_and(|next| next.kind() == SyntaxKind::Identifier)
+                && tokens
+                    .get(index + 3)
+                    .is_some_and(|next| next.kind() == SyntaxKind::Dot)
+                && types
+                    .resolve_qualified_enum(scope, graph, token.text(), tokens[index + 2].text())
+                    .is_some();
+            if !previous_is_access
+                && !local_enum_constructor
+                && !qualified_enum_constructor
+                && !matches!(token.text(), "true" | "false")
+                && !locals.iter().rev().any(|name| name == token.text())
             {
                 return true;
             }
-            let Some(binding) = comprehension.binding() else {
-                return true;
-            };
-            locals.push(binding.text().to_owned());
-            let found = comprehension
-                .element()
-                .is_some_and(|element| expression_has_free_name(&element, locals, types))
-                || comprehension
-                    .filter()
-                    .is_some_and(|filter| expression_has_free_name(&filter, locals, types));
-            locals.pop();
-            return found;
         }
-        return list
-            .items()
-            .any(|item| expression_has_free_name(&item, locals, types));
+        false
     }
-    if let Some(record) = expression.record() {
-        return record.arguments().any(|argument| {
-            argument
-                .value()
-                .is_none_or(|value| expression_has_free_name(&value, locals, types))
+
+    pub(super) fn expression_is_boolean_literal(expression: &syntax::Expression) -> bool {
+        let mut tokens = expression.tokens();
+        let result = tokens.next().is_some_and(|token| {
+            token.kind() == SyntaxKind::Identifier && matches!(token.text(), "true" | "false")
         });
+        result && tokens.next().is_none()
     }
-    if expression.integer_range().is_some() {
-        return false;
-    }
-    let tokens = expression.tokens().collect::<Vec<_>>();
-    for (index, token) in tokens.iter().enumerate() {
-        if token.kind() != SyntaxKind::Identifier {
-            continue;
-        }
-        let previous_is_access = index > 0
-            && matches!(
-                tokens[index - 1].kind(),
-                SyntaxKind::Dot | SyntaxKind::OptionalDot
-            );
-        let enum_constructor = tokens
-            .get(index + 1)
-            .is_some_and(|next| next.kind() == SyntaxKind::Dot)
-            && types.enum_type(token.text()).is_some();
-        if !previous_is_access
-            && !enum_constructor
-            && !matches!(token.text(), "true" | "false")
-            && !locals.iter().rev().any(|name| name == token.text())
-        {
-            return true;
-        }
-    }
-    false
-}
 
-pub(super) fn expression_is_boolean_literal(expression: &syntax::Expression) -> bool {
-    let mut tokens = expression.tokens();
-    let result = tokens.next().is_some_and(|token| {
-        token.kind() == SyntaxKind::Identifier && matches!(token.text(), "true" | "false")
-    });
-    result && tokens.next().is_none()
-}
-
-pub(super) fn expression_references_runtime(
-    expression: &syntax::Expression,
-    bindings: &IndexMap<String, InputValue>,
-    locals: &[(String, InputValue)],
-) -> bool {
-    expression_references_runtime_with(expression, bindings, locals, &mut Vec::new())
-}
-
-fn expression_references_runtime_with(
-    expression: &syntax::Expression,
-    bindings: &IndexMap<String, InputValue>,
-    runtime_locals: &[(String, InputValue)],
-    lexical_locals: &mut Vec<String>,
-) -> bool {
-    if let Some(if_expression) = expression.if_expression() {
-        return if_expression.expressions().any(|branch| {
-            expression_references_runtime_with(&branch, bindings, runtime_locals, lexical_locals)
-        });
+    pub(super) fn expression_references_runtime(
+        expression: &syntax::Expression,
+        scope: &[ModuleId],
+        graph: &ModuleGraph,
+        bindings: &IndexMap<(ModuleId, String), InputValue>,
+        locals: &[(String, InputValue)],
+    ) -> bool {
+        Self::expression_references_runtime_with(
+            expression,
+            scope,
+            graph,
+            bindings,
+            locals,
+            &mut Vec::new(),
+        )
     }
-    if let Some(match_expression) = expression.match_expression() {
-        if match_expression.scrutinee().is_none_or(|scrutinee| {
-            expression_references_runtime_with(&scrutinee, bindings, runtime_locals, lexical_locals)
-        }) {
-            return true;
-        }
-        for arm in match_expression.arms() {
-            let binding = arm.pattern().and_then(|pattern| {
-                if pattern.dot_variant().is_some() || pattern.qualified_variant().is_some() {
-                    return None;
-                }
-                let identifiers = pattern.identifiers();
-                (identifiers.len() == 1).then(|| identifiers[0].text().to_owned())
+
+    fn expression_references_runtime_with(
+        expression: &syntax::Expression,
+        scope: &[ModuleId],
+        graph: &ModuleGraph,
+        bindings: &IndexMap<(ModuleId, String), InputValue>,
+        runtime_locals: &[(String, InputValue)],
+        lexical_locals: &mut Vec<String>,
+    ) -> bool {
+        if let Some(if_expression) = expression.if_expression() {
+            return if_expression.expressions().any(|branch| {
+                Self::expression_references_runtime_with(
+                    &branch,
+                    scope,
+                    graph,
+                    bindings,
+                    runtime_locals,
+                    lexical_locals,
+                )
             });
-            if let Some(binding) = &binding {
-                lexical_locals.push(binding.clone());
-            }
-            let found = arm.value().is_none_or(|value| {
-                expression_references_runtime_with(&value, bindings, runtime_locals, lexical_locals)
-            });
-            if binding.is_some() {
-                lexical_locals.pop();
-            }
-            if found {
-                return true;
-            }
         }
-        return false;
-    }
-    if let Some(list) = expression.list() {
-        if let Some(comprehension) = list.comprehension() {
-            if comprehension.iterable().is_some_and(|iterable| {
-                expression_references_runtime_with(
-                    &iterable,
+        if let Some(match_expression) = expression.match_expression() {
+            if match_expression.scrutinee().is_none_or(|scrutinee| {
+                Self::expression_references_runtime_with(
+                    &scrutinee,
+                    scope,
+                    graph,
                     bindings,
                     runtime_locals,
                     lexical_locals,
@@ -677,298 +826,395 @@ fn expression_references_runtime_with(
             }) {
                 return true;
             }
-            let Some(binding) = comprehension.binding() else {
-                return true;
-            };
-            lexical_locals.push(binding.text().to_owned());
-            let found = comprehension.element().is_some_and(|element| {
-                expression_references_runtime_with(
-                    &element,
-                    bindings,
-                    runtime_locals,
-                    lexical_locals,
-                )
-            }) || comprehension.filter().is_some_and(|filter| {
-                expression_references_runtime_with(
-                    &filter,
+            for arm in match_expression.arms() {
+                let binding = arm.pattern().and_then(|pattern| {
+                    if pattern.dot_variant().is_some() || pattern.qualified_segments().is_some() {
+                        return None;
+                    }
+                    let identifiers = pattern.identifiers();
+                    (identifiers.len() == 1).then(|| identifiers[0].text().to_owned())
+                });
+                if let Some(binding) = &binding {
+                    lexical_locals.push(binding.clone());
+                }
+                let found = arm.value().is_none_or(|value| {
+                    Self::expression_references_runtime_with(
+                        &value,
+                        scope,
+                        graph,
+                        bindings,
+                        runtime_locals,
+                        lexical_locals,
+                    )
+                });
+                if binding.is_some() {
+                    lexical_locals.pop();
+                }
+                if found {
+                    return true;
+                }
+            }
+            return false;
+        }
+        if let Some(list) = expression.list() {
+            if let Some(comprehension) = list.comprehension() {
+                if comprehension.iterable().is_some_and(|iterable| {
+                    Self::expression_references_runtime_with(
+                        &iterable,
+                        scope,
+                        graph,
+                        bindings,
+                        runtime_locals,
+                        lexical_locals,
+                    )
+                }) {
+                    return true;
+                }
+                let Some(binding) = comprehension.binding() else {
+                    return true;
+                };
+                lexical_locals.push(binding.text().to_owned());
+                let found = comprehension.element().is_some_and(|element| {
+                    Self::expression_references_runtime_with(
+                        &element,
+                        scope,
+                        graph,
+                        bindings,
+                        runtime_locals,
+                        lexical_locals,
+                    )
+                }) || comprehension.filter().is_some_and(|filter| {
+                    Self::expression_references_runtime_with(
+                        &filter,
+                        scope,
+                        graph,
+                        bindings,
+                        runtime_locals,
+                        lexical_locals,
+                    )
+                });
+                lexical_locals.pop();
+                return found;
+            }
+            return list.items().any(|item| {
+                Self::expression_references_runtime_with(
+                    &item,
+                    scope,
+                    graph,
                     bindings,
                     runtime_locals,
                     lexical_locals,
                 )
             });
-            lexical_locals.pop();
-            return found;
         }
-        return list.items().any(|item| {
-            expression_references_runtime_with(&item, bindings, runtime_locals, lexical_locals)
-        });
-    }
-    if let Some(record) = expression.record() {
-        return record.arguments().any(|argument| {
-            argument.value().is_none_or(|value| {
-                expression_references_runtime_with(&value, bindings, runtime_locals, lexical_locals)
-            })
-        });
-    }
-    if expression.integer_range().is_some() {
-        return false;
-    }
-    let mut previous = None;
-    expression.tokens().any(|token| {
-        let root_identifier = token.kind() == SyntaxKind::Identifier
-            && !matches!(previous, Some(SyntaxKind::Dot | SyntaxKind::OptionalDot))
-            && !lexical_locals.iter().rev().any(|name| name == token.text());
-        let references_runtime = root_identifier
-            && (token.text() == "params"
-                || bindings.contains_key(token.text())
+        if let Some(record) = expression.record() {
+            return record.arguments().any(|argument| {
+                argument.value().is_none_or(|value| {
+                    Self::expression_references_runtime_with(
+                        &value,
+                        scope,
+                        graph,
+                        bindings,
+                        runtime_locals,
+                        lexical_locals,
+                    )
+                })
+            });
+        }
+        if expression.integer_range().is_some() {
+            return false;
+        }
+        if expression.calls().next().is_some() {
+            return true;
+        }
+        let tokens = expression.tokens().collect::<Vec<_>>();
+        for (index, token) in tokens.iter().enumerate() {
+            if token.kind() != SyntaxKind::Identifier {
+                continue;
+            }
+            let previous_is_access = index > 0
+                && matches!(
+                    tokens[index - 1].kind(),
+                    SyntaxKind::Dot | SyntaxKind::OptionalDot
+                );
+            if previous_is_access || lexical_locals.iter().rev().any(|name| name == token.text()) {
+                continue;
+            }
+            if token.text() == "params"
                 || runtime_locals
                     .iter()
                     .rev()
-                    .any(|(name, _)| name == token.text()));
-        previous = Some(token.kind());
-        references_runtime
-    })
-}
-
-fn evaluate_name(
-    root: &NameRoot,
-    members: &[NameMember],
-    environment: &EvalEnvironment<'_>,
-    dynamic_locals: &[(String, InputValue)],
-) -> Result<InputValue, Diagnostic> {
-    let mut value = match root {
-        NameRoot::Params(name) => environment
-            .params
-            .get(name)
-            .ok_or_else(|| Diagnostic::unknown_member(name, SourceSpan::empty(0)))?
-            .clone(),
-        NameRoot::Value(name) => dynamic_locals
-            .iter()
-            .rev()
-            .find(|(found, _)| found == name)
-            .map(|(_, value)| value)
-            .or_else(|| {
-                environment
-                    .locals
+                    .any(|(name, _)| name == token.text())
+                || scope
                     .iter()
-                    .rev()
-                    .find(|(found, _)| found == name)
-                    .map(|(_, value)| value)
-            })
-            .or_else(|| environment.bindings.get(name))
-            .ok_or_else(|| Diagnostic::undefined_name(name, SourceSpan::empty(0)))?
-            .clone(),
-    };
-    for member in members {
-        value = if member.optional {
-            match value {
-                InputValue::Option(None) => InputValue::Option(None),
-                InputValue::Option(Some(value)) => match *value {
-                    InputValue::Record(fields) => {
-                        let field = fields
-                            .into_iter()
-                            .find(|(name, _)| name == &member.name)
-                            .map(|(_, value)| value)
-                            .ok_or_else(|| {
-                                Diagnostic::unknown_member(&member.name, member.origin)
-                            })?;
-                        match field {
-                            field @ InputValue::Option(_) => field,
-                            field => InputValue::Option(Some(Box::new(field))),
+                    .any(|&mod_id| bindings.contains_key(&(mod_id, token.text().to_owned())))
+            {
+                return true;
+            }
+            if let Some(target_mod) = graph.resolve_alias_in_scope(scope, token.text())
+                && tokens
+                    .get(index + 1)
+                    .is_some_and(|next| next.kind() == SyntaxKind::Dot)
+                && let Some(member) = tokens.get(index + 2)
+                && member.kind() == SyntaxKind::Identifier
+                && bindings.contains_key(&(target_mod, member.text().to_owned()))
+            {
+                return true;
+            }
+        }
+        false
+    }
+
+    fn evaluate_name(
+        root: &NameRoot,
+        members: &[NameMember],
+        environment: &EvalEnvironment<'_>,
+        dynamic_locals: &[(String, InputValue)],
+    ) -> Result<InputValue, Diagnostic> {
+        let mut value = match root {
+            NameRoot::Params(name) => environment
+                .params
+                .get(name)
+                .ok_or_else(|| Diagnostic::unknown_member(name, SourceSpan::empty(0)))?
+                .clone(),
+            NameRoot::Value(name) => dynamic_locals
+                .iter()
+                .rev()
+                .find(|(found, _)| found == name)
+                .map(|(_, value)| value)
+                .or_else(|| {
+                    environment
+                        .locals
+                        .iter()
+                        .rev()
+                        .find(|(found, _)| found == name)
+                        .map(|(_, value)| value)
+                })
+                .or_else(|| {
+                    environment
+                        .scope
+                        .iter()
+                        .find_map(|&module_id| environment.bindings.get(&(module_id, name.clone())))
+                })
+                .ok_or_else(|| Diagnostic::undefined_name(name, SourceSpan::empty(0)))?
+                .clone(),
+            NameRoot::ModuleBinding(target_mod, name) => environment
+                .bindings
+                .get(&(*target_mod, name.clone()))
+                .ok_or_else(|| Diagnostic::unknown_member(name, SourceSpan::empty(0)))?
+                .clone(),
+        };
+        for member in members {
+            value = if member.optional {
+                match value {
+                    InputValue::Option(None) => InputValue::Option(None),
+                    InputValue::Option(Some(value)) => match *value {
+                        InputValue::Record(fields) => {
+                            let field = fields
+                                .into_iter()
+                                .find(|(name, _)| name == &member.name)
+                                .map(|(_, value)| value)
+                                .ok_or_else(|| {
+                                    Diagnostic::unknown_member(&member.name, member.origin)
+                                })?;
+                            match field {
+                                field @ InputValue::Option(_) => field,
+                                field => InputValue::Option(Some(Box::new(field))),
+                            }
                         }
-                    }
+                        found => {
+                            return Err(Diagnostic::invalid_expression_type(
+                                "?.",
+                                "an option containing a record",
+                                found.kind_name(),
+                                member.origin,
+                            ));
+                        }
+                    },
                     found => {
                         return Err(Diagnostic::invalid_expression_type(
                             "?.",
-                            "an option containing a record",
+                            "an option value",
                             found.kind_name(),
                             member.origin,
                         ));
                     }
-                },
-                found => {
-                    return Err(Diagnostic::invalid_expression_type(
-                        "?.",
-                        "an option value",
-                        found.kind_name(),
-                        member.origin,
-                    ));
                 }
-            }
-        } else {
-            match value {
-                InputValue::Record(fields) => fields
-                    .into_iter()
-                    .find(|(name, _)| name == &member.name)
-                    .map(|(_, value)| value)
-                    .ok_or_else(|| Diagnostic::unknown_member(&member.name, member.origin))?,
-                found => {
-                    return Err(Diagnostic::invalid_expression_type(
-                        ".",
-                        "a record value",
-                        found.kind_name(),
-                        member.origin,
-                    ));
+            } else {
+                match value {
+                    InputValue::Record(fields) => fields
+                        .into_iter()
+                        .find(|(name, _)| name == &member.name)
+                        .map(|(_, value)| value)
+                        .ok_or_else(|| Diagnostic::unknown_member(&member.name, member.origin))?,
+                    found => {
+                        return Err(Diagnostic::invalid_expression_type(
+                            ".",
+                            "a record value",
+                            found.kind_name(),
+                            member.origin,
+                        ));
+                    }
                 }
-            }
-        };
+            };
+        }
+        Ok(value)
     }
-    Ok(value)
-}
 
-fn apply_unary(
-    operator: UnaryOperator,
-    origin: SourceSpan,
-    value: InputValue,
-) -> Result<InputValue, Diagnostic> {
-    match (operator, value) {
-        (UnaryOperator::Not, InputValue::Bool(value)) => Ok(InputValue::Bool(!value)),
-        (UnaryOperator::Negate, InputValue::Int(value)) => value
-            .checked_neg()
-            .map(InputValue::Int)
-            .ok_or_else(|| Diagnostic::expression_overflow(origin)),
-        (UnaryOperator::Negate, InputValue::Decimal(value)) => value
-            .checked_neg()
-            .map(InputValue::Decimal)
-            .ok_or_else(|| Diagnostic::expression_overflow(origin)),
-        (UnaryOperator::Not, found) => Err(Diagnostic::invalid_expression_type(
-            "!",
-            "bool",
-            found.kind_name(),
-            origin,
-        )),
-        (UnaryOperator::Negate, found) => Err(Diagnostic::invalid_expression_type(
-            "-",
-            "int or decimal",
-            found.kind_name(),
-            origin,
-        )),
-    }
-}
-
-fn apply_binary(
-    left: InputValue,
-    operator: BinaryOperator,
-    origin: SourceSpan,
-    right: InputValue,
-) -> Result<InputValue, Diagnostic> {
-    let found = format!("{} and {}", left.kind_name(), right.kind_name());
-    match operator {
-        BinaryOperator::Add => match (left, right) {
-            (InputValue::String(mut left), InputValue::String(right)) => {
-                left.push_str(&right);
-                Ok(InputValue::String(left))
-            }
-            (InputValue::Int(left), InputValue::Int(right)) => left
-                .checked_add(right)
+    fn apply_unary(
+        operator: UnaryOperator,
+        origin: SourceSpan,
+        value: InputValue,
+    ) -> Result<InputValue, Diagnostic> {
+        match (operator, value) {
+            (UnaryOperator::Not, InputValue::Bool(value)) => Ok(InputValue::Bool(!value)),
+            (UnaryOperator::Negate, InputValue::Int(value)) => value
+                .checked_neg()
                 .map(InputValue::Int)
                 .ok_or_else(|| Diagnostic::expression_overflow(origin)),
-            (InputValue::Decimal(left), InputValue::Decimal(right)) => left
-                .checked_add(&right)
+            (UnaryOperator::Negate, InputValue::Decimal(value)) => value
+                .checked_neg()
                 .map(InputValue::Decimal)
                 .ok_or_else(|| Diagnostic::expression_overflow(origin)),
-            _ => Err(Diagnostic::invalid_expression_type(
-                "+",
-                "two strings, two ints, or two decimals",
-                &found,
+            (UnaryOperator::Not, found) => Err(Diagnostic::invalid_expression_type(
+                "!",
+                "bool",
+                found.kind_name(),
                 origin,
             )),
-        },
-        BinaryOperator::Multiply => match (left, right) {
-            (InputValue::Int(left), InputValue::Int(right)) => left
-                .checked_mul(right)
-                .map(InputValue::Int)
-                .ok_or_else(|| Diagnostic::expression_overflow(origin)),
-            (InputValue::Decimal(left), InputValue::Decimal(right)) => left
-                .checked_mul(&right)
-                .map(InputValue::Decimal)
-                .ok_or_else(|| Diagnostic::expression_overflow(origin)),
-            (InputValue::Int(left), InputValue::Decimal(right))
-            | (InputValue::Decimal(right), InputValue::Int(left)) => right
-                .checked_mul_int(left)
-                .map(InputValue::Decimal)
-                .ok_or_else(|| Diagnostic::expression_overflow(origin)),
-            _ => Err(Diagnostic::invalid_expression_type(
-                "*",
-                "two ints, two decimals, or one int and one decimal",
-                &found,
+            (UnaryOperator::Negate, found) => Err(Diagnostic::invalid_expression_type(
+                "-",
+                "int or decimal",
+                found.kind_name(),
                 origin,
             )),
-        },
-        BinaryOperator::And | BinaryOperator::Or => match (left, right) {
-            (InputValue::Bool(left), InputValue::Bool(right)) => {
-                Ok(InputValue::Bool(if operator == BinaryOperator::And {
-                    left && right
+        }
+    }
+
+    fn apply_binary(
+        left: InputValue,
+        operator: BinaryOperator,
+        origin: SourceSpan,
+        right: InputValue,
+    ) -> Result<InputValue, Diagnostic> {
+        let found = format!("{} and {}", left.kind_name(), right.kind_name());
+        match operator {
+            BinaryOperator::Add => match (left, right) {
+                (InputValue::String(mut left), InputValue::String(right)) => {
+                    left.push_str(&right);
+                    Ok(InputValue::String(left))
+                }
+                (InputValue::Int(left), InputValue::Int(right)) => left
+                    .checked_add(right)
+                    .map(InputValue::Int)
+                    .ok_or_else(|| Diagnostic::expression_overflow(origin)),
+                (InputValue::Decimal(left), InputValue::Decimal(right)) => left
+                    .checked_add(&right)
+                    .map(InputValue::Decimal)
+                    .ok_or_else(|| Diagnostic::expression_overflow(origin)),
+                _ => Err(Diagnostic::invalid_expression_type(
+                    "+",
+                    "two strings, two ints, or two decimals",
+                    &found,
+                    origin,
+                )),
+            },
+            BinaryOperator::Multiply => match (left, right) {
+                (InputValue::Int(left), InputValue::Int(right)) => left
+                    .checked_mul(right)
+                    .map(InputValue::Int)
+                    .ok_or_else(|| Diagnostic::expression_overflow(origin)),
+                (InputValue::Decimal(left), InputValue::Decimal(right)) => left
+                    .checked_mul(&right)
+                    .map(InputValue::Decimal)
+                    .ok_or_else(|| Diagnostic::expression_overflow(origin)),
+                (InputValue::Int(left), InputValue::Decimal(right))
+                | (InputValue::Decimal(right), InputValue::Int(left)) => right
+                    .checked_mul_int(left)
+                    .map(InputValue::Decimal)
+                    .ok_or_else(|| Diagnostic::expression_overflow(origin)),
+                _ => Err(Diagnostic::invalid_expression_type(
+                    "*",
+                    "two ints, two decimals, or one int and one decimal",
+                    &found,
+                    origin,
+                )),
+            },
+            BinaryOperator::And | BinaryOperator::Or => match (left, right) {
+                (InputValue::Bool(left), InputValue::Bool(right)) => {
+                    Ok(InputValue::Bool(if operator == BinaryOperator::And {
+                        left && right
+                    } else {
+                        left || right
+                    }))
+                }
+                _ => Err(Diagnostic::invalid_expression_type(
+                    operator.text(),
+                    "two bool values",
+                    &found,
+                    origin,
+                )),
+            },
+            BinaryOperator::Equal | BinaryOperator::NotEqual => {
+                let equal = match (&left, &right) {
+                    (InputValue::String(left), InputValue::String(right)) => left == right,
+                    (InputValue::Bool(left), InputValue::Bool(right)) => left == right,
+                    (InputValue::Int(left), InputValue::Int(right)) => left == right,
+                    (InputValue::Decimal(left), InputValue::Decimal(right)) => {
+                        left.checked_cmp(right)
+                            .ok_or_else(|| Diagnostic::expression_overflow(origin))?
+                            == Ordering::Equal
+                    }
+                    (InputValue::Enum(left), InputValue::Enum(right))
+                        if left.key() == right.key() =>
+                    {
+                        left.variant() == right.variant()
+                    }
+                    _ => {
+                        return Err(Diagnostic::invalid_expression_type(
+                            operator.text(),
+                            "two values of the same type",
+                            &found,
+                            origin,
+                        ));
+                    }
+                };
+                Ok(InputValue::Bool(if operator == BinaryOperator::Equal {
+                    equal
                 } else {
-                    left || right
+                    !equal
                 }))
             }
-            _ => Err(Diagnostic::invalid_expression_type(
-                operator.text(),
-                "two bool values",
-                &found,
-                origin,
-            )),
-        },
-        BinaryOperator::Equal | BinaryOperator::NotEqual => {
-            let equal = match (&left, &right) {
-                (InputValue::String(left), InputValue::String(right)) => left == right,
-                (InputValue::Bool(left), InputValue::Bool(right)) => left == right,
-                (InputValue::Int(left), InputValue::Int(right)) => left == right,
-                (InputValue::Decimal(left), InputValue::Decimal(right)) => {
-                    left.checked_cmp(right)
-                        .ok_or_else(|| Diagnostic::expression_overflow(origin))?
-                        == Ordering::Equal
-                }
-                (InputValue::Enum(left), InputValue::Enum(right))
-                    if left.type_name() == right.type_name() =>
-                {
-                    left.variant() == right.variant()
-                }
-                _ => {
-                    return Err(Diagnostic::invalid_expression_type(
-                        operator.text(),
-                        "two values of the same type",
-                        &found,
-                        origin,
-                    ));
-                }
-            };
-            Ok(InputValue::Bool(if operator == BinaryOperator::Equal {
-                equal
-            } else {
-                !equal
-            }))
+            BinaryOperator::Less
+            | BinaryOperator::LessEqual
+            | BinaryOperator::Greater
+            | BinaryOperator::GreaterEqual => {
+                let ordering = match (&left, &right) {
+                    (InputValue::String(left), InputValue::String(right)) => left.cmp(right),
+                    (InputValue::Int(left), InputValue::Int(right)) => left.cmp(right),
+                    (InputValue::Decimal(left), InputValue::Decimal(right)) => left
+                        .checked_cmp(right)
+                        .ok_or_else(|| Diagnostic::expression_overflow(origin))?,
+                    _ => {
+                        return Err(Diagnostic::invalid_expression_type(
+                            operator.text(),
+                            "two strings, two ints, or two decimals",
+                            &found,
+                            origin,
+                        ));
+                    }
+                };
+                let value = match operator {
+                    BinaryOperator::Less => ordering == Ordering::Less,
+                    BinaryOperator::LessEqual => ordering != Ordering::Greater,
+                    BinaryOperator::Greater => ordering == Ordering::Greater,
+                    BinaryOperator::GreaterEqual => ordering != Ordering::Less,
+                    _ => unreachable!(),
+                };
+                Ok(InputValue::Bool(value))
+            }
+            BinaryOperator::Coalesce => unreachable!("coalesce is evaluated with short-circuiting"),
         }
-        BinaryOperator::Less
-        | BinaryOperator::LessEqual
-        | BinaryOperator::Greater
-        | BinaryOperator::GreaterEqual => {
-            let ordering = match (&left, &right) {
-                (InputValue::String(left), InputValue::String(right)) => left.cmp(right),
-                (InputValue::Int(left), InputValue::Int(right)) => left.cmp(right),
-                (InputValue::Decimal(left), InputValue::Decimal(right)) => left
-                    .checked_cmp(right)
-                    .ok_or_else(|| Diagnostic::expression_overflow(origin))?,
-                _ => {
-                    return Err(Diagnostic::invalid_expression_type(
-                        operator.text(),
-                        "two strings, two ints, or two decimals",
-                        &found,
-                        origin,
-                    ));
-                }
-            };
-            let value = match operator {
-                BinaryOperator::Less => ordering == Ordering::Less,
-                BinaryOperator::LessEqual => ordering != Ordering::Greater,
-                BinaryOperator::Greater => ordering == Ordering::Greater,
-                BinaryOperator::GreaterEqual => ordering != Ordering::Less,
-                _ => unreachable!(),
-            };
-            Ok(InputValue::Bool(value))
-        }
-        BinaryOperator::Coalesce => unreachable!("coalesce is evaluated with short-circuiting"),
     }
 }
 

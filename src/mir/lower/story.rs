@@ -19,6 +19,8 @@ impl HirLower {
         flows: &mut [Option<hir::Flow>],
         resource_by_asset: &[Option<(ImageResourceId, PixelDimensions)>],
         includes_headings: &mut bool,
+        has_math: &mut bool,
+        content_width_twips: u32,
         hir_numberings: &hir::NumberingCatalog,
         numbering: &mut NumberingCatalog,
         stories: &mut StoryArena,
@@ -42,6 +44,8 @@ impl HirLower {
         let mut context = FlowLowerContext {
             resource_by_asset,
             includes_headings,
+            has_math,
+            content_width_twips,
             hir_numberings,
             numbering,
             story_lists: &mut region_lists,

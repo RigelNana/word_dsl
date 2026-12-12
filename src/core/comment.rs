@@ -45,6 +45,10 @@ impl Comment {
         }
     }
 
+    pub(crate) fn blocks_mut(&mut self) -> &mut Vec<Block> {
+        &mut self.blocks
+    }
+
     pub(crate) fn into_parts(self) -> (CommentAuthor, Vec<Block>, SourceSpan) {
         (self.author, self.blocks, self.origin)
     }
@@ -69,6 +73,10 @@ impl CommentRange {
         }
     }
 
+    pub(crate) fn content_mut(&mut self) -> &mut InlineSequence {
+        &mut self.content
+    }
+
     pub(crate) fn into_parts(self) -> (CoreCommentId, InlineSequence, SourceSpan) {
         (self.comment, self.content, self.origin)
     }
@@ -84,6 +92,10 @@ impl CommentCatalog {
         let id = CoreCommentId::from_index(self.comments.len());
         self.comments.push(comment);
         id
+    }
+
+    pub(crate) fn comments_mut(&mut self) -> &mut [Comment] {
+        &mut self.comments
     }
 
     pub(crate) fn into_comments(self) -> Vec<Comment> {

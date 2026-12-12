@@ -91,6 +91,10 @@ impl RevisionRange {
         }
     }
 
+    pub(crate) fn content_mut(&mut self) -> &mut InlineSequence {
+        &mut self.content
+    }
+
     pub(crate) fn into_parts(self) -> (CoreRevisionId, InlineSequence, SourceSpan) {
         (self.revision, self.content, self.origin)
     }

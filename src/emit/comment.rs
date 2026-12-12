@@ -26,6 +26,11 @@ impl<W: Write + Seek> Emitter<W> {
             .iter()
             .flat_map(|comment| comment.blocks())
             .any(Self::block_has_textbox);
+        let has_math = comments
+            .comments()
+            .iter()
+            .flat_map(|comment| comment.blocks())
+            .any(Self::block_has_math);
         let has_external_hyperlinks = comments
             .comments()
             .iter()
@@ -41,6 +46,9 @@ impl<W: Write + Seek> Emitter<W> {
         }
         if has_textboxes {
             root.push_attribute(("xmlns:wps", WORDPROCESSING_SHAPE_NAMESPACE));
+        }
+        if has_math {
+            root.push_attribute(("xmlns:m", OFFICE_MATH_NAMESPACE));
         }
         Self::write_mce_namespaces(&mut root, mce);
         xml.write_event(Event::Start(root))?;

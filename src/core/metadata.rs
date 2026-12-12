@@ -1,6 +1,22 @@
+use crate::math::{MathAlignment, MathBreakBinary, MathBreakBinarySub, MathLimitLocation};
 use crate::source::{SourceSpan, TextProvenance};
 
 use super::{Length, TextFragment};
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub(crate) struct MathSettings {
+    pub(crate) font: Option<TextFragment>,
+    pub(crate) break_binary: Option<MathBreakBinary>,
+    pub(crate) break_binary_sub: Option<MathBreakBinarySub>,
+    pub(crate) small_frac: Option<bool>,
+    pub(crate) display_defaults: Option<bool>,
+    pub(crate) left_margin: Option<Length>,
+    pub(crate) right_margin: Option<Length>,
+    pub(crate) default_alignment: Option<MathAlignment>,
+    pub(crate) wrap_indent: Option<Length>,
+    pub(crate) integral_limits: Option<MathLimitLocation>,
+    pub(crate) nary_limits: Option<MathLimitLocation>,
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum PunctuationCompression {
@@ -16,10 +32,12 @@ pub(crate) struct DocumentSettings {
     default_tab_stop: Option<Length>,
     latin_language: Option<LanguageTag>,
     east_asia_language: Option<LanguageTag>,
+    math: Option<MathSettings>,
     origin: SourceSpan,
 }
 
 impl DocumentSettings {
+    #[allow(clippy::too_many_arguments)]
     pub(crate) const fn new(
         punctuation_compression: Option<PunctuationCompression>,
         punctuation_kerning: Option<bool>,
@@ -27,6 +45,7 @@ impl DocumentSettings {
         default_tab_stop: Option<Length>,
         latin_language: Option<LanguageTag>,
         east_asia_language: Option<LanguageTag>,
+        math: Option<MathSettings>,
         origin: SourceSpan,
     ) -> Self {
         Self {
@@ -36,6 +55,7 @@ impl DocumentSettings {
             default_tab_stop,
             latin_language,
             east_asia_language,
+            math,
             origin,
         }
     }
@@ -50,6 +70,7 @@ impl DocumentSettings {
         Option<Length>,
         Option<LanguageTag>,
         Option<LanguageTag>,
+        Option<MathSettings>,
         SourceSpan,
     ) {
         (
@@ -59,6 +80,7 @@ impl DocumentSettings {
             self.default_tab_stop,
             self.latin_language,
             self.east_asia_language,
+            self.math,
             self.origin,
         )
     }

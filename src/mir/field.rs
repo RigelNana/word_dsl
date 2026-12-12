@@ -9,16 +9,53 @@ pub(crate) enum WordStyleRefTarget {
     Custom(WordParagraphStyleId),
 }
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) enum WordReferenceMode {
+    #[default]
+    Text,
+    Number,
+    NumberNoContext,
+    NumberFull,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum WordSeqFormat {
+    Arabic,
+    UpperRoman,
+    LowerRoman,
+    UpperLetter,
+    LowerLetter,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum FieldInstruction {
     PageNumber,
     PageCount,
     TableOfContents(TocOptions),
-    Reference(MirBookmarkId),
+    ListOfCaptions {
+        sequence: String,
+        include_page_numbers: bool,
+        hyperlinks: bool,
+    },
+    Reference {
+        bookmark: MirBookmarkId,
+        mode: WordReferenceMode,
+        suppress_non_delimiters: bool,
+        hyperlink: bool,
+    },
     PageReference(MirBookmarkId),
     StyleReference {
         target: WordStyleRefTarget,
         include_number: bool,
+    },
+    StyleReferenceChapter {
+        level: u8,
+    },
+    Seq {
+        identifier: String,
+        format: WordSeqFormat,
+        reset_at_heading: Option<u8>,
+        restart: Option<u32>,
     },
 }
 
@@ -86,10 +123,109 @@ impl WordFieldPlan {
             origin,
         )
     }
-    pub(crate) const fn reference(bookmark: MirBookmarkId, origin: SourceSpan) -> Self {
+    pub(crate) const fn reference(
+        bookmark: MirBookmarkId,
+        mode: WordReferenceMode,
+        suppress_non_delimiters: bool,
+        hyperlink: bool,
+        origin: SourceSpan,
+    ) -> Self {
         Self::new(
-            FieldInstruction::Reference(bookmark),
+            FieldInstruction::Reference {
+                bookmark,
+                mode,
+                suppress_non_delimiters,
+                hyperlink,
+            },
             FieldRepresentation::Simple,
+            origin,
+        )
+    }
+
+    pub(crate) fn reference_with_cached(
+        bookmark: MirBookmarkId,
+        mode: WordReferenceMode,
+        suppress_non_delimiters: bool,
+        hyperlink: bool,
+        cached_result: Vec<Run>,
+        origin: SourceSpan,
+    ) -> Self {
+        Self {
+            instruction: FieldInstruction::Reference {
+                bookmark,
+                mode,
+                suppress_non_delimiters,
+                hyperlink,
+            },
+            cached_result: Some(cached_result),
+            dirty: true,
+            locked: false,
+            representation: FieldRepresentation::Complex,
+            origin,
+        }
+    }
+
+    pub(crate) fn seq(
+        identifier: String,
+        format: WordSeqFormat,
+        reset_at_heading: Option<u8>,
+        restart: Option<u32>,
+        cached_result: Option<Vec<Run>>,
+        origin: SourceSpan,
+    ) -> Self {
+        let representation = if cached_result.is_some() {
+            FieldRepresentation::Complex
+        } else {
+            FieldRepresentation::Simple
+        };
+        Self {
+            instruction: FieldInstruction::Seq {
+                identifier,
+                format,
+                reset_at_heading,
+                restart,
+            },
+            cached_result,
+            dirty: true,
+            locked: false,
+            representation,
+            origin,
+        }
+    }
+
+    pub(crate) fn style_reference_chapter(
+        level: u8,
+        cached_result: Option<Vec<Run>>,
+        origin: SourceSpan,
+    ) -> Self {
+        let representation = if cached_result.is_some() {
+            FieldRepresentation::Complex
+        } else {
+            FieldRepresentation::Simple
+        };
+        Self {
+            instruction: FieldInstruction::StyleReferenceChapter { level },
+            cached_result,
+            dirty: true,
+            locked: false,
+            representation,
+            origin,
+        }
+    }
+
+    pub(crate) fn list_of_captions(
+        sequence: String,
+        include_page_numbers: bool,
+        hyperlinks: bool,
+        origin: SourceSpan,
+    ) -> Self {
+        Self::new(
+            FieldInstruction::ListOfCaptions {
+                sequence,
+                include_page_numbers,
+                hyperlinks,
+            },
+            FieldRepresentation::Complex,
             origin,
         )
     }

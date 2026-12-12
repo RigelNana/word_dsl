@@ -2,18 +2,21 @@ use super::*;
 
 pub(super) const MAX_LIST_DEPTH: usize = 9;
 
-impl SurfaceDesugar {
+impl SurfaceDesugar<'_> {
     pub(super) fn lower_numberings(
-        declarations: Vec<syntax::Numbering>,
+        graph: Option<&ModuleGraph>,
+        declarations: Vec<(ModuleId, syntax::Numbering)>,
         diagnostics: &mut Vec<Diagnostic>,
-    ) -> (NumberingCatalog, IndexMap<String, NumberingId>) {
+    ) -> (NumberingCatalog, IndexMap<(ModuleId, String), NumberingId>) {
         let mut definitions = Vec::new();
-        let mut names = IndexMap::<String, NumberingId>::new();
-        let mut seen_names = IndexMap::<String, ()>::new();
-        let mut heading_numbering = None;
+        let mut names = IndexMap::<(ModuleId, String), NumberingId>::new();
+        let mut seen_names = IndexMap::<(ModuleId, String), ()>::new();
+        let mut seen_heading_in_module = IndexMap::<ModuleId, ()>::new();
+        let mut heading_candidates = Vec::<(ModuleId, NumberingId, SourceSpan)>::new();
 
-        for declaration in declarations {
-            let origin = declaration.origin();
+        for (module_id, declaration) in declarations {
+            let file_id = module_id.raw();
+            let origin = declaration.origin().with_file_id(file_id);
             let Some(name_token) = declaration.name() else {
                 diagnostics.push(Diagnostic::internal_invariant(
                     "parsed numbering declaration has no name",
@@ -22,24 +25,27 @@ impl SurfaceDesugar {
                 continue;
             };
             let name = name_token.text().to_owned();
-            let name_span = SourceSpan::from_range(name_token.text_range());
-            if seen_names.insert(name.clone(), ()).is_some() {
+            let name_span = SourceSpan::from_range(name_token.text_range()).with_file_id(file_id);
+            let key = (module_id, name.clone());
+            if seen_names.insert(key.clone(), ()).is_some() {
                 diagnostics.push(Diagnostic::duplicate_numbering(&name, name_span));
                 continue;
             }
-            if let Some(definition) =
-                Self::lower_numbering_declaration(declaration, name.clone(), diagnostics)
-            {
+            let before = diagnostics.len();
+            let lowered = Self::lower_numbering_declaration(declaration, name.clone(), diagnostics);
+            ModuleGraph::stamp_diagnostics(diagnostics, before, module_id);
+            if let Some(definition) = lowered {
                 let id = NumberingId::from_index(definitions.len());
                 let (def_name, apply_to_headings, levels, def_origin) = definition.into_parts();
+                let def_origin = def_origin.with_file_id(file_id);
                 if apply_to_headings {
-                    if heading_numbering.is_some() {
+                    if seen_heading_in_module.insert(module_id, ()).is_some() {
                         diagnostics.push(Diagnostic::duplicate_heading_numbering(def_origin));
                         continue;
                     }
-                    heading_numbering = Some(id);
+                    heading_candidates.push((module_id, id, def_origin));
                 }
-                names.insert(name, id);
+                names.insert(key, id);
                 definitions.push(NumberingDefinition::new(
                     def_name,
                     apply_to_headings,
@@ -49,6 +55,12 @@ impl SurfaceDesugar {
             }
         }
 
+        let heading_numbering = Self::resolve_singleton(
+            graph,
+            "numbering (apply_to_headings)",
+            heading_candidates,
+            diagnostics,
+        );
         (NumberingCatalog::new(definitions, heading_numbering), names)
     }
 

@@ -306,7 +306,7 @@ impl FontPropertyAccumulator {
     }
 }
 
-impl SurfaceDesugar {
+impl SurfaceDesugar<'_> {
     pub(super) fn lower_style_font(
         expression: syntax::Expression,
         has_theme: bool,

@@ -36,6 +36,7 @@ enum MarkupLine {
     Comment,
     Blank,
     Paragraph,
+    ProseScope,
     Section,
     Header,
     Footer,
@@ -47,7 +48,11 @@ enum MarkupLine {
     TableHeader,
     Image,
     Textbox,
+    Math,
+    Code,
     Toc,
+    Caption,
+    Bibliography,
     Break,
     Item,
     ContentControl,
@@ -57,6 +62,8 @@ enum MarkupLine {
     For,
     Match,
     Call,
+    Include,
+    Children,
     CloseBlock,
     Other,
     End,
@@ -174,10 +181,12 @@ impl<'source, 'tokens> Parser<'source, 'tokens> {
             Some(SyntaxKind::IntegerLiteral) if self.is_ordered_list_marker_at(position) => {
                 MarkupLine::OrderedListItem
             }
+            Some(SyntaxKind::DoubleDollar) => MarkupLine::Math,
             Some(SyntaxKind::At) => self.classify_at_line(position),
             Some(
                 SyntaxKind::ProseText
                 | SyntaxKind::Text
+                | SyntaxKind::Dollar
                 | SyntaxKind::Asterisk
                 | SyntaxKind::Underscore
                 | SyntaxKind::Caret
@@ -201,7 +210,7 @@ impl<'source, 'tokens> Parser<'source, 'tokens> {
                 let name = next.text(self.source);
                 if let Some(second) = self.dotted_second_identifier(at_pos + 1) {
                     return match (name, second.text(self.source)) {
-                        ("word", "toc") => MarkupLine::Toc,
+                        ("word", "toc" | "tof" | "tot" | "list_of") => MarkupLine::Toc,
                         ("word", _) => MarkupLine::Prose,
                         ("sdt", _) => {
                             if self.sdt_uses_block_body(at_pos + 4) {
@@ -210,6 +219,7 @@ impl<'source, 'tokens> Parser<'source, 'tokens> {
                                 MarkupLine::Prose
                             }
                         }
+                        _ if self.is_standalone_block_call(at_pos + 1) => MarkupLine::Call,
                         _ => MarkupLine::Prose,
                     };
                 }
@@ -217,7 +227,12 @@ impl<'source, 'tokens> Parser<'source, 'tokens> {
                     "section" => MarkupLine::Section,
                     "header" => MarkupLine::Header,
                     "footer" => MarkupLine::Footer,
+                    "include" => MarkupLine::Include,
+                    "children" => MarkupLine::Children,
                     "p" => MarkupLine::Paragraph,
+                    "prose" => MarkupLine::ProseScope,
+                    "caption" => MarkupLine::Caption,
+                    "bibliography" => MarkupLine::Bibliography,
                     "heading" => MarkupLine::Heading,
                     "list" => MarkupLine::List,
                     "item" => MarkupLine::Item,
@@ -233,8 +248,16 @@ impl<'source, 'tokens> Parser<'source, 'tokens> {
                         }
                     }
                     "textbox" => MarkupLine::Textbox,
+                    "code" => MarkupLine::Code,
+                    "math" => {
+                        if self.is_math_block_directive(at_pos + 1) {
+                            MarkupLine::Math
+                        } else {
+                            MarkupLine::Prose
+                        }
+                    }
                     "span" | "bookmark" | "comment" | "ins" | "del" | "footnote" | "endnote"
-                    | "br" | "tab" | "link" | "symbol" => MarkupLine::Prose,
+                    | "br" | "tab" | "link" | "symbol" | "cite" => MarkupLine::Prose,
                     "page_break" | "column_break" => {
                         if self.is_standalone_break(at_pos + 1) {
                             MarkupLine::Break
@@ -297,6 +320,42 @@ impl<'source, 'tokens> Parser<'source, 'tokens> {
         )
     }
 
+    fn is_math_block_directive(&self, ident_pos: usize) -> bool {
+        let mut cursor = ident_pos + 1;
+        while self.tokens.get(cursor).map(|t| t.kind()) == Some(SyntaxKind::Whitespace) {
+            cursor += 1;
+        }
+        let had_parens = if self.tokens.get(cursor).map(|t| t.kind()) == Some(SyntaxKind::LeftParen)
+        {
+            cursor = self.skip_balanced_parens(cursor);
+            true
+        } else {
+            false
+        };
+        let mut after_layout = cursor;
+        while self
+            .tokens
+            .get(after_layout)
+            .map(|t| t.kind())
+            .is_some_and(Self::is_root_layout)
+        {
+            after_layout += 1;
+        }
+        if self.tokens.get(after_layout).map(|t| t.kind()) == Some(SyntaxKind::LeftBrace) {
+            return true;
+        }
+        if !had_parens {
+            return false;
+        }
+        while self.tokens.get(cursor).map(|t| t.kind()) == Some(SyntaxKind::Whitespace) {
+            cursor += 1;
+        }
+        matches!(
+            self.tokens.get(cursor).map(|t| t.kind()),
+            None | Some(SyntaxKind::Newline | SyntaxKind::LineComment | SyntaxKind::RightBrace)
+        )
+    }
+
     fn is_standalone_break(&self, ident_pos: usize) -> bool {
         let mut cursor = ident_pos + 1;
         if self.tokens.get(cursor).map(|t| t.kind()) == Some(SyntaxKind::LeftParen) {
@@ -312,17 +371,68 @@ impl<'source, 'tokens> Parser<'source, 'tokens> {
     }
 
     fn is_standalone_block_call(&self, ident_pos: usize) -> bool {
-        if self.tokens.get(ident_pos + 1).map(|t| t.kind()) != Some(SyntaxKind::LeftParen) {
-            return false;
+        let mut cursor = ident_pos + 1;
+        // Skip optional `.ident` module alias segments (e.g., `heu.cover`).
+        while matches!(
+            self.tokens.get(cursor..cursor + 2),
+            Some([dot, seg])
+                if dot.kind() == SyntaxKind::Dot && seg.kind() == SyntaxKind::Identifier
+        ) {
+            cursor += 2;
         }
-        let mut cursor = self.skip_balanced_parens(ident_pos + 1);
+        let had_parens = if self.tokens.get(cursor).map(|t| t.kind()) == Some(SyntaxKind::LeftParen)
+        {
+            cursor = self.skip_balanced_parens(cursor);
+            true
+        } else {
+            false
+        };
         while self.tokens.get(cursor).map(|t| t.kind()) == Some(SyntaxKind::Whitespace) {
             cursor += 1;
+        }
+        if self.tokens.get(cursor).map(|t| t.kind()) == Some(SyntaxKind::LeftBrace) {
+            return true;
+        }
+        if !had_parens {
+            return false;
         }
         matches!(
             self.tokens.get(cursor).map(|t| t.kind()),
             None | Some(SyntaxKind::Newline | SyntaxKind::LineComment | SyntaxKind::RightBrace)
         )
+    }
+
+    pub(super) fn is_call_expression_at(&self, start_pos: usize) -> bool {
+        if self.tokens.get(start_pos).map(|t| t.kind()) != Some(SyntaxKind::Identifier) {
+            return false;
+        }
+        let mut cursor = start_pos + 1;
+        loop {
+            let after_ws = self.skip_expression_layout_from(cursor);
+            if self.tokens.get(after_ws).map(|t| t.kind()) == Some(SyntaxKind::LeftParen) {
+                return true;
+            }
+            if self.tokens.get(after_ws).map(|t| t.kind()) == Some(SyntaxKind::Dot) {
+                let after_dot = self.skip_expression_layout_from(after_ws + 1);
+                if self.tokens.get(after_dot).map(|t| t.kind()) == Some(SyntaxKind::Identifier) {
+                    cursor = after_dot + 1;
+                    continue;
+                }
+            }
+            return false;
+        }
+    }
+
+    fn skip_expression_layout_from(&self, mut cursor: usize) -> usize {
+        while self
+            .tokens
+            .get(cursor)
+            .map(|token| token.kind())
+            .is_some_and(Self::is_root_layout)
+        {
+            cursor += 1;
+        }
+        cursor
     }
 
     fn skip_balanced_parens(&self, start_lparen: usize) -> usize {

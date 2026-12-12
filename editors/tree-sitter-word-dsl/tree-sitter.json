@@ -1,0 +1,36 @@
+{
+  "$schema": "https://tree-sitter.github.io/tree-sitter/assets/schemas/tree-sitter.schema.json",
+  "grammars": [
+    {
+      "name": "word_dsl",
+      "camelcase": "WordDsl",
+      "title": "Word DSL",
+      "scope": "source.word_dsl",
+      "file-types": ["wdsl"],
+      "injection-regex": "^word[_-]?dsl$",
+      "highlights": "queries/highlights.scm",
+      "injections": "queries/injections.scm",
+      "folds": "queries/folds.scm",
+      "indents": "queries/indents.scm"
+    }
+  ],
+  "metadata": {
+    "version": "0.1.0",
+    "license": "MIT",
+    "description": "Tree-sitter grammar for Word DSL (.wdsl)",
+    "authors": [
+      {
+        "name": "RigelNana"
+      }
+    ]
+  },
+  "bindings": {
+    "c": true,
+    "rust": false,
+    "node": false,
+    "python": false,
+    "go": false,
+    "swift": false,
+    "zig": false
+  }
+}

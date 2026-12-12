@@ -7,15 +7,16 @@ mod tests;
 use rowan::{GreenNode, Language, SyntaxKind as RawSyntaxKind};
 
 pub(crate) use ast::{
-    Block, BlockCall, BlockContentControl, Bookmark, BreakBlock, CallArgument, CallExpression,
-    CallableParameter, Comment, ComponentDeclaration, ComponentKind, DataStore, Document,
+    BibliographyBlock, BibliographyDecl, Block, BlockCall, BlockContentControl, Bookmark,
+    BreakBlock, CallArgument, CallExpression, CallableParameter, CaptionBlock, ChildrenDirective,
+    CiteInline, CodeBlock, Comment, ComponentDeclaration, ComponentKind, DataStore, Document,
     EnumDeclaration, Expression, FieldCall, FieldInterpolation, ForBlock, FunctionDeclaration,
-    HeaderFooter, Heading, IfBlock, Image, Inline, InlineBreak, InlineContentControl,
-    InlineSequence, InlineSymbol, InlineTab, LetDeclaration, Link, ListBlock, ListComprehension,
-    ListEntry, ListItem, MatchArm, MatchBlock, MatchPattern, Metadata, NamedArgument, Note,
-    Numbering, Paragraph, ParamType, Params, ProseParagraph, RecordExpression, Revision, Section,
-    Settings, Span, Style, Table, TableCell, TableItem, TableRowItem, Textbox, Theme, Toc,
-    ValueInterpolation,
+    HeaderFooter, Heading, IfBlock, Image, Import, IncludeDirective, Inline, InlineBreak,
+    InlineContentControl, InlineMath, InlineSequence, InlineSymbol, InlineTab, LetDeclaration,
+    Link, ListBlock, ListComprehension, ListEntry, ListItem, MatchArm, MatchBlock, MatchPattern,
+    MathBlock, Metadata, NamedArgument, Note, Numbering, Paragraph, ParamType, Params, Preset,
+    ProseParagraph, ProseScope, RecordExpression, Revision, Section, Settings, Span, Style, Table,
+    TableCell, TableItem, TableRowItem, Textbox, Theme, Toc, ValueInterpolation,
 };
 use lexer::Lexer;
 use parser::Parser;
@@ -192,6 +193,25 @@ pub(crate) enum SyntaxKind {
     Settings = 139,
     SettingsProperty = 140,
     InlineSymbol = 141,
+    MathBlock = 142,
+    InlineMath = 143,
+    Dollar = 144,
+    DoubleDollar = 145,
+    MathContent = 146,
+    Import = 147,
+    Preset = 148,
+    PresetProperty = 149,
+    IncludeDirective = 150,
+    ChildrenDirective = 151,
+    BlockCallBody = 152,
+    Bibliography = 153,
+    BibliographyProperty = 154,
+    Caption = 155,
+    BibliographyBlock = 156,
+    Cite = 157,
+    ProseScope = 158,
+    CodeBlock = 159,
+    CodeContent = 160,
 }
 
 impl SyntaxKind {
@@ -339,6 +359,25 @@ impl SyntaxKind {
             139 => Self::Settings,
             140 => Self::SettingsProperty,
             141 => Self::InlineSymbol,
+            142 => Self::MathBlock,
+            143 => Self::InlineMath,
+            144 => Self::Dollar,
+            145 => Self::DoubleDollar,
+            146 => Self::MathContent,
+            147 => Self::Import,
+            148 => Self::Preset,
+            149 => Self::PresetProperty,
+            150 => Self::IncludeDirective,
+            151 => Self::ChildrenDirective,
+            152 => Self::BlockCallBody,
+            153 => Self::Bibliography,
+            154 => Self::BibliographyProperty,
+            155 => Self::Caption,
+            156 => Self::BibliographyBlock,
+            157 => Self::Cite,
+            158 => Self::ProseScope,
+            159 => Self::CodeBlock,
+            160 => Self::CodeContent,
             _ => unreachable!("green trees contain only Word DSL syntax kinds"),
         }
     }
@@ -487,6 +526,25 @@ impl SyntaxKind {
             Self::Settings => "settings declaration",
             Self::SettingsProperty => "settings property",
             Self::InlineSymbol => "symbol",
+            Self::MathBlock => "display math block",
+            Self::InlineMath => "inline math",
+            Self::Dollar => "`$`",
+            Self::DoubleDollar => "`$$`",
+            Self::MathContent => "math expression",
+            Self::Import => "import declaration",
+            Self::Preset => "preset declaration",
+            Self::PresetProperty => "preset property",
+            Self::IncludeDirective => "include directive",
+            Self::ChildrenDirective => "children directive",
+            Self::BlockCallBody => "component call body",
+            Self::Bibliography => "bibliography declaration",
+            Self::BibliographyProperty => "bibliography property",
+            Self::Caption => "caption",
+            Self::BibliographyBlock => "bibliography block",
+            Self::Cite => "citation",
+            Self::ProseScope => "prose scope",
+            Self::CodeBlock => "code block",
+            Self::CodeContent => "code listing",
         }
     }
 }
@@ -516,6 +574,18 @@ impl Parse {
             .find(|node| node.kind() == SyntaxKind::Preamble)
             .into_iter()
             .flat_map(|preamble| preamble.children())
+    }
+
+    pub(crate) fn imports(&self) -> impl Iterator<Item = Import> {
+        self.preamble_children().filter_map(Import::cast)
+    }
+
+    pub(crate) fn presets(&self) -> impl Iterator<Item = Preset> {
+        self.preamble_children().filter_map(Preset::cast)
+    }
+
+    pub(crate) fn bibliographies(&self) -> impl Iterator<Item = BibliographyDecl> {
+        self.preamble_children().filter_map(BibliographyDecl::cast)
     }
 
     pub(crate) fn metadata(&self) -> impl Iterator<Item = Metadata> {

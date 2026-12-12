@@ -1,0 +1,208 @@
+================================================================================
+Preamble, styles, params, and directives
+================================================================================
+
+// Leading file comment
+---
+import "templates/heu.wdsl" as heu
+bibliography "refs.bib"
+
+params {
+  title: string = "Hello", // inline comment in code mode
+}
+
+style body_cn: paragraph {
+  font: { size: .小四 }
+  color: #1F4E79
+}
+---
+
+@document {
+  // Line-start comment in markup block
+  # 第一章 绪论
+
+  @heu.front_matter()
+
+  @p(style: styles.body_cn)[公式 $E = mc^2$ 与价格 $50 到 $100 和邮箱 alice@example.com]
+
+  @math(number: "(1)", label: "eq_1") {
+    \frac{a}{b} = c
+  }
+
+  @code(lang: "rust") {
+    fn main() { println!("hi"); }
+  }
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (comment)
+  (preamble
+    (preamble_fence)
+    (import_declaration
+      path: (string)
+      alias: (identifier))
+    (bibliography_declaration
+      path: (string))
+    (params_declaration
+      (param_field
+        name: (identifier)
+        type: (type_expression
+          name: (identifier))
+        default: (expression
+          (string)))
+      (comment))
+    (style_declaration
+      name: (qualified_identifier
+        (identifier))
+      kind: (identifier)
+      (record_block
+        (property
+          name: (identifier)
+          value: (expression
+            (record_expression
+              (property
+                name: (identifier)
+                value: (expression
+                  (dot_variant
+                    (variant_identifier)))))))
+        (property
+          name: (identifier)
+          value: (expression
+            (color)))))
+    (preamble_fence))
+  (directive
+    name: (directive_name)
+    (block_body
+      (comment)
+      (heading
+        marker: (heading_marker)
+        title: (heading_text))
+      (directive
+        name: (directive_name)
+        (argument_list))
+      (directive
+        name: (directive_name)
+        (argument_list
+          (named_argument
+            name: (identifier)
+            value: (expression
+              (qualified_identifier
+                (identifier)
+                (identifier)))))
+        (inline_bracket
+          (prose_text)
+          (inline_math
+            (math_delimiter)
+            (math_content)
+            (math_delimiter))
+          (prose_text)
+          (lone_marker)
+          (prose_text)
+          (prose_text)
+          (lone_marker)
+          (prose_text)
+          (prose_text)
+          (email)))
+      (math_block
+        name: (directive_name)
+        (argument_list
+          (named_argument
+            name: (identifier)
+            value: (expression
+              (string)))
+          (named_argument
+            name: (identifier)
+            value: (expression
+              (string))))
+        (math_content))
+      (code_block
+        name: (directive_name)
+        (argument_list
+          (named_argument
+            name: (identifier)
+            value: (expression
+              (string))))
+        (code_content)))))
+
+================================================================================
+Prose edge cases: citations, slashes, braces, display math, control flow
+================================================================================
+
+@include "chapters/ch1.wdsl"
+
+@p[会议论文\[C\]//Proceedings of ACM^[1-2]^ 与接口 /api/results/{name} 及 @{params.title}]
+
+$$
+\sum_{i=1}^{n} x_i = 1
+$$
+
+@for x in items {
+  @if x == 1 {
+    @p[ok]
+  } @else {
+    @p[other]
+  }
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (include_directive
+    name: (directive_name)
+    path: (string))
+  (directive
+    name: (directive_name)
+    (inline_bracket
+      (prose_text)
+      (inline_escape)
+      (prose_text)
+      (inline_escape)
+      (prose_text)
+      (prose_text)
+      (prose_text)
+      (superscript
+        (nested_brackets
+          (prose_text)))
+      (prose_text)
+      (prose_text)
+      (nested_braces
+        (prose_text))
+      (prose_text)
+      (interpolation
+        (expression
+          (qualified_identifier
+            (identifier)
+            (identifier))))))
+  (display_math
+    (math_delimiter)
+    (math_content)
+    (math_delimiter))
+  (control_directive
+    (keyword)
+    binding: (identifier)
+    (expression
+      (qualified_identifier
+        (identifier)))
+    (block_body
+      (control_directive
+        (keyword)
+        (expression
+          (binary_expression
+            (expression
+              (qualified_identifier
+                (identifier)))
+            (expression
+              (number))))
+        (block_body
+          (directive
+            name: (directive_name)
+            (inline_bracket
+              (prose_text))))
+        (keyword)
+        (block_body
+          (directive
+            name: (directive_name)
+            (inline_bracket
+              (prose_text))))))))

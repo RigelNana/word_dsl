@@ -72,28 +72,7 @@ impl HirLower {
             hanging_chars
                 .map(|value| i32::try_from(value.value()).expect("validated character indent")),
         );
-        let (before, before_lines, after, after_lines, line) = spacing.into_parts();
-        let line = line.map(|line| match line {
-            hir::LineSpacing::Multiple {
-                numerator,
-                denominator,
-            } => WordLineSpacing::Multiple(
-                Self::round_scaled(numerator, denominator, 240, 1)
-                    .and_then(|value| u32::try_from(value).ok())
-                    .expect("Surface validation guarantees representable line spacing"),
-            ),
-            hir::LineSpacing::Exact(length) => WordLineSpacing::Exact(Self::lower_twips(length)),
-            hir::LineSpacing::AtLeast(length) => {
-                WordLineSpacing::AtLeast(Self::lower_twips(length))
-            }
-        });
-        let spacing = WordParagraphSpacing::new(
-            before.map(Self::lower_nonnegative_twips),
-            before_lines.map(hir::LineUnitSpacing::value),
-            after.map(Self::lower_nonnegative_twips),
-            after_lines.map(hir::LineUnitSpacing::value),
-            line,
-        );
+        let spacing = Self::lower_paragraph_spacing(spacing);
         let (
             snap_to_grid,
             line_numbering,
@@ -176,6 +155,31 @@ impl HirLower {
             borders,
             shading,
             tabs,
+        )
+    }
+
+    pub(super) fn lower_paragraph_spacing(spacing: hir::ParagraphSpacing) -> WordParagraphSpacing {
+        let (before, before_lines, after, after_lines, line) = spacing.into_parts();
+        let line = line.map(|line| match line {
+            hir::LineSpacing::Multiple {
+                numerator,
+                denominator,
+            } => WordLineSpacing::Multiple(
+                Self::round_scaled(numerator, denominator, 240, 1)
+                    .and_then(|value| u32::try_from(value).ok())
+                    .expect("Surface validation guarantees representable line spacing"),
+            ),
+            hir::LineSpacing::Exact(length) => WordLineSpacing::Exact(Self::lower_twips(length)),
+            hir::LineSpacing::AtLeast(length) => {
+                WordLineSpacing::AtLeast(Self::lower_twips(length))
+            }
+        });
+        WordParagraphSpacing::new(
+            before.map(Self::lower_nonnegative_twips),
+            before_lines.map(hir::LineUnitSpacing::value),
+            after.map(Self::lower_nonnegative_twips),
+            after_lines.map(hir::LineUnitSpacing::value),
+            line,
         )
     }
 

@@ -1,13 +1,14 @@
 use lsp_types::{
     DocumentSymbol, GotoDefinitionResponse, Hover, HoverContents, Location, MarkupContent,
-    MarkupKind, SymbolKind, Uri,
+    MarkupKind, Position, Range, SymbolKind, Uri,
 };
 use rowan::{NodeOrToken, TextSize, TokenAtOffset};
 
+use crate::bib::BibFormatter;
 use crate::source::{SourceFile, SourceSpan};
 use crate::syntax::{Parse, SyntaxKind, SyntaxNode, SyntaxToken};
 
-use super::index::{DocumentIndex, SourcePositions, SymbolEntry};
+use super::index::{DocumentIndex, ExternalModule, SourcePositions, SymbolEntry, WorkspaceContext};
 
 pub(super) struct NavigationEngine;
 
@@ -18,6 +19,31 @@ impl NavigationEngine {
     ) -> Vec<DocumentSymbol> {
         let mut symbols = Vec::new();
 
+        for entry in &index.imports {
+            symbols.push(Self::make_symbol(
+                entry.alias.clone(),
+                Some(format!("import \"{}\"", entry.raw_path)),
+                SymbolKind::MODULE,
+                source,
+                entry.full_span,
+                entry.alias_span,
+                None,
+            ));
+        }
+        for entry in &index.bib_sources {
+            symbols.push(Self::make_symbol(
+                entry.raw_path.clone(),
+                Some("bibliography".to_owned()),
+                SymbolKind::FILE,
+                source,
+                entry.full_span,
+                entry.path_span,
+                None,
+            ));
+        }
+        for entry in &index.presets {
+            symbols.push(Self::symbol_from_entry(source, entry, None));
+        }
         for entry in &index.params {
             symbols.push(Self::symbol_from_entry(source, entry, None));
         }
@@ -103,11 +129,15 @@ impl NavigationEngine {
         parse: &Parse,
         byte_offset: u32,
         index: &DocumentIndex,
+        workspace: &WorkspaceContext,
+        declaring_rel_path: &str,
     ) -> Option<Hover> {
         let token = Self::token_at(&parse.syntax(), byte_offset)?;
         let token_span = SourceSpan::from_range(token.text_range());
 
-        if let Some((markdown, span)) = Self::resolve_hover_target(&token, index) {
+        if let Some((markdown, span)) =
+            Self::resolve_hover_target(&token, index, workspace, declaring_rel_path)
+        {
             return Some(Hover {
                 contents: HoverContents::Markup(MarkupContent {
                     kind: MarkupKind::Markdown,
@@ -138,31 +168,84 @@ impl NavigationEngine {
         parse: &Parse,
         byte_offset: u32,
         index: &DocumentIndex,
+        workspace: &WorkspaceContext,
+        declaring_rel_path: &str,
     ) -> Option<GotoDefinitionResponse> {
         let token = Self::token_at(&parse.syntax(), byte_offset)?;
-        let target_span = Self::resolve_definition_span(&token, index)?;
-        let range = SourcePositions::range(source, target_span);
-        Some(GotoDefinitionResponse::Scalar(Location {
-            uri: uri.clone(),
-            range,
-        }))
+        let location = Self::resolve_definition_location(
+            &token,
+            source,
+            uri,
+            index,
+            workspace,
+            declaring_rel_path,
+        )?;
+        Some(GotoDefinitionResponse::Scalar(location))
     }
 
     fn resolve_hover_target(
         token: &SyntaxToken,
         index: &DocumentIndex,
+        workspace: &WorkspaceContext,
+        declaring_rel_path: &str,
     ) -> Option<(String, SourceSpan)> {
         let span = SourceSpan::from_range(token.text_range());
 
         if token.kind() == SyntaxKind::StringLiteral {
             let unquoted = DocumentIndex::unquote_string(token.text())?;
+            if Self::is_module_path_string(token)
+                && let Some(ext) =
+                    workspace.resolve_include_by_raw_path(declaring_rel_path, &unquoted)
+            {
+                let summary = Self::module_summary(ext);
+                return Some((summary, span));
+            }
+            if Self::is_bib_path_string(token)
+                && let Some(bib) =
+                    workspace.resolve_bib_file_by_raw_path(declaring_rel_path, &unquoted)
+            {
+                return Some((
+                    format!(
+                        "**Bibliography `{}`**\n\n- Entries: {}",
+                        bib.relative_path, bib.entry_count
+                    ),
+                    span,
+                ));
+            }
+            if Self::is_cite_key_string(token)
+                && let Some(bib) = workspace.find_bib_entry(&unquoted)
+            {
+                return Some((BibFormatter::format_hover_summary(&bib.entry), span));
+            }
             if Self::is_bookmark_reference_string(token) {
-                let entry = index.find_bookmark(&unquoted)?;
-                return Some((entry.documentation.clone(), span));
+                if let Some(entry) = index.find_bookmark(&unquoted) {
+                    return Some((entry.documentation.clone(), span));
+                }
+                if let Some((ext, entry)) = workspace.find_bookmark(&unquoted) {
+                    return Some((
+                        format!(
+                            "{}\n\n*Defined in `{}`*",
+                            entry.documentation, ext.relative_path
+                        ),
+                        span,
+                    ));
+                }
+                return None;
             }
             if Self::is_continue_from_string(token) {
-                let entry = index.find_list_id(&unquoted)?;
-                return Some((entry.documentation.clone(), span));
+                if let Some(entry) = index.find_list_id(&unquoted) {
+                    return Some((entry.documentation.clone(), span));
+                }
+                if let Some((ext, entry)) = workspace.find_list_id(&unquoted) {
+                    return Some((
+                        format!(
+                            "{}\n\n*Defined in `{}`*",
+                            entry.documentation, ext.relative_path
+                        ),
+                        span,
+                    ));
+                }
+                return None;
             }
             return None;
         }
@@ -171,16 +254,21 @@ impl NavigationEngine {
             return None;
         }
 
-        // Qualified name lookup (`styles.lead`, `numbering.legal`, `params.title`, `Status.Approved`).
+        // Qualified name lookup (`styles.lead`, `heu.styles.body_cn`, `heu.thesis_page`, `heu.Status.Approved`, etc.).
         if let Some(parts) = Self::qualified_name_parts(token)
-            && let Some(doc) = Self::hover_qualified_parts(&parts, index)
+            && let Some(doc) = Self::hover_qualified_parts(&parts, index, workspace)
         {
             return Some((doc, span));
         }
 
-        // Directive hover (`@section`, `@word.ref`, `@sdt.date`, etc.).
+        // Directive hover (`@section`, `@include`, `@children`, `@word.ref`, `@sdt.date`, etc.).
         if let Some(directive_doc) = Self::hover_directive(token) {
             return Some((directive_doc, span));
+        }
+
+        // Import alias hover (`heu`)
+        if let Some(ext) = workspace.resolve_import(token.text()) {
+            return Some((Self::module_summary(ext), span));
         }
 
         // Named argument `store: <data_store>`
@@ -192,6 +280,9 @@ impl NavigationEngine {
 
         // Direct user declarations
         if let Some(entry) = index.find_value_or_callable(token.text()) {
+            return Some((entry.documentation.clone(), span));
+        }
+        if let Some(entry) = index.find_preset(token.text()) {
             return Some((entry.documentation.clone(), span));
         }
         if let Some(decl) = index.find_enum(token.text()) {
@@ -218,14 +309,59 @@ impl NavigationEngine {
         None
     }
 
-    fn resolve_definition_span(token: &SyntaxToken, index: &DocumentIndex) -> Option<SourceSpan> {
+    fn resolve_definition_location(
+        token: &SyntaxToken,
+        source: &SourceFile,
+        uri: &Uri,
+        index: &DocumentIndex,
+        workspace: &WorkspaceContext,
+        declaring_rel_path: &str,
+    ) -> Option<Location> {
         if token.kind() == SyntaxKind::StringLiteral {
             let unquoted = DocumentIndex::unquote_string(token.text())?;
+            if Self::is_module_path_string(token) {
+                let ext = workspace.resolve_include_by_raw_path(declaring_rel_path, &unquoted)?;
+                return Some(Location {
+                    uri: ext.uri.clone(),
+                    range: Range::new(Position::new(0, 0), Position::new(0, 0)),
+                });
+            }
+            if Self::is_bib_path_string(token) {
+                let bib = workspace.resolve_bib_file_by_raw_path(declaring_rel_path, &unquoted)?;
+                return Some(Location {
+                    uri: bib.uri.clone(),
+                    range: Range::new(Position::new(0, 0), Position::new(0, 0)),
+                });
+            }
+            if Self::is_cite_key_string(token) {
+                let bib = workspace.find_bib_entry(&unquoted)?;
+                let bib_source = SourceFile::new(&bib.source)?;
+                let target_span = SourceSpan::from_range(rowan::TextRange::new(
+                    rowan::TextSize::new(bib.entry.source_byte_start),
+                    rowan::TextSize::new(bib.entry.source_byte_end),
+                ));
+                return Some(Location {
+                    uri: bib.uri.clone(),
+                    range: SourcePositions::range(&bib_source, target_span),
+                });
+            }
             if Self::is_bookmark_reference_string(token) {
-                return index.find_bookmark(&unquoted).map(|entry| entry.name_span);
+                if let Some(entry) = index.find_bookmark(&unquoted) {
+                    return Some(Self::local_location(source, uri, entry.name_span));
+                }
+                if let Some((ext, entry)) = workspace.find_bookmark(&unquoted) {
+                    return Self::external_location(ext, entry.name_span);
+                }
+                return None;
             }
             if Self::is_continue_from_string(token) {
-                return index.find_list_id(&unquoted).map(|entry| entry.name_span);
+                if let Some(entry) = index.find_list_id(&unquoted) {
+                    return Some(Self::local_location(source, uri, entry.name_span));
+                }
+                if let Some((ext, entry)) = workspace.find_list_id(&unquoted) {
+                    return Self::external_location(ext, entry.name_span);
+                }
+                return None;
             }
             return None;
         }
@@ -234,66 +370,179 @@ impl NavigationEngine {
             return None;
         }
 
-        if let Some(parts) = Self::qualified_name_parts(token) {
-            match parts.as_slice() {
-                [prefix, name] if prefix == "styles" => {
-                    return index.find_style(name).map(|entry| entry.name_span);
-                }
-                [prefix, name] if prefix == "numbering" => {
-                    return index.find_numbering(name).map(|entry| entry.name_span);
-                }
-                [prefix, name] if prefix == "params" => {
-                    return index.find_param(name).map(|entry| entry.name_span);
-                }
-                [w, s, name] if w == "word" && s == "styles" => {
-                    return index.find_builtin_style(name).map(|entry| entry.name_span);
-                }
-                [enum_name, variant_name] => {
-                    if let Some(decl) = index.find_enum(enum_name) {
-                        if token.text() == enum_name {
-                            return Some(decl.name_span);
-                        }
-                        if let Some((_, span)) =
-                            decl.variants.iter().find(|(v, _)| v == variant_name)
-                        {
-                            return Some(*span);
-                        }
-                    }
-                }
-                _ => {}
+        if let Some(parts) = Self::qualified_name_parts(token)
+            && let Some(location) =
+                Self::resolve_qualified_definition(token, &parts, source, uri, index, workspace)
+        {
+            return Some(location);
+        }
+
+        if let Some(imp) = index.find_import(token.text()) {
+            if let Some(ext) = workspace.resolve_import(&imp.alias) {
+                return Some(Location {
+                    uri: ext.uri.clone(),
+                    range: Range::new(Position::new(0, 0), Position::new(0, 0)),
+                });
             }
+            return Some(Self::local_location(source, uri, imp.alias_span));
         }
 
         if Self::is_named_arg_value(token, "store")
             && let Some(entry) = index.find_data_store(token.text())
         {
-            return Some(entry.name_span);
+            return Some(Self::local_location(source, uri, entry.name_span));
         }
 
         if let Some(decl) = index.find_enum(token.text()) {
-            return Some(decl.name_span);
+            return Some(Self::local_location(source, uri, decl.name_span));
+        }
+        if let Some(entry) = index.find_preset(token.text()) {
+            return Some(Self::local_location(source, uri, entry.name_span));
         }
         if let Some(entry) = index.find_value_or_callable(token.text()) {
-            return Some(entry.name_span);
+            return Some(Self::local_location(source, uri, entry.name_span));
         }
         if let Some(entry) = index.find_data_store(token.text()) {
-            return Some(entry.name_span);
+            return Some(Self::local_location(source, uri, entry.name_span));
         }
 
         None
     }
 
-    fn hover_qualified_parts(parts: &[String], index: &DocumentIndex) -> Option<String> {
+    fn resolve_qualified_definition(
+        token: &SyntaxToken,
+        parts: &[String],
+        source: &SourceFile,
+        uri: &Uri,
+        index: &DocumentIndex,
+        workspace: &WorkspaceContext,
+    ) -> Option<Location> {
+        match parts {
+            [prefix, name] if prefix == "styles" => index
+                .find_style(name)
+                .map(|entry| Self::local_location(source, uri, entry.name_span)),
+            [prefix, name] if prefix == "numbering" => index
+                .find_numbering(name)
+                .map(|entry| Self::local_location(source, uri, entry.name_span)),
+            [prefix, name] if prefix == "presets" => index
+                .find_preset(name)
+                .map(|entry| Self::local_location(source, uri, entry.name_span)),
+            [prefix, name] if prefix == "data_stores" => index
+                .find_data_store(name)
+                .map(|entry| Self::local_location(source, uri, entry.name_span)),
+            [prefix, name] if prefix == "params" => {
+                if let Some(entry) = index.find_param(name) {
+                    return Some(Self::local_location(source, uri, entry.name_span));
+                }
+                if let Some(parent) = &workspace.inherited_parent
+                    && let Some(entry) = parent.index.find_param(name)
+                {
+                    return Self::external_location(parent, entry.name_span);
+                }
+                None
+            }
+            [w, s, name] if w == "word" && s == "styles" => index
+                .find_builtin_style(name)
+                .map(|entry| Self::local_location(source, uri, entry.name_span)),
+            [alias, ns, name] if workspace.resolve_import(alias).is_some() => {
+                if token.text() == alias
+                    && let Some(imp) = index.find_import(alias)
+                {
+                    return Some(Self::local_location(source, uri, imp.alias_span));
+                }
+                let ext = workspace.resolve_import(alias)?;
+                match ns.as_str() {
+                    "styles" => ext
+                        .index
+                        .find_style(name)
+                        .and_then(|entry| Self::external_location(ext, entry.name_span)),
+                    "numbering" => ext
+                        .index
+                        .find_numbering(name)
+                        .and_then(|entry| Self::external_location(ext, entry.name_span)),
+                    "data_stores" => ext
+                        .index
+                        .find_data_store(name)
+                        .and_then(|entry| Self::external_location(ext, entry.name_span)),
+                    "presets" => ext
+                        .index
+                        .find_preset(name)
+                        .and_then(|entry| Self::external_location(ext, entry.name_span)),
+                    enum_name => {
+                        let decl = ext.index.find_enum(enum_name)?;
+                        if token.text() == enum_name {
+                            return Self::external_location(ext, decl.name_span);
+                        }
+                        decl.variants
+                            .iter()
+                            .find(|(v, _)| v == name)
+                            .and_then(|(_, span)| Self::external_location(ext, *span))
+                    }
+                }
+            }
+            [alias, name] if workspace.resolve_import(alias).is_some() => {
+                if token.text() == alias
+                    && let Some(imp) = index.find_import(alias)
+                {
+                    return Some(Self::local_location(source, uri, imp.alias_span));
+                }
+                let ext = workspace.resolve_import(alias)?;
+                if let Some(entry) = ext.index.find_exported_member(name) {
+                    return Self::external_location(ext, entry.name_span);
+                }
+                if let Some(decl) = ext.index.find_enum(name) {
+                    return Self::external_location(ext, decl.name_span);
+                }
+                None
+            }
+            [enum_name, variant_name] => {
+                let decl = index.find_enum(enum_name)?;
+                if token.text() == enum_name {
+                    return Some(Self::local_location(source, uri, decl.name_span));
+                }
+                decl.variants
+                    .iter()
+                    .find(|(v, _)| v == variant_name)
+                    .map(|(_, span)| Self::local_location(source, uri, *span))
+            }
+            _ => None,
+        }
+    }
+
+    fn hover_qualified_parts(
+        parts: &[String],
+        index: &DocumentIndex,
+        workspace: &WorkspaceContext,
+    ) -> Option<String> {
         match parts {
             [prefix, name] if prefix == "styles" => {
                 index.find_style(name).map(|entry| entry.documentation.clone())
             }
-            [prefix, name] if prefix == "numbering" => {
-                index.find_numbering(name).map(|entry| entry.documentation.clone())
-            }
-            [prefix, name] if prefix == "params" => {
-                index.find_param(name).map(|entry| entry.documentation.clone())
-            }
+            [prefix, name] if prefix == "numbering" => index
+                .find_numbering(name)
+                .map(|entry| entry.documentation.clone()),
+            [prefix, name] if prefix == "presets" => index
+                .find_preset(name)
+                .map(|entry| entry.documentation.clone()),
+            [prefix, name] if prefix == "data_stores" => index
+                .find_data_store(name)
+                .map(|entry| entry.documentation.clone()),
+            [prefix, name] if prefix == "params" => index
+                .find_param(name)
+                .map(|entry| entry.documentation.clone())
+                .or_else(|| {
+                    workspace
+                        .inherited_parent
+                        .as_deref()
+                        .and_then(|parent| {
+                            parent.index.find_param(name).map(|entry| {
+                                format!(
+                                    "{}\n\n*Defined in `{}`*",
+                                    entry.documentation, parent.relative_path
+                                )
+                            })
+                        })
+                }),
             [w, s, name] if w == "word" && s == "styles" => {
                 if let Some(entry) = index.find_builtin_style(name) {
                     return Some(entry.documentation.clone());
@@ -310,6 +559,15 @@ impl NavigationEngine {
                         | "heading7"
                         | "heading8"
                         | "heading9"
+                        | "toc1"
+                        | "toc2"
+                        | "toc3"
+                        | "toc4"
+                        | "toc5"
+                        | "toc6"
+                        | "toc7"
+                        | "toc8"
+                        | "toc9"
                 )
                 .then(|| {
                     format!(
@@ -317,14 +575,128 @@ impl NavigationEngine {
                     )
                 })
             }
+            [alias, ns, name] if workspace.resolve_import(alias).is_some() => {
+                let ext = workspace.resolve_import(alias)?;
+                let doc = match ns.as_str() {
+                    "styles" => ext.index.find_style(name).map(|e| e.documentation.clone()),
+                    "numbering" => ext
+                        .index
+                        .find_numbering(name)
+                        .map(|e| e.documentation.clone()),
+                    "data_stores" => ext
+                        .index
+                        .find_data_store(name)
+                        .map(|e| e.documentation.clone()),
+                    "presets" => ext.index.find_preset(name).map(|e| e.documentation.clone()),
+                    enum_name => ext.index.find_enum(enum_name).and_then(|decl| {
+                        decl.variants
+                            .iter()
+                            .find(|(v, _)| v == name)
+                            .map(|_| {
+                                format!(
+                                    "```word-dsl\n{alias}.{enum_name}.{name}\n```\nEnum variant of `{enum_name}`."
+                                )
+                            })
+                    }),
+                }?;
+                Some(format!("{doc}\n\n*Imported from `{}`*", ext.relative_path))
+            }
+            [alias, name] if workspace.resolve_import(alias).is_some() => {
+                let ext = workspace.resolve_import(alias)?;
+                if let Some(entry) = ext.index.find_exported_member(name) {
+                    return Some(format!(
+                        "{}\n\n*Imported from `{}`*",
+                        entry.documentation, ext.relative_path
+                    ));
+                }
+                if let Some(decl) = ext.index.find_enum(name) {
+                    let variants: Vec<&str> =
+                        decl.variants.iter().map(|(v, _)| v.as_str()).collect();
+                    return Some(format!(
+                        "```word-dsl\nenum {} {{ {} }}\n```\n\n*Imported from `{}`*",
+                        decl.name,
+                        variants.join(", "),
+                        ext.relative_path
+                    ));
+                }
+                None
+            }
             [enum_name, variant_name] => index.find_enum(enum_name).and_then(|decl| {
                 decl.variants
                     .iter()
                     .find(|(v, _)| v == variant_name)
-                    .map(|_| format!("```word-dsl\n{enum_name}.{variant_name}\n```\nEnum variant of `{enum_name}`."))
+                    .map(|_| {
+                        format!(
+                            "```word-dsl\n{enum_name}.{variant_name}\n```\nEnum variant of `{enum_name}`."
+                        )
+                    })
             }),
             _ => None,
         }
+    }
+
+    fn module_summary(ext: &ExternalModule) -> String {
+        format!(
+            "**Module `{}`**\n\n- Styles: {}\n- Presets: {}\n- Components: {}\n- Functions: {}\n- Numberings: {}",
+            ext.relative_path,
+            ext.index.styles.len(),
+            ext.index.presets.len(),
+            ext.index.components.len(),
+            ext.index.functions.len(),
+            ext.index.numberings.len(),
+        )
+    }
+
+    fn local_location(source: &SourceFile, uri: &Uri, span: SourceSpan) -> Location {
+        Location {
+            uri: uri.clone(),
+            range: SourcePositions::range(source, span),
+        }
+    }
+
+    fn external_location(ext: &ExternalModule, span: SourceSpan) -> Option<Location> {
+        let source = SourceFile::new(&ext.source)?;
+        Some(Location {
+            uri: ext.uri.clone(),
+            range: SourcePositions::range(&source, span),
+        })
+    }
+
+    fn is_module_path_string(token: &SyntaxToken) -> bool {
+        let Some(parent) = token.parent() else {
+            return false;
+        };
+        parent.ancestors().any(|ancestor| {
+            matches!(
+                ancestor.kind(),
+                SyntaxKind::Import | SyntaxKind::IncludeDirective
+            )
+        })
+    }
+
+    fn is_bib_path_string(token: &SyntaxToken) -> bool {
+        let Some(parent) = token.parent() else {
+            return false;
+        };
+        parent
+            .ancestors()
+            .any(|ancestor| ancestor.kind() == SyntaxKind::Bibliography)
+    }
+
+    fn is_cite_key_string(token: &SyntaxToken) -> bool {
+        let Some(parent) = token.parent() else {
+            return false;
+        };
+        let mut inside_positional = false;
+        for ancestor in parent.ancestors() {
+            if ancestor.kind() == SyntaxKind::PositionalArgument {
+                inside_positional = true;
+            }
+            if ancestor.kind() == SyntaxKind::Cite {
+                return inside_positional;
+            }
+        }
+        false
     }
 
     fn qualified_name_parts(token: &SyntaxToken) -> Option<Vec<String>> {
@@ -363,7 +735,16 @@ impl NavigationEngine {
         let doc = match parent.kind() {
             SyntaxKind::Document => "**`@document`** — Explicit document root container.",
             SyntaxKind::Section => {
-                "**`@section`** — Page-setup section (`page`, `columns`, `line_numbering`, `break_type`, `page_numbering`, `doc_grid`)."
+                "**`@section`** — Page-setup section (`page`, `columns`, `line_numbering`, `break_type`, `page_numbering`, `doc_grid`, `different_first_page`, `prose_style`)."
+            }
+            SyntaxKind::ProseScope => {
+                "**`@prose`** — Lexical paragraph style scope for bare Markdown prose paragraphs (`@prose(styles.body_cn) { ... }`, `@prose(style: styles.quote) { ... }`, or `@prose(.none) { ... }`)."
+            }
+            SyntaxKind::IncludeDirective => {
+                "**`@include`** — Splices an external Word DSL chapter or partial file (`@include(\"chapters/ch1.wdsl\")` or `@include \"chapters/ch1.wdsl\"`)."
+            }
+            SyntaxKind::ChildrenDirective => {
+                "**`@children`** — Expands the caller's `{ ... }` children blocks inside a `blocks` component."
             }
             SyntaxKind::Header => {
                 "**`@header`** — Section header region (`kind: .default | .first | .even`; empty `{}` clears inheritance)."
@@ -384,7 +765,7 @@ impl NavigationEngine {
                 "**`@item`** — Explicit list item (`@item[...]` or multi-block `@item { ... }`)."
             }
             SyntaxKind::Table => {
-                "**`@table`** — Word table (`columns`, `layout`, `borders`, `cell_padding`)."
+                "**`@table`** — Word table (`style`, `columns`, `layout`, `width`, `alignment`, `borders`, `cell_margins`, `shading`)."
             }
             SyntaxKind::TableHeader => "**`@thead`** — Repeating table header row.",
             SyntaxKind::TableRow => "**`@row`** — Table row (`cant_split`, `height`).",
@@ -397,8 +778,26 @@ impl NavigationEngine {
             SyntaxKind::Textbox => {
                 "**`@textbox`** — Positioned Word textbox (`width`, `height`, `x`, `y`, `wrap`, `text_direction`, `vertical_alignment`, `fill`, `border`, ...)."
             }
+            SyntaxKind::MathBlock => {
+                "**`@math` / `$$...$$`** — Native OMML display equation block (`number`, `label`, `alignment`, `style`, `spacing`, `size`, `color`, `expr`)."
+            }
+            SyntaxKind::CodeBlock => {
+                "**`@code`** — Compile-time syntax-highlighted code block emitting native Word runs (`lang`, `line_numbers`, `start_line`, `theme: .light | .mono | .dark`, `title`, `highlight_lines`, `font`, `size`, `tab_width`, `source`)."
+            }
+            SyntaxKind::InlineMath => {
+                "**`@math[...]` / `$...$`** — Native OMML inline equation (`display`, `size`, `color`, `expr`)."
+            }
             SyntaxKind::Toc => {
-                "**`@word.toc`** — Word Table of Contents field (`levels`, `hyperlinks`, `placeholder`)."
+                "**`@word.toc` / `@word.tof` / `@word.tot` / `@word.list_of`** — Table of Contents, Table of Figures, Table of Tables, or custom SEQ caption directory."
+            }
+            SyntaxKind::Caption => {
+                "**`@caption`** — Auto-numbered figure, table, equation, or custom sequence caption backed by native Word `SEQ` fields (`@caption(.figure, label: \"fig_1\")[Title]`)."
+            }
+            SyntaxKind::BibliographyBlock => {
+                "**`@bibliography`** — Renders the formatted bibliography list (`style: .gb_t_7714 | .ieee | .apa | .mla | .chicago`, `sort`, `entry_style`, `hanging_indent`, `include_uncited`)."
+            }
+            SyntaxKind::Cite => {
+                "**`@cite`** — Inline citation reference (`@cite(\"key1\", \"key2\", mode: .superscript | .inline | .narrative, locator: \"...\")`) with auto-numbering, range compression (`[1-3]`), and clickable bibliography links."
             }
             SyntaxKind::BreakBlock => {
                 "**`@page_break` / `@column_break`** — Explicit page or column break block."
@@ -428,7 +827,7 @@ impl NavigationEngine {
                 "**`@sdt.*`** — OOXML Structured Document Tag (content control)."
             }
             SyntaxKind::FieldInterpolation | SyntaxKind::FieldCall => {
-                "**`@word.*`** — Word dynamic field (`page`, `pages`, `toc`, `ref`, `page_ref`, `style_ref`)."
+                "**`@word.*`** — Word dynamic field (`page`, `pages`, `toc`, `tof`, `tot`, `list_of`, `seq`, `ref`, `page_ref`, `style_ref`)."
             }
             _ => return None,
         };
@@ -437,15 +836,24 @@ impl NavigationEngine {
 
     fn builtin_keyword_doc(ident: &str) -> Option<&'static str> {
         match ident {
+            "import" => Some(
+                "**`import`** — Imports styles, presets, components, functions, bindings, and document-level baseline settings under an alias (`import \"templates/thesis.wdsl\" as heu`).",
+            ),
+            "preset" => Some(
+                "**`preset`** — Reusable `page` or `doc_grid` section preset (`preset thesis_page: page { ... }`).",
+            ),
+            "bibliography" => Some(
+                "**`bibliography`** — Declares `.bib` / CSL-JSON bibliography files and default citation options (`bibliography \"refs.bib\"` or `bibliography { sources: [...], style: .gb_t_7714 }`).",
+            ),
             "metadata" => Some(
                 "**`metadata`** — Document package core properties (`title`, `author`, `language`, ...).",
             ),
             "settings" => Some(
-                "**`settings`** — Document typography, East Asian layout, default tab stop, and default language settings (`punctuation_compression`, `punctuation_kerning`, `east_asia_layout`, `default_tab_stop`, `latin_language`, `east_asia_language`).",
+                "**`settings`** — Document typography, East Asian layout, default tab stop, default language, and OMML math settings (`punctuation_compression`, `punctuation_kerning`, `east_asia_layout`, `default_tab_stop`, `latin_language`, `east_asia_language`, `math`).",
             ),
             "theme" => Some("**`theme`** — Global document color and font theme."),
             "style" => Some(
-                "**`style`** — Reusable or built-in style (`style name: paragraph { ... }` / `style word.styles.normal: paragraph { ... }`).",
+                "**`style`** — Reusable or built-in style (`style name: paragraph | character | table { ... }` / `style word.styles.normal: paragraph { ... }`).",
             ),
             "numbering" => Some(
                 "**`numbering`** — Reusable multilevel numbering definition (`levels`, `apply_to_headings`).",

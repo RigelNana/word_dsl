@@ -64,6 +64,10 @@ impl HeaderFooterRegion {
         }
     }
 
+    pub(crate) fn blocks_mut(&mut self) -> &mut Vec<Block> {
+        &mut self.blocks
+    }
+
     pub(crate) fn into_parts(self) -> (HeaderFooterKind, HeaderFooterSlot, Vec<Block>, SourceSpan) {
         (self.kind, self.slot, self.blocks, self.origin)
     }

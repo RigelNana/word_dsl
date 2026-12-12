@@ -1,4 +1,4 @@
-use super::{Text, Twips};
+use super::{Text, Twips, WordMathSettings};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum WordPunctuationCompression {
@@ -16,6 +16,7 @@ pub(crate) struct WordSettingsParts {
     pub(crate) default_tab_stop: Option<Twips>,
     pub(crate) latin_language: Option<Text>,
     pub(crate) east_asia_language: Option<Text>,
+    pub(crate) math: Option<WordMathSettings>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -28,6 +29,7 @@ pub(crate) struct WordSettings {
     default_tab_stop: Option<Twips>,
     latin_language: Option<Text>,
     east_asia_language: Option<Text>,
+    math: Option<WordMathSettings>,
 }
 
 impl WordSettings {
@@ -41,6 +43,7 @@ impl WordSettings {
             default_tab_stop: parts.default_tab_stop,
             latin_language: parts.latin_language,
             east_asia_language: parts.east_asia_language,
+            math: parts.math,
         }
     }
 
@@ -74,5 +77,9 @@ impl WordSettings {
 
     pub(crate) const fn east_asia_language(&self) -> Option<&Text> {
         self.east_asia_language.as_ref()
+    }
+
+    pub(crate) const fn math(&self) -> Option<&WordMathSettings> {
+        self.math.as_ref()
     }
 }

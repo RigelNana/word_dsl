@@ -1,7 +1,9 @@
 use super::{
-    Bookmark, BookmarkName, CharacterStyleId, CharacterStyleProperties, CommentRange,
-    ImageSizeSpec, InlineContentControl, InlineFieldIntent, NoteReference, RevisionRange,
+    Bookmark, BookmarkName, CharacterStyleId, CharacterStyleProperties, CiteInline, CommentRange,
+    FontSize, ImageSizeSpec, InlineContentControl, InlineFieldIntent, NoteReference, RevisionRange,
+    RgbColor,
 };
+use crate::math::MathExpr;
 use crate::source::{SourceSpan, TextProvenance};
 
 pub(crate) struct InlineSequence {
@@ -27,6 +29,11 @@ impl InlineSequence {
     pub(crate) fn into_items(self) -> Vec<Inline> {
         self.items
     }
+
+    pub(crate) fn items_mut(&mut self) -> &mut Vec<Inline> {
+        &mut self.items
+    }
+
     pub(crate) const fn is_empty(&self) -> bool {
         self.items.is_empty()
     }
@@ -91,6 +98,52 @@ pub(crate) enum Inline {
     Symbol(InlineSymbol),
     Link(Hyperlink),
     Image(InlineImage),
+    Math(InlineMath),
+    Cite(CiteInline),
+}
+
+pub(crate) struct InlineMath {
+    expression: MathExpr,
+    display: bool,
+    font_size: Option<FontSize>,
+    color: Option<RgbColor>,
+    origin: SourceSpan,
+}
+
+impl InlineMath {
+    pub(crate) const fn new(
+        expression: MathExpr,
+        display: bool,
+        font_size: Option<FontSize>,
+        color: Option<RgbColor>,
+        origin: SourceSpan,
+    ) -> Self {
+        Self {
+            expression,
+            display,
+            font_size,
+            color,
+            origin,
+        }
+    }
+
+    pub(crate) fn into_parts(
+        self,
+    ) -> (
+        MathExpr,
+        bool,
+        Option<FontSize>,
+        Option<RgbColor>,
+        SourceSpan,
+    ) {
+        (
+            self.expression,
+            self.display,
+            self.font_size,
+            self.color,
+            self.origin,
+        )
+    }
 }
 
 pub(crate) struct InlineSymbol {
@@ -191,6 +244,10 @@ impl Hyperlink {
             content,
             origin,
         }
+    }
+
+    pub(crate) fn content_mut(&mut self) -> &mut InlineSequence {
+        &mut self.content
     }
 
     pub(crate) fn into_parts(

@@ -159,6 +159,51 @@ impl<W: Write + Seek> Emitter<W> {
                 xml.write_event(Event::End(BytesEnd::new("w:style")))?;
             }
         }
+        for index in 0..9 {
+            let Some(properties) = styles.toc_style(index) else {
+                continue;
+            };
+            let level = index + 1;
+            let style_id = format!("TOC{level}");
+            let style_name = format!("toc {level}");
+
+            let mut style = BytesStart::new("w:style");
+            style.push_attribute(("w:type", "paragraph"));
+            style.push_attribute(("w:styleId", style_id.as_str()));
+            xml.write_event(Event::Start(style))?;
+            Self::write_empty_value(&mut xml, "w:name", style_name.as_str())?;
+            Self::write_empty_value(&mut xml, "w:basedOn", "Normal")?;
+            Self::write_empty_value(&mut xml, "w:next", "Normal")?;
+            Self::write_empty_value(&mut xml, "w:uiPriority", "39")?;
+            xml.write_event(Event::Empty(BytesStart::new("w:unhideWhenUsed")))?;
+            xml.write_event(Event::Empty(BytesStart::new("w:qFormat")))?;
+
+            let format = properties.paragraph();
+            if !format.is_empty() {
+                xml.write_event(Event::Start(BytesStart::new("w:pPr")))?;
+                if let Some(keep) = format.keeps_with_next() {
+                    Self::write_on_off(&mut xml, "w:keepNext", keep)?;
+                }
+                if let Some(keep) = format.keeps_together() {
+                    Self::write_on_off(&mut xml, "w:keepLines", keep)?;
+                }
+                if let Some(value) = format.page_break_before() {
+                    Self::write_on_off(&mut xml, "w:pageBreakBefore", value)?;
+                }
+                if let Some(value) = format.widow_control() {
+                    Self::write_on_off(&mut xml, "w:widowControl", value)?;
+                }
+                Self::write_paragraph_format_properties(&mut xml, format, format.outline_level())?;
+                xml.write_event(Event::End(BytesEnd::new("w:pPr")))?;
+            }
+            Self::write_style_run_properties(
+                &mut xml,
+                properties.font(),
+                properties.color(),
+                None,
+            )?;
+            xml.write_event(Event::End(BytesEnd::new("w:style")))?;
+        }
         for style in styles.paragraph_styles() {
             Self::write_custom_paragraph_style(&mut xml, style)?;
         }

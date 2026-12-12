@@ -1,6 +1,6 @@
 use super::*;
 
-impl SurfaceDesugar {
+impl SurfaceDesugar<'_> {
     pub(super) fn split_absolute_length(raw: &str) -> Option<(&str, LengthUnit)> {
         if let Some(number) = raw.strip_suffix("pt") {
             Some((number, LengthUnit::Points))

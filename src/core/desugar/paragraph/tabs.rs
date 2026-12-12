@@ -1,6 +1,6 @@
 use super::*;
 
-impl SurfaceDesugar {
+impl SurfaceDesugar<'_> {
     pub(crate) fn lower_paragraph_tabs(
         expression: syntax::Expression,
         reporter: DiagnosticReporter,

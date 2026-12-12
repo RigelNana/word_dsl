@@ -1,7 +1,7 @@
 use super::font::{FontDiagnosticTarget, FontPropertyAccumulator};
 use super::*;
 
-impl SurfaceDesugar {
+impl SurfaceDesugar<'_> {
     pub(super) fn decode_string_literal(
         raw: &str,
         origin: SourceSpan,
@@ -151,7 +151,7 @@ impl SurfaceDesugar {
         if diagnostics.is_empty() {
             Ok(Paragraph::new(
                 content,
-                None,
+                content_controls.active_prose_style(),
                 ParagraphFormat::default(),
                 paragraph.origin(),
                 ParagraphSyntaxOrigin::Prose {
@@ -205,7 +205,7 @@ impl SurfaceDesugar {
                         let previous = content_controls.replace_instance(instance);
                         let lowered = Self::lower_inline_sequence(
                             sequence,
-                            style_names,
+                            style_names.with_instance(instance),
                             content_controls,
                             notes,
                             bookmarks,
@@ -536,6 +536,16 @@ impl SurfaceDesugar {
                     Ok(image) => content.push(Inline::Image(image)),
                     Err(mut image_diagnostics) => diagnostics.append(&mut image_diagnostics),
                 },
+                syntax::Inline::Math(math) => {
+                    match Self::lower_inline_math(math, content_controls) {
+                        Ok(math) => content.push(Inline::Math(math)),
+                        Err(mut math_diagnostics) => diagnostics.append(&mut math_diagnostics),
+                    }
+                }
+                syntax::Inline::Cite(cite) => match Self::lower_cite(cite, content_controls) {
+                    Ok(cite) => content.push(Inline::Cite(cite)),
+                    Err(mut cite_diagnostics) => diagnostics.append(&mut cite_diagnostics),
+                },
             }
         }
         if diagnostics.is_empty() {
@@ -689,38 +699,25 @@ impl SurfaceDesugar {
         style_names: StyleNames<'_>,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Option<CharacterStyleId> {
+        let origin = value.origin();
         let Some(reference) = Self::qualified_name(&value) else {
             diagnostics.push(Diagnostic::invalid_span_argument(
                 "style",
                 "a typed character style reference such as `styles.code`",
-                value.origin(),
+                origin,
             ));
             return None;
         };
-        let Some(style_name) = reference.strip_prefix("styles.") else {
-            diagnostics.push(Diagnostic::invalid_span_argument(
-                "style",
-                "a typed character style reference such as `styles.code`",
-                value.origin(),
-            ));
-            return None;
-        };
-        if let Some(id) = style_names.characters.get(style_name) {
-            Some(*id)
-        } else if style_names.paragraphs.contains_key(style_name) {
-            diagnostics.push(Diagnostic::wrong_style_kind(
-                style_name,
-                "paragraph",
-                "character",
-                value.origin(),
-            ));
-            None
-        } else {
-            diagnostics.push(Diagnostic::unknown_character_style(
-                style_name,
-                value.origin(),
-            ));
-            None
+        match style_names.resolve_character_style(&reference, origin, diagnostics) {
+            Ok(id) => id,
+            Err(()) => {
+                diagnostics.push(Diagnostic::invalid_span_argument(
+                    "style",
+                    "a typed character style reference such as `styles.code`",
+                    origin,
+                ));
+                None
+            }
         }
     }
 
@@ -907,7 +904,8 @@ impl SurfaceDesugar {
                 | syntax::Inline::Value(_)
                 | syntax::Inline::Break(_)
                 | syntax::Inline::Tab(_)
-                | syntax::Inline::Symbol(_) => {}
+                | syntax::Inline::Symbol(_)
+                | syntax::Inline::Math(_) => {}
                 syntax::Inline::Strong(span)
                 | syntax::Inline::Emphasis(span)
                 | syntax::Inline::Underline(span)
@@ -946,6 +944,9 @@ impl SurfaceDesugar {
                 ),
                 syntax::Inline::Image(image) => diagnostics.push(
                     Diagnostic::unsupported_revision_content("images", image.origin()),
+                ),
+                syntax::Inline::Cite(cite) => diagnostics.push(
+                    Diagnostic::unsupported_revision_content("citations", cite.origin()),
                 ),
             }
         }
@@ -1229,6 +1230,7 @@ impl SurfaceDesugar {
 
         let diagnostics_before_body = diagnostics.len();
         let previous_nesting = content_controls.replace_list_nesting(None);
+        let previous_prose = content_controls.replace_prose_style(None);
         let blocks = Self::lower_blocks(
             comment.blocks(),
             style_names,
@@ -1237,6 +1239,7 @@ impl SurfaceDesugar {
             ContentStory::CommentBody,
             &mut diagnostics,
         );
+        content_controls.replace_prose_style(previous_prose);
         content_controls.replace_list_nesting(previous_nesting);
         if blocks.is_empty() && diagnostics.len() == diagnostics_before_body {
             diagnostics.push(Diagnostic::empty_comment_body(origin));
@@ -1314,6 +1317,7 @@ impl SurfaceDesugar {
         }
 
         let previous_nesting = content_controls.replace_list_nesting(None);
+        let previous_prose = content_controls.replace_prose_style(None);
         let blocks = Self::lower_blocks(
             note.blocks(),
             style_names,
@@ -1322,6 +1326,7 @@ impl SurfaceDesugar {
             ContentStory::Note,
             &mut diagnostics,
         );
+        content_controls.replace_prose_style(previous_prose);
         content_controls.replace_list_nesting(previous_nesting);
         if blocks.is_empty() {
             diagnostics.push(Diagnostic::empty_note(origin));
@@ -1391,6 +1396,9 @@ impl SurfaceDesugar {
             "word.style_ref" => {
                 return Self::lower_style_ref_field(&call, style_names, origin);
             }
+            "word.seq" => {
+                return Self::lower_seq_field(&call, origin);
+            }
             "word.ref" => false,
             "word.page_ref" => true,
             _ => {
@@ -1400,30 +1408,16 @@ impl SurfaceDesugar {
 
         let mut name = None;
         let mut name_seen = false;
+        let mut mode = ReferenceMode::Text;
+        let mut mode_seen = false;
+        let mut suppress_non_delimiters = false;
+        let mut suppress_seen = false;
+        let mut suppress_span = origin;
+        let mut hyperlink = true;
+        let mut hyperlink_seen = false;
         let mut diagnostics = Vec::new();
         for argument in call.call_arguments() {
             let argument_origin = argument.origin();
-            let span = if let Some(name_token) = argument.name() {
-                let argument_name = name_token.text();
-                if argument_name != "name" {
-                    diagnostics.push(Diagnostic::unsupported_field_argument(
-                        &call_name,
-                        argument_name,
-                        SourceSpan::from_range(name_token.text_range()),
-                    ));
-                    continue;
-                }
-                SourceSpan::from_range(name_token.text_range())
-            } else {
-                argument_origin
-            };
-            if name_seen {
-                diagnostics.push(Diagnostic::duplicate_field_argument(
-                    &call_name, "name", span,
-                ));
-                continue;
-            }
-            name_seen = true;
             let Some(value) = argument.value() else {
                 diagnostics.push(Diagnostic::internal_invariant(
                     "parsed field argument has no value",
@@ -1431,34 +1425,139 @@ impl SurfaceDesugar {
                 ));
                 continue;
             };
-            let Some(token) = value.scalar_token().filter(|token| {
-                !value.is_negative() && token.kind() == syntax::SyntaxKind::StringLiteral
-            }) else {
-                diagnostics.push(Diagnostic::invalid_field_argument(
-                    &call_name,
-                    "name",
-                    "a non-empty string",
-                    value.origin(),
-                ));
-                continue;
-            };
-            let name_origin = SourceSpan::from_range(token.text_range());
-            match Self::decode_string_literal(token.text(), name_origin) {
-                Ok((value, _)) if !value.is_empty() => {
-                    name = Some(BookmarkName::new(value, name_origin));
+            if let Some(name_token) = argument.name() {
+                let argument_name = name_token.text();
+                let arg_span = SourceSpan::from_range(name_token.text_range());
+                match argument_name {
+                    "name" => {
+                        if name_seen {
+                            diagnostics.push(Diagnostic::duplicate_field_argument(
+                                &call_name, "name", arg_span,
+                            ));
+                            continue;
+                        }
+                        name_seen = true;
+                        Self::lower_bookmark_ref_name(
+                            &call_name,
+                            value,
+                            &mut name,
+                            &mut diagnostics,
+                        );
+                    }
+                    "mode" if !reference_kind => {
+                        if mode_seen {
+                            diagnostics.push(Diagnostic::duplicate_field_argument(
+                                &call_name, "mode", arg_span,
+                            ));
+                            continue;
+                        }
+                        mode_seen = true;
+                        let parsed = Self::dot_variant_text(&value)
+                            .and_then(|v| ReferenceMode::from_variant(&v));
+                        if let Some(m) = parsed {
+                            mode = m;
+                        } else {
+                            diagnostics.push(Diagnostic::invalid_field_argument(
+                                &call_name,
+                                "mode",
+                                "`.text`, `.number`, `.number_no_context`, or `.number_full`",
+                                value.origin(),
+                            ));
+                        }
+                    }
+                    "suppress_non_delimiters" if !reference_kind => {
+                        if suppress_seen {
+                            diagnostics.push(Diagnostic::duplicate_field_argument(
+                                &call_name,
+                                "suppress_non_delimiters",
+                                arg_span,
+                            ));
+                            continue;
+                        }
+                        suppress_seen = true;
+                        suppress_span = value.origin();
+                        let parsed = (!value.is_negative())
+                            .then(|| value.scalar_token())
+                            .flatten()
+                            .as_ref()
+                            .and_then(|t| match t.text() {
+                                "true" => Some(true),
+                                "false" => Some(false),
+                                _ => None,
+                            });
+                        if let Some(flag) = parsed {
+                            suppress_non_delimiters = flag;
+                        } else {
+                            diagnostics.push(Diagnostic::invalid_field_argument(
+                                &call_name,
+                                "suppress_non_delimiters",
+                                "`true` or `false`",
+                                value.origin(),
+                            ));
+                        }
+                    }
+                    "hyperlink" if !reference_kind => {
+                        if hyperlink_seen {
+                            diagnostics.push(Diagnostic::duplicate_field_argument(
+                                &call_name,
+                                "hyperlink",
+                                arg_span,
+                            ));
+                            continue;
+                        }
+                        hyperlink_seen = true;
+                        let parsed = (!value.is_negative())
+                            .then(|| value.scalar_token())
+                            .flatten()
+                            .as_ref()
+                            .and_then(|t| match t.text() {
+                                "true" => Some(true),
+                                "false" => Some(false),
+                                _ => None,
+                            });
+                        if let Some(flag) = parsed {
+                            hyperlink = flag;
+                        } else {
+                            diagnostics.push(Diagnostic::invalid_field_argument(
+                                &call_name,
+                                "hyperlink",
+                                "`true` or `false`",
+                                value.origin(),
+                            ));
+                        }
+                    }
+                    _ => {
+                        diagnostics.push(Diagnostic::unsupported_field_argument(
+                            &call_name,
+                            argument_name,
+                            arg_span,
+                        ));
+                    }
                 }
-                Ok(_) => diagnostics.push(Diagnostic::invalid_field_argument(
-                    &call_name,
-                    "name",
-                    "a non-empty string",
-                    value.origin(),
-                )),
-                Err(diagnostic) => diagnostics.push(diagnostic),
+            } else {
+                if name_seen {
+                    diagnostics.push(Diagnostic::duplicate_field_argument(
+                        &call_name,
+                        "name",
+                        argument_origin,
+                    ));
+                    continue;
+                }
+                name_seen = true;
+                Self::lower_bookmark_ref_name(&call_name, value, &mut name, &mut diagnostics);
             }
         }
         if !name_seen {
             diagnostics.push(Diagnostic::missing_field_argument(
                 &call_name, "name", origin,
+            ));
+        }
+        if suppress_non_delimiters && mode == ReferenceMode::Text {
+            diagnostics.push(Diagnostic::invalid_field_argument(
+                &call_name,
+                "suppress_non_delimiters",
+                "`suppress_non_delimiters: true` requires `mode: .number`, `.number_no_context`, or `.number_full`",
+                suppress_span,
             ));
         }
         let Some(name) = name else {
@@ -1470,9 +1569,47 @@ impl SurfaceDesugar {
         let kind = if reference_kind {
             InlineFieldKind::PageReference(name)
         } else {
-            InlineFieldKind::Reference(name)
+            InlineFieldKind::Reference {
+                target: name,
+                mode,
+                suppress_non_delimiters,
+                hyperlink,
+                cached_result: None,
+            }
         };
         Ok(InlineFieldIntent::new(kind, origin))
+    }
+
+    fn lower_bookmark_ref_name(
+        call_name: &str,
+        value: syntax::Expression,
+        name: &mut Option<BookmarkName>,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) {
+        let Some(token) = value.scalar_token().filter(|token| {
+            !value.is_negative() && token.kind() == syntax::SyntaxKind::StringLiteral
+        }) else {
+            diagnostics.push(Diagnostic::invalid_field_argument(
+                call_name,
+                "name",
+                "a non-empty string",
+                value.origin(),
+            ));
+            return;
+        };
+        let name_origin = SourceSpan::from_range(token.text_range());
+        match Self::decode_string_literal(token.text(), name_origin) {
+            Ok((value, _)) if !value.is_empty() => {
+                *name = Some(BookmarkName::new(value, name_origin));
+            }
+            Ok(_) => diagnostics.push(Diagnostic::invalid_field_argument(
+                call_name,
+                "name",
+                "a non-empty string",
+                value.origin(),
+            )),
+            Err(diagnostic) => diagnostics.push(diagnostic),
+        }
     }
 
     fn lower_style_ref_field(
@@ -1603,28 +1740,18 @@ impl SurfaceDesugar {
             diagnostics.push(Diagnostic::unknown_style(&reference, value.origin()));
             return None;
         }
-        let Some(style_name) = reference.strip_prefix("styles.") else {
-            diagnostics.push(Diagnostic::invalid_field_argument(
-                "word.style_ref",
-                "style",
-                EXPECTED,
-                value.origin(),
-            ));
-            return None;
-        };
-        if let Some(id) = style_names.paragraphs.get(style_name) {
-            Some(StyleRefTarget::Custom(*id))
-        } else if style_names.characters.contains_key(style_name) {
-            diagnostics.push(Diagnostic::wrong_style_kind(
-                style_name,
-                "character",
-                "paragraph",
-                value.origin(),
-            ));
-            None
-        } else {
-            diagnostics.push(Diagnostic::unknown_style(style_name, value.origin()));
-            None
+        match style_names.resolve_paragraph_style(&reference, value.origin(), diagnostics) {
+            Ok(Some(id)) => Some(StyleRefTarget::Custom(id)),
+            Ok(None) => None,
+            Err(()) => {
+                diagnostics.push(Diagnostic::invalid_field_argument(
+                    "word.style_ref",
+                    "style",
+                    EXPECTED,
+                    value.origin(),
+                ));
+                None
+            }
         }
     }
 
@@ -2212,7 +2339,11 @@ impl SurfaceDesugar {
                 | syntax::Inline::Break(_)
                 | syntax::Inline::Tab(_)
                 | syntax::Inline::Symbol(_)
-                | syntax::Inline::Image(_) => {}
+                | syntax::Inline::Image(_)
+                | syntax::Inline::Math(_) => {}
+                syntax::Inline::Cite(cite) => {
+                    diagnostics.push(Diagnostic::nested_link(cite.origin()));
+                }
             }
         }
     }

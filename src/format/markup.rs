@@ -121,6 +121,7 @@ impl FormatWriter {
             SyntaxKind::Header => self.format_header_footer(node, "@header", indent),
             SyntaxKind::Footer => self.format_header_footer(node, "@footer", indent),
             SyntaxKind::Paragraph => self.format_paragraph(node, indent),
+            SyntaxKind::ProseScope => self.format_prose_scope(node, indent),
             SyntaxKind::ProseParagraph => self.format_prose_paragraph(node, indent),
             SyntaxKind::Heading => self.format_heading(node, indent),
             SyntaxKind::List => self.format_list(node, indent, 0),
@@ -131,13 +132,22 @@ impl FormatWriter {
             SyntaxKind::TableCell => self.format_table_cell(node, indent),
             SyntaxKind::Image => self.format_image(node, indent),
             SyntaxKind::Textbox => self.format_textbox(node, indent),
+            SyntaxKind::MathBlock => self.format_math_block(node, indent),
+            SyntaxKind::CodeBlock => self.format_code_block(node, indent),
             SyntaxKind::Toc => self.format_toc(node, indent),
+            SyntaxKind::Caption => self.format_caption(node, indent),
+            SyntaxKind::BibliographyBlock => self.format_bibliography_block(node, indent),
             SyntaxKind::BreakBlock => self.format_break_block(node, indent),
             SyntaxKind::ContentControl => self.format_block_content_control(node, indent),
             SyntaxKind::IfBlock => self.format_if_block(node, indent),
             SyntaxKind::ForBlock => self.format_for_block(node, indent),
             SyntaxKind::MatchBlock => self.format_match_block(node, indent),
             SyntaxKind::BlockCall => self.format_block_call(node, indent),
+            SyntaxKind::IncludeDirective => self.format_include_directive(node, indent),
+            SyntaxKind::ChildrenDirective => {
+                self.push_indent(indent);
+                self.push("@children");
+            }
             _ => self.emit_verbatim_node(node),
         }
     }
@@ -345,6 +355,16 @@ impl FormatWriter {
         }
     }
 
+    fn format_prose_scope(&mut self, node: &SyntaxNode, indent: usize) {
+        self.push_indent(indent);
+        self.push("@prose");
+        if let Some(args) = Self::first_child_of_kind(node, SyntaxKind::ArgumentList) {
+            self.format_argument_list(&args, indent);
+        }
+        self.push(" ");
+        self.format_braced_markup_body(node, indent);
+    }
+
     fn format_textbox(&mut self, node: &SyntaxNode, indent: usize) {
         self.push_indent(indent);
         self.push("@textbox");
@@ -355,9 +375,70 @@ impl FormatWriter {
         self.format_braced_markup_body(node, indent);
     }
 
+    fn format_math_block(&mut self, node: &SyntaxNode, indent: usize) {
+        self.push_indent(indent);
+        if Self::first_token_of_kind(node, SyntaxKind::DoubleDollar).is_some() {
+            self.push("$$");
+            if let Some(content) = Self::first_token_of_kind(node, SyntaxKind::MathContent) {
+                self.push(content.text());
+            }
+            self.push("$$");
+            return;
+        }
+        self.push("@math");
+        if let Some(args) = Self::first_child_of_kind(node, SyntaxKind::ArgumentList) {
+            self.format_argument_list(&args, indent);
+        }
+        if Self::first_token_of_kind(node, SyntaxKind::LeftBrace).is_some() {
+            self.push(" {");
+            if let Some(content) = Self::first_token_of_kind(node, SyntaxKind::MathContent) {
+                self.push(content.text());
+            }
+            self.push("}");
+        }
+    }
+
+    fn format_code_block(&mut self, node: &SyntaxNode, indent: usize) {
+        self.push_indent(indent);
+        self.push("@code");
+        if let Some(args) = Self::first_child_of_kind(node, SyntaxKind::ArgumentList) {
+            self.format_argument_list(&args, indent);
+        }
+        if Self::first_token_of_kind(node, SyntaxKind::LeftBrace).is_some() {
+            self.push(" {");
+            if let Some(content) = Self::first_token_of_kind(node, SyntaxKind::CodeContent) {
+                self.push(content.text());
+            }
+            self.push("}");
+        }
+    }
+
     fn format_toc(&mut self, node: &SyntaxNode, indent: usize) {
         self.push_indent(indent);
-        self.push("@word.toc");
+        self.push("@word.");
+        let name = Self::nth_token_of_kind(node, SyntaxKind::Identifier, 1);
+        self.push(name.as_ref().map_or("toc", |token| token.text()));
+        if let Some(args) = Self::first_child_of_kind(node, SyntaxKind::ArgumentList) {
+            self.format_argument_list(&args, indent);
+        }
+    }
+
+    fn format_caption(&mut self, node: &SyntaxNode, indent: usize) {
+        self.push_indent(indent);
+        self.push("@caption");
+        if let Some(args) = Self::first_child_of_kind(node, SyntaxKind::ArgumentList) {
+            self.format_argument_list(&args, indent);
+        }
+        self.push("[");
+        if let Some(seq) = Self::first_child_of_kind(node, SyntaxKind::InlineSequence) {
+            self.push(&seq.text().to_string());
+        }
+        self.push("]");
+    }
+
+    fn format_bibliography_block(&mut self, node: &SyntaxNode, indent: usize) {
+        self.push_indent(indent);
+        self.push("@bibliography");
         if let Some(args) = Self::first_child_of_kind(node, SyntaxKind::ArgumentList) {
             self.format_argument_list(&args, indent);
         }
@@ -485,11 +566,26 @@ impl FormatWriter {
         self.push("}");
     }
 
+    fn format_include_directive(&mut self, node: &SyntaxNode, indent: usize) {
+        self.push_indent(indent);
+        self.push("@include");
+        if let Some(args) = Self::first_child_of_kind(node, SyntaxKind::ArgumentList) {
+            self.format_argument_list(&args, indent);
+        } else if let Some(path) = Self::first_token_of_kind(node, SyntaxKind::StringLiteral) {
+            self.push(" ");
+            self.push(path.text());
+        }
+    }
+
     fn format_block_call(&mut self, node: &SyntaxNode, indent: usize) {
         self.push_indent(indent);
         self.push("@");
         if let Some(call) = Self::first_child_of_kind(node, SyntaxKind::CallExpression) {
             self.format_call_expression(&call, indent);
+        }
+        if let Some(body) = Self::first_child_of_kind(node, SyntaxKind::BlockCallBody) {
+            self.push(" ");
+            self.format_braced_markup_body(&body, indent);
         }
     }
 }

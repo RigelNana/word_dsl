@@ -1,8 +1,13 @@
-use lsp_types::{Position, Range, SymbolKind};
+use std::path::PathBuf;
+
+use indexmap::IndexMap;
+use lsp_types::{Position, Range, SymbolKind, Uri};
 use rowan::NodeOrToken;
 
+use crate::bib::BibEntry;
+use crate::module::ModuleGraph;
 use crate::source::{SourceFile, SourceSpan, Utf16Position};
-use crate::syntax::{ComponentKind, Parse, SyntaxKind, SyntaxNode, SyntaxToken};
+use crate::syntax::{ComponentKind, IncludeDirective, Parse, SyntaxKind, SyntaxNode, SyntaxToken};
 
 pub(super) struct SourcePositions;
 
@@ -61,8 +66,131 @@ pub(super) struct SectionEntry {
     pub(super) span: SourceSpan,
 }
 
+#[derive(Clone, Debug)]
+pub(super) struct ImportEntry {
+    pub(super) alias: String,
+    pub(super) raw_path: String,
+    pub(super) full_span: SourceSpan,
+    pub(super) path_span: SourceSpan,
+    pub(super) alias_span: SourceSpan,
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct IncludeEntry {
+    pub(super) raw_path: String,
+    pub(super) full_span: SourceSpan,
+    pub(super) path_span: SourceSpan,
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct BibSourceEntry {
+    pub(super) raw_path: String,
+    pub(super) full_span: SourceSpan,
+    pub(super) path_span: SourceSpan,
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct IndexedBibFile {
+    pub(super) uri: Uri,
+    pub(super) relative_path: String,
+    pub(super) entry_count: usize,
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct IndexedBibEntry {
+    pub(super) entry: BibEntry,
+    pub(super) uri: Uri,
+    pub(super) source: String,
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct ExternalModule {
+    pub(super) uri: Uri,
+    pub(super) relative_path: String,
+    pub(super) source: String,
+    pub(super) index: DocumentIndex,
+}
+
+#[derive(Clone, Debug, Default)]
+pub(super) struct WorkspaceContext {
+    pub(super) imports: IndexMap<String, ExternalModule>,
+    pub(super) includes: Vec<ExternalModule>,
+    pub(super) inherited_parent: Option<Box<ExternalModule>>,
+    pub(super) bib_files: IndexMap<String, IndexedBibFile>,
+    pub(super) bib_entries: IndexMap<String, IndexedBibEntry>,
+    pub(super) base_dir: Option<PathBuf>,
+    pub(super) current_file_name: Option<String>,
+}
+
+impl WorkspaceContext {
+    pub(super) fn resolve_import(&self, alias: &str) -> Option<&ExternalModule> {
+        self.imports.get(alias)
+    }
+
+    pub(super) fn resolve_include_by_raw_path(
+        &self,
+        declaring_rel_path: &str,
+        raw_path: &str,
+    ) -> Option<&ExternalModule> {
+        let normalized = ModuleGraph::resolve_relative_path(declaring_rel_path, raw_path).ok()?;
+        self.includes
+            .iter()
+            .find(|module| module.relative_path == normalized)
+            .or_else(|| {
+                self.imports
+                    .values()
+                    .find(|module| module.relative_path == normalized)
+            })
+    }
+
+    pub(super) fn find_bookmark(&self, name: &str) -> Option<(&ExternalModule, &SymbolEntry)> {
+        for module in &self.includes {
+            if let Some(entry) = module.index.find_bookmark(name) {
+                return Some((module, entry));
+            }
+        }
+        if let Some(parent) = &self.inherited_parent
+            && let Some(entry) = parent.index.find_bookmark(name)
+        {
+            return Some((parent, entry));
+        }
+        None
+    }
+
+    pub(super) fn find_bib_entry(&self, key: &str) -> Option<&IndexedBibEntry> {
+        self.bib_entries.get(key)
+    }
+
+    pub(super) fn resolve_bib_file_by_raw_path(
+        &self,
+        declaring_rel_path: &str,
+        raw_path: &str,
+    ) -> Option<&IndexedBibFile> {
+        let normalized = ModuleGraph::resolve_relative_path(declaring_rel_path, raw_path).ok()?;
+        self.bib_files.get(&normalized)
+    }
+
+    pub(super) fn find_list_id(&self, name: &str) -> Option<(&ExternalModule, &SymbolEntry)> {
+        for module in &self.includes {
+            if let Some(entry) = module.index.find_list_id(name) {
+                return Some((module, entry));
+            }
+        }
+        if let Some(parent) = &self.inherited_parent
+            && let Some(entry) = parent.index.find_list_id(name)
+        {
+            return Some((parent, entry));
+        }
+        None
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub(super) struct DocumentIndex {
+    pub(super) imports: Vec<ImportEntry>,
+    pub(super) includes: Vec<IncludeEntry>,
+    pub(super) bib_sources: Vec<BibSourceEntry>,
+    pub(super) presets: Vec<SymbolEntry>,
     pub(super) params: Vec<SymbolEntry>,
     pub(super) enums: Vec<EnumEntry>,
     pub(super) lets: Vec<SymbolEntry>,
@@ -87,24 +215,15 @@ impl DocumentIndex {
     }
 
     pub(super) fn unquote_string(raw: &str) -> Option<String> {
-        let inner = raw.strip_prefix('"')?.strip_suffix('"')?;
-        let mut out = String::with_capacity(inner.len());
-        let mut chars = inner.chars();
-        while let Some(ch) = chars.next() {
-            if ch == '\\' {
-                match chars.next()? {
-                    'n' => out.push('\n'),
-                    'r' => out.push('\r'),
-                    't' => out.push('\t'),
-                    '"' => out.push('"'),
-                    '\\' => out.push('\\'),
-                    other => out.push(other),
-                }
-            } else {
-                out.push(ch);
-            }
-        }
-        Some(out)
+        ModuleGraph::unquote_string_literal(raw)
+    }
+
+    pub(super) fn find_import(&self, alias: &str) -> Option<&ImportEntry> {
+        self.imports.iter().find(|entry| entry.alias == alias)
+    }
+
+    pub(super) fn find_preset(&self, name: &str) -> Option<&SymbolEntry> {
+        self.presets.iter().find(|entry| entry.name == name)
     }
 
     pub(super) fn find_style(&self, name: &str) -> Option<&SymbolEntry> {
@@ -151,7 +270,98 @@ impl DocumentIndex {
             .find(|entry| entry.name == name)
     }
 
+    pub(super) fn find_exported_member(&self, name: &str) -> Option<&SymbolEntry> {
+        self.presets
+            .iter()
+            .chain(self.components.iter())
+            .chain(self.functions.iter())
+            .chain(self.lets.iter())
+            .chain(self.data_stores.iter())
+            .find(|entry| entry.name == name)
+    }
+
     fn collect_preamble(&mut self, parse: &Parse) {
+        for decl in parse.imports() {
+            if let (Some(path_token), Some(alias_token)) = (decl.path_token(), decl.alias_token())
+                && let Some(raw_path) = Self::unquote_string(path_token.text())
+            {
+                self.imports.push(ImportEntry {
+                    alias: alias_token.text().to_owned(),
+                    raw_path,
+                    full_span: decl.origin(),
+                    path_span: SourceSpan::from_range(path_token.text_range()),
+                    alias_span: SourceSpan::from_range(alias_token.text_range()),
+                });
+            }
+        }
+
+        for decl in parse.bibliographies() {
+            if let Some(path_token) = decl.path_token()
+                && let Some(raw_path) = Self::unquote_string(path_token.text())
+            {
+                self.bib_sources.push(BibSourceEntry {
+                    raw_path,
+                    full_span: decl.origin(),
+                    path_span: SourceSpan::from_range(path_token.text_range()),
+                });
+                continue;
+            }
+            for prop in decl.properties() {
+                let Some(name) = prop.name() else {
+                    continue;
+                };
+                let Some(value) = prop.value() else {
+                    continue;
+                };
+                if matches!(name.text(), "source" | "sources") {
+                    if let Some(token) = value
+                        .scalar_token()
+                        .filter(|t| t.kind() == SyntaxKind::StringLiteral)
+                        && let Some(raw_path) = Self::unquote_string(token.text())
+                    {
+                        self.bib_sources.push(BibSourceEntry {
+                            raw_path,
+                            full_span: decl.origin(),
+                            path_span: SourceSpan::from_range(token.text_range()),
+                        });
+                    } else if let Some(list) = value.list() {
+                        for item in list.items() {
+                            if let Some(token) = item
+                                .scalar_token()
+                                .filter(|t| t.kind() == SyntaxKind::StringLiteral)
+                                && let Some(raw_path) = Self::unquote_string(token.text())
+                            {
+                                self.bib_sources.push(BibSourceEntry {
+                                    raw_path,
+                                    full_span: decl.origin(),
+                                    path_span: SourceSpan::from_range(token.text_range()),
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        for decl in parse.presets() {
+            if let Some(name_token) = decl.name() {
+                let name = name_token.text().to_owned();
+                let kind = decl
+                    .kind_token()
+                    .map_or_else(|| "page".to_owned(), |tok| tok.text().to_owned());
+                let detail = format!("{kind} preset");
+                let documentation = format!("```word-dsl\npreset {name}: {kind}\n```");
+                self.presets.push(SymbolEntry {
+                    name,
+                    detail,
+                    documentation,
+                    full_span: decl.origin(),
+                    name_span: SourceSpan::from_range(name_token.text_range()),
+                    symbol_kind: SymbolKind::OBJECT,
+                });
+            }
+        }
+
         for params in parse.params() {
             for prop in params.properties() {
                 if let Some(name_token) = prop.name() {
@@ -357,12 +567,71 @@ impl DocumentIndex {
         let mut section_counter = 0_usize;
         for node in root.descendants() {
             match node.kind() {
+                SyntaxKind::IncludeDirective => {
+                    if let Some(inc) = IncludeDirective::cast(node)
+                        && let Some(path_token) = inc.path_token()
+                        && let Some(raw_path) = Self::unquote_string(path_token.text())
+                    {
+                        self.includes.push(IncludeEntry {
+                            raw_path,
+                            full_span: inc.origin(),
+                            path_span: SourceSpan::from_range(path_token.text_range()),
+                        });
+                    }
+                }
                 SyntaxKind::Bookmark => {
                     if let Some((name, span)) = Self::bookmark_name(&node) {
+                        let preview = node
+                            .children()
+                            .find(|child| child.kind() == SyntaxKind::InlineSequence)
+                            .map(|seq| seq.text().to_string().trim().to_owned())
+                            .filter(|text| !text.is_empty());
+                        let detail = preview.unwrap_or_else(|| "bookmark".to_owned());
                         self.bookmarks.push(SymbolEntry {
                             name: name.clone(),
-                            detail: "bookmark".to_owned(),
+                            detail,
                             documentation: format!("Bookmark `@bookmark(\"{name}\")`"),
+                            full_span: SourceSpan::from_range(node.text_range()),
+                            name_span: span,
+                            symbol_kind: SymbolKind::KEY,
+                        });
+                    }
+                }
+                SyntaxKind::MathBlock => {
+                    if let Some((name, span)) = Self::named_string_arg(&node, "label") {
+                        let detail = Self::named_string_arg(&node, "number")
+                            .map(|(num, _)| format!("equation {num}"))
+                            .unwrap_or_else(|| "equation label".to_owned());
+                        self.bookmarks.push(SymbolEntry {
+                            name: name.clone(),
+                            detail,
+                            documentation: format!("Equation label `@math(label: \"{name}\")`"),
+                            full_span: SourceSpan::from_range(node.text_range()),
+                            name_span: span,
+                            symbol_kind: SymbolKind::KEY,
+                        });
+                    }
+                }
+                SyntaxKind::Caption => {
+                    if let Some((name, span)) = Self::named_string_arg(&node, "label") {
+                        let caption_text = node
+                            .children()
+                            .find(|child| child.kind() == SyntaxKind::InlineSequence)
+                            .map(|seq| seq.text().to_string().trim().to_owned())
+                            .filter(|text| !text.is_empty());
+                        let detail = caption_text
+                            .clone()
+                            .unwrap_or_else(|| "caption label".to_owned());
+                        let doc = match caption_text {
+                            Some(title) => {
+                                format!("Caption label `@caption(..., label: \"{name}\")[{title}]`")
+                            }
+                            None => format!("Caption label `@caption(..., label: \"{name}\")`"),
+                        };
+                        self.bookmarks.push(SymbolEntry {
+                            name: name.clone(),
+                            detail,
+                            documentation: doc,
                             full_span: SourceSpan::from_range(node.text_range()),
                             name_span: span,
                             symbol_kind: SymbolKind::KEY,
@@ -374,7 +643,9 @@ impl DocumentIndex {
                         self.list_ids.push(SymbolEntry {
                             name: id.clone(),
                             detail: "list id".to_owned(),
-                            documentation: format!("List identifier `id: \"{id}\"` (usable via `continue_from: \"{id}\"`)"),
+                            documentation: format!(
+                                "List identifier `id: \"{id}\"` (usable via `continue_from: \"{id}\"`)"
+                            ),
                             full_span: SourceSpan::from_range(node.text_range()),
                             name_span: span,
                             symbol_kind: SymbolKind::KEY,

@@ -6,6 +6,7 @@ impl Diagnostic {
             code: DiagnosticCode::MissingBookmarkArgument,
             message: "bookmark requires `name`".to_owned(),
             primary_span,
+            file: None,
         }
     }
 
@@ -14,6 +15,7 @@ impl Diagnostic {
             code: DiagnosticCode::DuplicateBookmarkArgument,
             message: format!("bookmark argument `{name}` may appear only once"),
             primary_span,
+            file: None,
         }
     }
 
@@ -26,6 +28,7 @@ impl Diagnostic {
             code: DiagnosticCode::InvalidBookmarkArgument,
             message: format!("bookmark argument `{name}` must be {expected}"),
             primary_span,
+            file: None,
         }
     }
 
@@ -34,6 +37,7 @@ impl Diagnostic {
             code: DiagnosticCode::EmptyBookmark,
             message: "bookmark must contain inline content".to_owned(),
             primary_span,
+            file: None,
         }
     }
 
@@ -42,6 +46,7 @@ impl Diagnostic {
             code: DiagnosticCode::DuplicateBookmark,
             message: format!("bookmark `{name}` was declared more than once"),
             primary_span,
+            file: None,
         }
     }
 
@@ -50,6 +55,7 @@ impl Diagnostic {
             code: DiagnosticCode::UndefinedBookmark,
             message: format!("bookmark `{name}` is not declared"),
             primary_span,
+            file: None,
         }
     }
 
@@ -58,6 +64,7 @@ impl Diagnostic {
             code: DiagnosticCode::UnsupportedBookmarkArgument,
             message: format!("bookmark does not support argument `{name}`"),
             primary_span,
+            file: None,
         }
     }
 
@@ -66,6 +73,7 @@ impl Diagnostic {
             code: DiagnosticCode::BookmarkInUnsupportedStory,
             message: format!("bookmark ranges are not supported in {story}"),
             primary_span,
+            file: None,
         }
     }
 }

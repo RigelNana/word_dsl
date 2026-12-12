@@ -8,15 +8,50 @@ pub(crate) enum StyleRefTarget {
     Custom(ParagraphStyleId),
 }
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) enum ReferenceMode {
+    #[default]
+    Text,
+    Number,
+    NumberNoContext,
+    NumberFull,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum SeqNumberFormat {
+    Arabic,
+    UpperRoman,
+    LowerRoman,
+    UpperLetter,
+    LowerLetter,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum InlineFieldKind {
     PageNumber,
     PageCount,
-    Reference(HirBookmarkId),
+    Reference {
+        target: HirBookmarkId,
+        mode: ReferenceMode,
+        suppress_non_delimiters: bool,
+        hyperlink: bool,
+        cached_result: Option<String>,
+    },
     PageReference(HirBookmarkId),
     StyleReference {
         target: StyleRefTarget,
         include_number: bool,
+    },
+    StyleReferenceChapter {
+        level: u8,
+        cached_result: Option<String>,
+    },
+    Seq {
+        identifier: String,
+        format: SeqNumberFormat,
+        reset_at_heading: Option<u8>,
+        restart: Option<u32>,
+        cached_result: Option<String>,
     },
 }
 
@@ -30,7 +65,7 @@ impl InlineFieldIntent {
         Self { kind, origin }
     }
 
-    pub(crate) const fn into_parts(self) -> (InlineFieldKind, SourceSpan) {
+    pub(crate) fn into_parts(self) -> (InlineFieldKind, SourceSpan) {
         (self.kind, self.origin)
     }
 }
@@ -51,8 +86,14 @@ impl TocLevelRange {
     }
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) enum TocTarget {
+    Outline(TocLevelRange),
+    Sequence(String),
+}
+
 pub(crate) struct TableOfContentsIntent {
-    levels: TocLevelRange,
+    target: TocTarget,
     include_page_numbers: bool,
     hyperlinks: bool,
     origin: SourceSpan,
@@ -60,22 +101,22 @@ pub(crate) struct TableOfContentsIntent {
 
 impl TableOfContentsIntent {
     pub(crate) const fn new(
-        levels: TocLevelRange,
+        target: TocTarget,
         include_page_numbers: bool,
         hyperlinks: bool,
         origin: SourceSpan,
     ) -> Self {
         Self {
-            levels,
+            target,
             include_page_numbers,
             hyperlinks,
             origin,
         }
     }
 
-    pub(crate) const fn into_parts(self) -> (TocLevelRange, bool, bool, SourceSpan) {
+    pub(crate) fn into_parts(self) -> (TocTarget, bool, bool, SourceSpan) {
         (
-            self.levels,
+            self.target,
             self.include_page_numbers,
             self.hyperlinks,
             self.origin,

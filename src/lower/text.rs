@@ -26,11 +26,26 @@ impl MirLower {
                 NumberingLevel::from_validated(reference.level().value()),
             )
         });
+        let effective_font_half_points = match style {
+            Some(ParagraphStyleReference::Custom(id)) => refs
+                .paragraph_style_font_sizes
+                .get(id.value() as usize)
+                .copied()
+                .flatten()
+                .or(refs.normal_font_size),
+            Some(ParagraphStyleReference::Builtin(BuiltinParagraphStyle::Heading(level))) => refs
+                .heading_font_sizes
+                .get(usize::from(level.saturating_sub(1)))
+                .copied()
+                .flatten()
+                .or(refs.normal_font_size),
+            None => refs.normal_font_size,
+        };
         let properties = ParagraphProperties::from_lowered(
             style,
             outline_level,
             numbering,
-            Self::lower_paragraph_format(direct),
+            Self::lower_paragraph_format(direct, effective_font_half_points),
         );
         let mut runs = Vec::with_capacity(mir_runs.len());
         let mut run_boundaries = Vec::with_capacity(mir_runs.len() + 1);
@@ -170,8 +185,23 @@ impl MirLower {
                         representation,
                         field_origin,
                     ),
-                    mir::FieldInstruction::Reference(bookmark) => WordField::reference(
+                    mir::FieldInstruction::Reference {
+                        bookmark,
+                        mode,
+                        suppress_non_delimiters,
+                        hyperlink,
+                    } => WordField::reference(
                         refs.bookmarks[bookmark.index()].name(),
+                        match mode {
+                            mir::WordReferenceMode::Text => WordReferenceMode::Text,
+                            mir::WordReferenceMode::Number => WordReferenceMode::Number,
+                            mir::WordReferenceMode::NumberNoContext => {
+                                WordReferenceMode::NumberNoContext
+                            }
+                            mir::WordReferenceMode::NumberFull => WordReferenceMode::NumberFull,
+                        },
+                        suppress_non_delimiters,
+                        hyperlink,
                         cached_result,
                         dirty,
                         locked,
@@ -224,6 +254,55 @@ impl MirLower {
                             field_origin,
                         )
                     }
+                    mir::FieldInstruction::ListOfCaptions {
+                        sequence,
+                        include_page_numbers,
+                        hyperlinks,
+                    } => WordField::list_of_captions(
+                        &sequence,
+                        include_page_numbers,
+                        hyperlinks,
+                        cached_result,
+                        dirty,
+                        locked,
+                        representation,
+                        field_origin,
+                    ),
+                    mir::FieldInstruction::Seq {
+                        identifier,
+                        format,
+                        reset_at_heading,
+                        restart,
+                    } => {
+                        let format = match format {
+                            mir::WordSeqFormat::Arabic => WordSeqFormat::Arabic,
+                            mir::WordSeqFormat::UpperRoman => WordSeqFormat::UpperRoman,
+                            mir::WordSeqFormat::LowerRoman => WordSeqFormat::LowerRoman,
+                            mir::WordSeqFormat::UpperLetter => WordSeqFormat::UpperLetter,
+                            mir::WordSeqFormat::LowerLetter => WordSeqFormat::LowerLetter,
+                        };
+                        WordField::seq(
+                            &identifier,
+                            format,
+                            reset_at_heading,
+                            restart,
+                            cached_result,
+                            dirty,
+                            locked,
+                            representation,
+                            field_origin,
+                        )
+                    }
+                    mir::FieldInstruction::StyleReferenceChapter { level } => {
+                        WordField::style_reference_chapter(
+                            level,
+                            cached_result,
+                            dirty,
+                            locked,
+                            representation,
+                            field_origin,
+                        )
+                    }
                 };
                 Run::from_field(field, run_origin)
             }
@@ -264,6 +343,14 @@ impl MirLower {
                     .checked_add(1)
                     .expect("a Vec cannot contain more than u32::MAX drawings");
                 Run::from_drawing(image, run_origin)
+            }
+            mir::RunContent::Math(math) => {
+                let math = Self::lower_mir_math(
+                    math,
+                    run_origin.unwrap_or(paragraph_origin),
+                    diagnostics,
+                )?;
+                Run::from_math(math, run_origin)
             }
         };
         Some(run.with_formatting(character_style, direct))

@@ -277,6 +277,10 @@ impl BlockContentControl {
         }
     }
 
+    pub(crate) fn blocks_mut(&mut self) -> &mut Vec<Block> {
+        &mut self.blocks
+    }
+
     pub(crate) fn into_parts(self) -> (ContentControlProperties, Vec<Block>, SourceSpan) {
         (self.properties, self.blocks, self.origin)
     }
@@ -300,6 +304,10 @@ impl InlineContentControl {
             content,
             origin,
         }
+    }
+
+    pub(crate) fn content_mut(&mut self) -> &mut InlineSequence {
+        &mut self.content
     }
 
     pub(crate) fn into_parts(self) -> (ContentControlProperties, InlineSequence, SourceSpan) {

@@ -1,6 +1,40 @@
+use crate::math::{MathAlignment, MathBreakBinary, MathBreakBinarySub, MathLimitLocation};
 use crate::source::{SourceSpan, TextProvenance};
 
 use super::Twips;
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct WordMathSettings {
+    pub(crate) font: Option<PropertyText>,
+    pub(crate) break_binary: Option<MathBreakBinary>,
+    pub(crate) break_binary_sub: Option<MathBreakBinarySub>,
+    pub(crate) small_frac: Option<bool>,
+    pub(crate) display_defaults: Option<bool>,
+    pub(crate) left_margin: Option<Twips>,
+    pub(crate) right_margin: Option<Twips>,
+    pub(crate) default_alignment: Option<MathAlignment>,
+    pub(crate) wrap_indent: Option<Twips>,
+    pub(crate) integral_limits: Option<MathLimitLocation>,
+    pub(crate) nary_limits: Option<MathLimitLocation>,
+}
+
+impl WordMathSettings {
+    pub(crate) fn word_default() -> Self {
+        Self {
+            font: None,
+            break_binary: Some(MathBreakBinary::Before),
+            break_binary_sub: Some(MathBreakBinarySub::MinusMinus),
+            small_frac: Some(false),
+            display_defaults: Some(true),
+            left_margin: Some(Twips::from_rounded(0)),
+            right_margin: Some(Twips::from_rounded(0)),
+            default_alignment: Some(MathAlignment::CenterGroup),
+            wrap_indent: Some(Twips::from_rounded(1440)),
+            integral_limits: Some(MathLimitLocation::SubSup),
+            nary_limits: Some(MathLimitLocation::UnderOver),
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum WordPunctuationCompression {
@@ -16,10 +50,12 @@ pub(crate) struct WordDocumentSettings {
     default_tab_stop: Option<Twips>,
     latin_language: Option<LanguageTag>,
     east_asia_language: Option<LanguageTag>,
+    math: Option<WordMathSettings>,
     origin: SourceSpan,
 }
 
 impl WordDocumentSettings {
+    #[allow(clippy::too_many_arguments)]
     pub(crate) const fn new(
         punctuation_compression: Option<WordPunctuationCompression>,
         punctuation_kerning: Option<bool>,
@@ -27,6 +63,7 @@ impl WordDocumentSettings {
         default_tab_stop: Option<Twips>,
         latin_language: Option<LanguageTag>,
         east_asia_language: Option<LanguageTag>,
+        math: Option<WordMathSettings>,
         origin: SourceSpan,
     ) -> Self {
         Self {
@@ -36,7 +73,14 @@ impl WordDocumentSettings {
             default_tab_stop,
             latin_language,
             east_asia_language,
+            math,
             origin,
+        }
+    }
+
+    pub(crate) fn ensure_default_math(&mut self) {
+        if self.math.is_none() {
+            self.math = Some(WordMathSettings::word_default());
         }
     }
 
@@ -50,6 +94,7 @@ impl WordDocumentSettings {
         Option<Twips>,
         Option<LanguageTag>,
         Option<LanguageTag>,
+        Option<WordMathSettings>,
         SourceSpan,
     ) {
         (
@@ -59,6 +104,7 @@ impl WordDocumentSettings {
             self.default_tab_stop,
             self.latin_language,
             self.east_asia_language,
+            self.math,
             self.origin,
         )
     }

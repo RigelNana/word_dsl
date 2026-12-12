@@ -140,11 +140,13 @@ fn explicit_sections_desugar_to_typed_page_and_column_intent() {
         first_break_type,
         first_page_numbering,
         first_doc_grid,
+        first_different_first_page,
     ) = first_format.into_parts();
     assert!(first_line_numbering.is_none());
     assert!(first_break_type.is_none());
     assert!(first_page_numbering.is_none());
     assert!(first_doc_grid.is_none());
+    assert!(first_different_first_page.is_none());
     let (first_count, first_spacing, first_separator) =
         first_columns.expect("first column layout").into_parts();
     assert_eq!(first_count.value(), 1);
@@ -168,11 +170,13 @@ fn explicit_sections_desugar_to_typed_page_and_column_intent() {
         second_break_type,
         second_page_numbering,
         second_doc_grid,
+        second_different_first_page,
     ) = second_format.into_parts();
     assert!(second_line_numbering.is_none());
     assert!(second_break_type.is_none());
     assert!(second_page_numbering.is_none());
     assert!(second_doc_grid.is_none());
+    assert!(second_different_first_page.is_none());
     let (second_count, second_spacing, second_separator) =
         second_columns.expect("second column layout").into_parts();
     assert_eq!(second_count.value(), 2);
@@ -371,7 +375,9 @@ fn cell_text(cell: super::TableCell) -> String {
             | Inline::Tab { .. }
             | Inline::Symbol(_)
             | Inline::Link(_)
-            | Inline::Image(_) => {
+            | Inline::Image(_)
+            | Inline::Math(_)
+            | Inline::Cite(_) => {
                 panic!("legacy table cell unexpectedly contained rich inline content")
             }
         })

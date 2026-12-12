@@ -465,6 +465,68 @@ fn character_unit_indentation_emits_canonical_schema_valid_ind_attributes()
 }
 
 #[test]
+fn character_unit_indentation_emits_exact_twips_fallback_when_font_size_is_known()
+-> Result<(), Box<dyn Error>> {
+    let source = r#"---
+style word.styles.normal: paragraph {
+  font: { size: .五号 }
+}
+
+style body_cn: paragraph {
+  based_on: word.styles.normal
+  font: { size: .小四 }
+  indentation: { start: 0pt, end: 0pt, first_line_chars: 2.0 }
+}
+
+style inherited_body: paragraph {
+  based_on: word.styles.normal
+  indentation: { first_line_chars: 2.0 }
+}
+---
+
+@document {
+  @p(style: styles.body_cn) [小四首行缩进两字符]
+  @p(style: styles.inherited_body) [继承五号首行缩进两字符]
+  @p(indentation: { start_chars: 1.5, end_chars: 2, hanging_chars: 1.25 }) [直接段继承五号]
+  @p(style: styles.body_cn, indentation: { first_line_chars: 2.0 }) [直接段按小四]
+}
+"#;
+    let compiler = Compiler::new();
+    let first_bytes = compiler
+        .build(source, Cursor::new(Vec::new()))?
+        .into_output()
+        .into_inner();
+    let repeated_bytes = compiler
+        .build(source, Cursor::new(Vec::new()))?
+        .into_output()
+        .into_inner();
+    assert_eq!(first_bytes, repeated_bytes);
+
+    let styles_xml = zip_entry_text(&first_bytes, "word/styles.xml")?;
+    assert!(styles_xml.contains(
+        "<w:ind w:start=\"0\" w:end=\"0\" w:firstLine=\"480\" w:firstLineChars=\"200\"/>",
+    ));
+    assert!(styles_xml.contains("<w:ind w:firstLine=\"420\" w:firstLineChars=\"200\"/>"));
+
+    let document_xml = zip_entry_text(&first_bytes, "word/document.xml")?;
+    // Normal (.五号 = 10.5pt = 21 half-points):
+    // start 1.5 -> 315 twips, end 2.0 -> 420 twips, hanging 1.25 -> 263 twips (262.5 rounded up).
+    assert!(document_xml.contains(
+        "<w:ind w:start=\"315\" w:startChars=\"150\" w:end=\"420\" w:endChars=\"200\" w:hanging=\"263\" w:hangingChars=\"125\"/>",
+    ));
+    // Direct @p referencing body_cn (.小四 = 12pt = 24 half-points): 2.0 -> 480 twips.
+    assert!(document_xml.contains("<w:ind w:firstLine=\"480\" w:firstLineChars=\"200\"/>"));
+
+    let mut document = WordprocessingDocument::new(Cursor::new(first_bytes))?;
+    let validation_errors = document.validate()?;
+    assert!(
+        validation_errors.is_empty(),
+        "OOXML validation errors: {validation_errors:#?}"
+    );
+    Ok(())
+}
+
+#[test]
 fn character_unit_indentation_reports_stable_diagnostics_without_writing()
 -> Result<(), Box<dyn Error>> {
     let cases = [

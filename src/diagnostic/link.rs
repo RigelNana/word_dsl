@@ -8,6 +8,7 @@ impl Diagnostic {
             code: DiagnosticCode::DuplicateBreakArgument,
             message: format!("break argument `{name}` may appear only once"),
             primary_span,
+            file: None,
         }
     }
 
@@ -20,6 +21,7 @@ impl Diagnostic {
             code: DiagnosticCode::InvalidBreakArgument,
             message: format!("break argument `{name}` must be {expected}"),
             primary_span,
+            file: None,
         }
     }
 
@@ -32,6 +34,7 @@ impl Diagnostic {
             code: DiagnosticCode::UnsupportedBreakArgument,
             message: format!("`@{directive}` argument `{name}` is not supported"),
             primary_span,
+            file: None,
         }
     }
 
@@ -40,6 +43,7 @@ impl Diagnostic {
             code: DiagnosticCode::MissingLinkArgument,
             message: "link requires either `url` or `bookmark`".to_owned(),
             primary_span,
+            file: None,
         }
     }
 
@@ -48,6 +52,7 @@ impl Diagnostic {
             code: DiagnosticCode::DuplicateLinkArgument,
             message: format!("link argument `{name}` may appear only once"),
             primary_span,
+            file: None,
         }
     }
 
@@ -60,6 +65,7 @@ impl Diagnostic {
             code: DiagnosticCode::InvalidLinkArgument,
             message: format!("link argument `{name}` must be {expected}"),
             primary_span,
+            file: None,
         }
     }
 
@@ -68,6 +74,7 @@ impl Diagnostic {
             code: DiagnosticCode::UnsupportedLinkArgument,
             message: format!("link argument `{name}` is not supported"),
             primary_span,
+            file: None,
         }
     }
 
@@ -76,6 +83,7 @@ impl Diagnostic {
             code: DiagnosticCode::EmptyLink,
             message: "link must contain inline content".to_owned(),
             primary_span,
+            file: None,
         }
     }
 
@@ -84,6 +92,7 @@ impl Diagnostic {
             code: DiagnosticCode::NestedLink,
             message: "links cannot be nested inside another link".to_owned(),
             primary_span,
+            file: None,
         }
     }
 
@@ -92,6 +101,7 @@ impl Diagnostic {
             code: DiagnosticCode::MissingSymbolArgument,
             message: format!("symbol requires `{name}`"),
             primary_span,
+            file: None,
         }
     }
 
@@ -100,6 +110,7 @@ impl Diagnostic {
             code: DiagnosticCode::DuplicateSymbolArgument,
             message: format!("symbol argument `{name}` may appear only once"),
             primary_span,
+            file: None,
         }
     }
 
@@ -112,6 +123,7 @@ impl Diagnostic {
             code: DiagnosticCode::InvalidSymbolArgument,
             message: format!("symbol argument `{name}` must be {expected}"),
             primary_span,
+            file: None,
         }
     }
 
@@ -120,6 +132,7 @@ impl Diagnostic {
             code: DiagnosticCode::UnsupportedSymbolArgument,
             message: format!("symbol argument `{name}` is not supported"),
             primary_span,
+            file: None,
         }
     }
 }

@@ -357,7 +357,7 @@ impl FormatWriter {
         self.push("}");
     }
 
-    fn format_qualified_name(&mut self, node: &SyntaxNode) {
+    pub(super) fn format_qualified_name(&mut self, node: &SyntaxNode) {
         for element in node.children_with_tokens() {
             if let NodeOrToken::Token(token) = element
                 && matches!(
@@ -397,7 +397,11 @@ impl FormatWriter {
     }
 
     pub(super) fn format_call_expression(&mut self, node: &SyntaxNode, indent: usize) {
-        if let Some(callee) = Self::first_token_of_kind(node, SyntaxKind::Identifier) {
+        if let Some(qualified) =
+            Self::first_child_of_kind(node, SyntaxKind::QualifiedNameExpression)
+        {
+            self.format_qualified_name(&qualified);
+        } else if let Some(callee) = Self::first_token_of_kind(node, SyntaxKind::Identifier) {
             self.push(callee.text());
         }
         if let Some(args) = Self::first_child_of_kind(node, SyntaxKind::ArgumentList) {

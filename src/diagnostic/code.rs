@@ -184,6 +184,8 @@ pub enum DiagnosticCode {
     EmptySpan,
     /// A span named a style that is not declared as a character style.
     UnknownCharacterStyle,
+    /// A table named a style that is not declared as a table style.
+    UnknownTableStyle,
     /// A style reference named a style of the wrong kind.
     WrongStyleKind,
     /// A text box omitted a required argument.
@@ -380,6 +382,82 @@ pub enum DiagnosticCode {
     InvalidSymbolArgument,
     /// A symbol directive argument is not supported.
     UnsupportedSymbolArgument,
+    /// A math directive omitted its expression body or `expr` argument.
+    MissingMathArgument,
+    /// A math directive argument appeared more than once.
+    DuplicateMathArgument,
+    /// A math directive argument had the wrong value shape or value.
+    InvalidMathArgument,
+    /// A math expression contained invalid LaTeX math syntax.
+    InvalidMathExpression,
+    /// A math directive argument is not supported.
+    UnsupportedMathArgument,
+    /// Loading an imported or included module failed.
+    ModuleLoadFailed,
+    /// A circular `import` or `@include` dependency was detected.
+    ModuleCycle,
+    /// The same import alias was declared more than once in one file.
+    DuplicateImportAlias,
+    /// An import alias used a reserved built-in namespace name.
+    InvalidImportAlias,
+    /// Module graph exceeded the maximum unique module count.
+    ModuleBudgetExceeded,
+    /// Module graph exceeded the maximum nesting depth.
+    ModuleDepthExceeded,
+    /// Two sibling imported modules declared conflicting document-level singletons.
+    ConflictingImportedDeclaration,
+    /// Two presets in the same module declared the same name.
+    DuplicatePreset,
+    /// A preset declared an unsupported preset kind.
+    InvalidPresetKind,
+    /// A preset reference was unknown or had the wrong kind.
+    UnknownPreset,
+    /// An `@include` directive had an invalid path literal.
+    InvalidIncludeArgument,
+    /// `@children` appeared outside a `blocks` component body.
+    ChildrenOutsideComponent,
+    /// A `{ ... }` children body was passed to a callable that does not accept blocks.
+    UnexpectedComponentBody,
+    /// A qualified name referenced an unknown import alias.
+    UnknownImportAlias,
+    /// Loading a declared bibliography file (`.bib` / CSL-JSON) failed.
+    BibliographyLoadFailed,
+    /// A bibliography file contained invalid BibTeX or CSL-JSON syntax.
+    InvalidBibliographySyntax,
+    /// Two bibliography entries declared the same citation key.
+    DuplicateBibliographyKey,
+    /// `@cite` referenced a citation key not found in any declared bibliography.
+    UnknownCitationKey,
+    /// A bibliography property or argument appeared more than once.
+    DuplicateBibliographyProperty,
+    /// A bibliography property or argument had the wrong value shape or value.
+    InvalidBibliographyProperty,
+    /// A bibliography property or argument is not supported.
+    UnsupportedBibliographyProperty,
+    /// `@cite` omitted any citation key.
+    MissingCiteArgument,
+    /// A `@cite` argument appeared more than once.
+    DuplicateCiteArgument,
+    /// A `@cite` argument had the wrong value shape or value.
+    InvalidCiteArgument,
+    /// A `@cite` argument is not supported.
+    UnsupportedCiteArgument,
+    /// `@caption` omitted its required kind or sequence identifier.
+    MissingCaptionArgument,
+    /// A `@caption` argument appeared more than once.
+    DuplicateCaptionArgument,
+    /// A `@caption` argument had the wrong value shape or value.
+    InvalidCaptionArgument,
+    /// `@caption` argument is not supported.
+    UnsupportedCaptionArgument,
+    /// `@code` omitted both a `{ ... }` body and a `source:` argument.
+    MissingCodeArgument,
+    /// A `@code` argument appeared more than once.
+    DuplicateCodeArgument,
+    /// A `@code` argument had the wrong value shape or value.
+    InvalidCodeArgument,
+    /// A `@code` argument is not supported.
+    UnsupportedCodeArgument,
     /// A compiler invariant failed without writing output.
     InternalInvariant,
 }
@@ -477,6 +555,7 @@ impl DiagnosticCode {
             Self::UnsupportedSpanArgument => "WD1233",
             Self::EmptySpan => "WD1234",
             Self::UnknownCharacterStyle => "WD1235",
+            Self::UnknownTableStyle => "WD1237",
             Self::WrongStyleKind => "WD1236",
             Self::MissingTextboxArgument => "WD1240",
             Self::DuplicateTextboxArgument => "WD1241",
@@ -575,6 +654,44 @@ impl DiagnosticCode {
             Self::DuplicateSymbolArgument => "WD1344",
             Self::InvalidSymbolArgument => "WD1345",
             Self::UnsupportedSymbolArgument => "WD4030",
+            Self::MissingMathArgument => "WD1346",
+            Self::DuplicateMathArgument => "WD1347",
+            Self::InvalidMathArgument => "WD1348",
+            Self::InvalidMathExpression => "WD1349",
+            Self::UnsupportedMathArgument => "WD4031",
+            Self::ModuleLoadFailed => "WD2001",
+            Self::ModuleCycle => "WD2002",
+            Self::DuplicateImportAlias => "WD2003",
+            Self::InvalidImportAlias => "WD2004",
+            Self::ModuleBudgetExceeded => "WD2005",
+            Self::ModuleDepthExceeded => "WD2006",
+            Self::ConflictingImportedDeclaration => "WD2007",
+            Self::DuplicatePreset => "WD2008",
+            Self::InvalidPresetKind => "WD2009",
+            Self::UnknownPreset => "WD2010",
+            Self::InvalidIncludeArgument => "WD2011",
+            Self::ChildrenOutsideComponent => "WD2012",
+            Self::UnexpectedComponentBody => "WD2013",
+            Self::UnknownImportAlias => "WD2015",
+            Self::BibliographyLoadFailed => "WD2101",
+            Self::InvalidBibliographySyntax => "WD2102",
+            Self::DuplicateBibliographyKey => "WD2103",
+            Self::UnknownCitationKey => "WD2104",
+            Self::DuplicateBibliographyProperty => "WD2106",
+            Self::InvalidBibliographyProperty => "WD2107",
+            Self::UnsupportedBibliographyProperty => "WD4032",
+            Self::MissingCiteArgument => "WD2108",
+            Self::DuplicateCiteArgument => "WD2109",
+            Self::InvalidCiteArgument => "WD2110",
+            Self::UnsupportedCiteArgument => "WD4033",
+            Self::MissingCaptionArgument => "WD2113",
+            Self::DuplicateCaptionArgument => "WD2111",
+            Self::InvalidCaptionArgument => "WD2112",
+            Self::UnsupportedCaptionArgument => "WD4034",
+            Self::MissingCodeArgument => "WD2120",
+            Self::DuplicateCodeArgument => "WD2121",
+            Self::InvalidCodeArgument => "WD2122",
+            Self::UnsupportedCodeArgument => "WD4035",
             Self::InvalidXmlCharacter => "WD5001",
             Self::InternalInvariant => "WD6001",
         }

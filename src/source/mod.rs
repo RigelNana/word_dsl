@@ -4,11 +4,21 @@ use text_size::{TextRange, TextSize};
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct SourceSpan {
     range: TextRange,
+    file_id: u32,
 }
 
 impl SourceSpan {
     pub(crate) const fn from_range(range: TextRange) -> Self {
-        Self { range }
+        Self { range, file_id: 0 }
+    }
+
+    pub(crate) const fn with_file_id(mut self, file_id: u32) -> Self {
+        self.file_id = file_id;
+        self
+    }
+
+    pub(crate) const fn file_id(self) -> u32 {
+        self.file_id
     }
 
     pub(crate) fn empty(byte_offset: u32) -> Self {
@@ -20,13 +30,19 @@ impl SourceSpan {
         let relative_start = TextSize::new(relative_start as u32);
         let byte_length = TextSize::new(byte_length as u32);
         let start = self.range.start() + relative_start;
-        Self::from_range(TextRange::at(start, byte_length))
+        Self {
+            range: TextRange::at(start, byte_length),
+            file_id: self.file_id,
+        }
     }
 
     pub(crate) fn cover(self, other: Self) -> Self {
         let start = self.range.start().min(other.range.start());
         let end = self.range.end().max(other.range.end());
-        Self::from_range(TextRange::new(start, end))
+        Self {
+            range: TextRange::new(start, end),
+            file_id: self.file_id,
+        }
     }
 
     /// Returns the inclusive start byte offset.

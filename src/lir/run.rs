@@ -3,7 +3,7 @@ use crate::source::{ParagraphSyntaxOrigin, SourceSpan};
 use super::{
     InlineImage, NoteReference, NumberingReference, ParagraphStyleReference, RangeMarker,
     SectionProperties, Text, WordCharacterStyleId, WordCharacterStyleProperties, WordField,
-    WordParagraphFormat,
+    WordMath, WordParagraphFormat,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -52,6 +52,7 @@ pub struct Run {
     tab: bool,
     symbol: Option<WordSymbol>,
     drawing: Option<InlineImage>,
+    math: Option<WordMath>,
     origin: Option<SourceSpan>,
 }
 
@@ -67,6 +68,7 @@ impl Run {
             tab: false,
             symbol: None,
             drawing: None,
+            math: None,
             origin: None,
         }
     }
@@ -82,6 +84,7 @@ impl Run {
             tab: false,
             symbol: None,
             drawing: None,
+            math: None,
         }
     }
 
@@ -95,6 +98,7 @@ impl Run {
             tab: false,
             symbol: None,
             drawing: None,
+            math: None,
             origin,
         }
     }
@@ -112,6 +116,7 @@ impl Run {
             tab: false,
             symbol: None,
             drawing: None,
+            math: None,
             origin,
         }
     }
@@ -126,6 +131,7 @@ impl Run {
             tab: false,
             symbol: None,
             drawing: None,
+            math: None,
             origin,
         }
     }
@@ -140,6 +146,7 @@ impl Run {
             tab: true,
             symbol: None,
             drawing: None,
+            math: None,
             origin,
         }
     }
@@ -154,6 +161,7 @@ impl Run {
             tab: false,
             symbol: Some(symbol),
             drawing: None,
+            math: None,
             origin,
         }
     }
@@ -168,6 +176,22 @@ impl Run {
             tab: false,
             symbol: None,
             drawing: Some(drawing),
+            math: None,
+            origin,
+        }
+    }
+
+    pub(crate) const fn from_math(math: WordMath, origin: Option<SourceSpan>) -> Self {
+        Self {
+            text: Text::empty(),
+            properties: RunProperties::new(),
+            field: None,
+            note_reference: None,
+            line_break: None,
+            tab: false,
+            symbol: None,
+            drawing: None,
+            math: Some(math),
             origin,
         }
     }
@@ -289,6 +313,9 @@ impl Run {
     }
     pub(crate) const fn drawing(&self) -> Option<&InlineImage> {
         self.drawing.as_ref()
+    }
+    pub(crate) const fn math(&self) -> Option<&WordMath> {
+        self.math.as_ref()
     }
 }
 

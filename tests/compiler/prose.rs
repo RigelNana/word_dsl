@@ -137,6 +137,31 @@ fn incomplete_and_intraword_asterisks_remain_literal_text() -> Result<(), Box<dy
     assert!(compiled.runs()?.iter().all(|run| !run.bold && !run.italic));
     Ok(())
 }
+
+#[test]
+fn cjk_and_strong_intraword_asterisks_parse_without_leaking_delimiters()
+-> Result<(), Box<dyn Error>> {
+    let source = concat!(
+        "字号采用**半磅**（half-points），**零损坏率、严格 Schema 合规**才是关键。\n\n",
+        "中文*斜体*排版与作**者**均应正确生效。\n",
+    );
+    let compiled = CompiledDocx::compile(source)?;
+
+    let runs = compiled.runs()?;
+    let joined: String = runs.iter().map(|run| run.text.as_str()).collect();
+    assert_eq!(
+        joined,
+        "字号采用半磅（half-points），零损坏率、严格 Schema 合规才是关键。中文斜体排版与作者均应正确生效。"
+    );
+    assert!(runs.iter().any(|run| run.text == "半磅" && run.bold));
+    assert!(
+        runs.iter()
+            .any(|run| run.text == "零损坏率、严格 Schema 合规" && run.bold)
+    );
+    assert!(runs.iter().any(|run| run.text == "斜体" && run.italic));
+    assert!(runs.iter().any(|run| run.text == "者" && run.bold));
+    Ok(())
+}
 #[test]
 fn invalid_xml_inside_inline_style_maps_to_its_source_byte() -> Result<(), Box<dyn Error>> {
     let source = "普通 **A\u{0}B**";

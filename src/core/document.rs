@@ -3,11 +3,13 @@ use crate::source::{
 };
 
 use super::{
-    BlockContentControl, BookmarkCatalog, CommentCatalog, DocumentSettings, HeaderFooterRegion,
-    InlineSequence, Metadata, NoteCatalog, NumberingCatalog, NumberingFormat, NumberingId,
-    ParagraphFormat, ParagraphStyleId, RevisionCatalog, RgbColor, StyleCatalog, Table,
+    AutoMathNumber, BibliographyBlock, BlockContentControl, BookmarkCatalog, CaptionBlock,
+    CommentCatalog, CoreBookmarkId, DocumentSettings, FontSize, HeaderFooterRegion, InlineSequence,
+    Metadata, NoteCatalog, NumberingCatalog, NumberingFormat, NumberingId, ParagraphFormat,
+    ParagraphSpacing, ParagraphStyleId, RevisionCatalog, RgbColor, StyleCatalog, Table,
     TableOfContentsIntent, TextFragment, Theme,
 };
+use crate::math::{MathAlignment, MathExpr};
 
 pub(crate) struct Document {
     metadata: Option<Metadata>,
@@ -113,6 +115,14 @@ impl Section {
         }
     }
 
+    pub(crate) fn blocks_mut(&mut self) -> &mut Vec<Block> {
+        &mut self.blocks
+    }
+
+    pub(crate) fn regions_mut(&mut self) -> &mut [HeaderFooterRegion] {
+        &mut self.regions
+    }
+
     pub(crate) fn into_parts(
         self,
     ) -> (
@@ -140,6 +150,7 @@ pub(crate) struct SectionFormat {
     break_type: Option<SectionBreakType>,
     page_numbering: Option<PageNumbering>,
     doc_grid: Option<DocumentGrid>,
+    different_first_page: Option<bool>,
 }
 
 impl SectionFormat {
@@ -151,6 +162,7 @@ impl SectionFormat {
             break_type: None,
             page_numbering: None,
             doc_grid: None,
+            different_first_page: None,
         }
     }
 
@@ -161,6 +173,7 @@ impl SectionFormat {
         break_type: Option<SectionBreakType>,
         page_numbering: Option<PageNumbering>,
         doc_grid: Option<DocumentGrid>,
+        different_first_page: Option<bool>,
     ) -> Self {
         Self {
             page,
@@ -169,6 +182,7 @@ impl SectionFormat {
             break_type,
             page_numbering,
             doc_grid,
+            different_first_page,
         }
     }
 
@@ -182,6 +196,7 @@ impl SectionFormat {
         Option<SectionBreakType>,
         Option<PageNumbering>,
         Option<DocumentGrid>,
+        Option<bool>,
     ) {
         (
             self.page,
@@ -190,6 +205,7 @@ impl SectionFormat {
             self.break_type,
             self.page_numbering,
             self.doc_grid,
+            self.different_first_page,
         )
     }
 }
@@ -531,7 +547,10 @@ pub(crate) enum Block {
     Table(Table),
     Image(Image),
     Textbox(Textbox),
+    Math(MathBlock),
     TableOfContents(TableOfContentsIntent),
+    Caption(CaptionBlock),
+    Bibliography(BibliographyBlock),
     Break {
         kind: BlockBreakKind,
         origin: SourceSpan,
@@ -627,6 +646,10 @@ impl ListBlock {
         }
     }
 
+    pub(crate) fn entries_mut(&mut self) -> &mut [ListEntry] {
+        &mut self.entries
+    }
+
     pub(crate) fn into_parts(
         self,
     ) -> (
@@ -668,6 +691,10 @@ impl ListItem {
             body: ListItemBody::Blocks(blocks),
             origin,
         }
+    }
+
+    pub(crate) fn body_mut(&mut self) -> &mut ListItemBody {
+        &mut self.body
     }
 
     pub(crate) fn into_parts(self) -> (ListItemBody, SourceSpan) {
@@ -944,6 +971,10 @@ impl Textbox {
         }
     }
 
+    pub(crate) fn blocks_mut(&mut self) -> &mut Vec<Block> {
+        &mut self.blocks
+    }
+
     #[allow(clippy::too_many_arguments, clippy::type_complexity)]
     pub(crate) fn into_parts(
         self,
@@ -1020,6 +1051,14 @@ impl Heading {
         }
     }
 
+    pub(crate) const fn level(&self) -> OutlineLevel {
+        self.level
+    }
+
+    pub(crate) fn content_mut(&mut self) -> &mut InlineSequence {
+        &mut self.content
+    }
+
     pub(crate) fn into_parts(
         self,
     ) -> (
@@ -1058,6 +1097,10 @@ impl Paragraph {
         }
     }
 
+    pub(crate) fn content_mut(&mut self) -> &mut InlineSequence {
+        &mut self.content
+    }
+
     pub(crate) fn into_parts(
         self,
     ) -> (
@@ -1073,6 +1116,103 @@ impl Paragraph {
             self.format.map(|format| *format).unwrap_or_default(),
             self.origin,
             self.syntax,
+        )
+    }
+}
+
+pub(crate) enum MathNumber {
+    None,
+    Literal(TextFragment),
+    Auto(AutoMathNumber),
+    Sequence(InlineSequence),
+}
+
+pub(crate) struct MathBlock {
+    expression: MathExpr,
+    alignment: MathAlignment,
+    number: MathNumber,
+    label: Option<CoreBookmarkId>,
+    style: Option<ParagraphStyleId>,
+    spacing: ParagraphSpacing,
+    font_size: Option<FontSize>,
+    color: Option<RgbColor>,
+    origin: SourceSpan,
+}
+
+impl MathBlock {
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) const fn new(
+        expression: MathExpr,
+        alignment: MathAlignment,
+        number: MathNumber,
+        label: Option<CoreBookmarkId>,
+        style: Option<ParagraphStyleId>,
+        spacing: ParagraphSpacing,
+        font_size: Option<FontSize>,
+        color: Option<RgbColor>,
+        origin: SourceSpan,
+    ) -> Self {
+        Self {
+            expression,
+            alignment,
+            number,
+            label,
+            style,
+            spacing,
+            font_size,
+            color,
+            origin,
+        }
+    }
+
+    pub(crate) const fn label(&self) -> Option<CoreBookmarkId> {
+        self.label
+    }
+
+    pub(crate) const fn style(&self) -> Option<ParagraphStyleId> {
+        self.style
+    }
+
+    pub(crate) const fn set_style(&mut self, style: ParagraphStyleId) {
+        self.style = Some(style);
+    }
+
+    pub(crate) const fn number(&self) -> &MathNumber {
+        &self.number
+    }
+
+    pub(crate) const fn origin(&self) -> SourceSpan {
+        self.origin
+    }
+
+    pub(crate) fn number_mut(&mut self) -> &mut MathNumber {
+        &mut self.number
+    }
+
+    #[allow(clippy::type_complexity)]
+    pub(crate) fn into_parts(
+        self,
+    ) -> (
+        MathExpr,
+        MathAlignment,
+        MathNumber,
+        Option<CoreBookmarkId>,
+        Option<ParagraphStyleId>,
+        ParagraphSpacing,
+        Option<FontSize>,
+        Option<RgbColor>,
+        SourceSpan,
+    ) {
+        (
+            self.expression,
+            self.alignment,
+            self.number,
+            self.label,
+            self.style,
+            self.spacing,
+            self.font_size,
+            self.color,
+            self.origin,
         )
     }
 }

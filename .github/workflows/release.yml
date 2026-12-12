@@ -1,0 +1,101 @@
+name: Release
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing release tag to attach binaries to (e.g. v0.1.0)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build-and-upload:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux x86_64
+            os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            archive: tar.gz
+            bin: word-dsl
+          - name: macOS arm64
+            os: macos-latest
+            target: aarch64-apple-darwin
+            archive: tar.gz
+            bin: word-dsl
+          - name: Windows x86_64
+            os: windows-latest
+            target: x86_64-pc-windows-msvc
+            archive: zip
+            bin: word-dsl.exe
+    steps:
+      - name: Resolve release tag
+        id: meta
+        shell: bash
+        run: |
+          TAG="${{ github.event.release.tag_name || inputs.tag }}"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ steps.meta.outputs.tag }}
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build release binary
+        run: cargo build --release --locked
+
+      - name: Package binary & checksum
+        shell: bash
+        run: |
+          TAG="${{ steps.meta.outputs.tag }}"
+          TARGET="${{ matrix.target }}"
+          BIN="${{ matrix.bin }}"
+          PKG="word-dsl-${TAG}-${TARGET}"
+          STAGE="target/release-pkg/${PKG}"
+          OUT="target/release-dist"
+          rm -rf "target/release-pkg" "$OUT"
+          mkdir -p "$STAGE" "$OUT"
+          cp "target/release/${BIN}" "$STAGE/"
+          cp README.md README.zh-CN.md CHANGELOG.md "$STAGE/"
+
+          if [ "${{ matrix.archive }}" = "tar.gz" ]; then
+            tar -C "target/release-pkg" -czf "${OUT}/${PKG}.tar.gz" "${PKG}"
+            ASSET="${PKG}.tar.gz"
+          else
+            powershell -NoProfile -Command "Compress-Archive -Path '${STAGE}' -DestinationPath '${OUT}/${PKG}.zip' -Force"
+            ASSET="${PKG}.zip"
+          fi
+
+          if command -v sha256sum >/dev/null 2>&1; then
+            (cd "$OUT" && sha256sum "$ASSET" > "${ASSET}.sha256")
+          else
+            (cd "$OUT" && shasum -a 256 "$ASSET" > "${ASSET}.sha256")
+          fi
+          ls -la "$OUT"
+
+      - name: Upload release assets
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${{ steps.meta.outputs.tag }}"
+          PKG="word-dsl-${TAG}-${{ matrix.target }}"
+          EXT="${{ matrix.archive }}"
+          gh release upload "$TAG" \
+            "target/release-dist/${PKG}.${EXT}" \
+            "target/release-dist/${PKG}.${EXT}.sha256" \
+            --clobber

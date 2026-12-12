@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## [0.1.0] - 2026-12-12
+
 ### Changed
 
 - Redesigned the Word DSL surface syntax with a direct cutover while preserving Core/HIR/MIR/LIR semantics, deterministic DOCX bytes, no-write diagnostics, and OOXML schema validity:

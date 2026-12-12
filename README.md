@@ -4,49 +4,52 @@
 
 # word-dsl
 
-**用代码写 Word。** 把强类型、接近 Markdown 的 `.wdsl` 源码编译为原生、字节级确定性的 `.docx`（并支持一键导出 PDF）。
+**Write Word documents as code.** A typed, Markdown-like `.wdsl` compiler written in Rust that emits native, byte-deterministic `.docx` files (with one-command PDF export).
 
 [![CI](https://img.shields.io/github/actions/workflow/status/RigelNana/word_dsl/ci.yml?branch=main&style=flat-square&logo=githubactions&logoColor=white&label=CI)](https://github.com/RigelNana/word_dsl/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/RigelNana/word_dsl?style=flat-square&logo=github)](https://github.com/RigelNana/word_dsl/releases)
 [![Rust 2024](https://img.shields.io/badge/Rust-2024-f97316?style=flat-square&logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![unsafe forbid](https://img.shields.io/badge/unsafe-forbid-16a34a?style=flat-square)](Cargo.toml)
 [![Neovim LSP + Tree-sitter](https://img.shields.io/badge/Neovim-LSP%20%2B%20Tree--sitter-57A143?style=flat-square&logo=neovim&logoColor=white)](editors/nvim/README.md)
 [![GitHub stars](https://img.shields.io/github/stars/RigelNana/word_dsl?style=flat-square&logo=github)](https://github.com/RigelNana/word_dsl/stargazers)
 [![GitHub last commit](https://img.shields.io/github/last-commit/RigelNana/word_dsl?style=flat-square)](https://github.com/RigelNana/word_dsl/commits/main)
 
-[快速开始](#快速开始) · [模板逆向](#从现有-word-模板起步) · [核心特性](#核心特性一览) · [方案对比](#方案对比) · [Neovim 插件](editors/nvim/README.md) · [语言规范](docs/dsl-language-design.md) · [更新日志](CHANGELOG.md)
+**English** · [简体中文](README.zh-CN.md)
+
+[Quick Start](#quick-start) · [Extract from DOCX](#start-from-an-existing-word-template) · [Features](#feature-highlights) · [Comparison](#comparison) · [Neovim Plugin](editors/nvim/README.md) · [Language Spec](docs/dsl-language-design.md) · [Changelog](CHANGELOG.md)
 
 </div>
 
 <br />
 
-当最终交付物必须是 `.docx`——毕业论文、技术报告、标书、合同或数据驱动报表——你不必再在鼠标、格式刷和错乱的样式里消耗时间。`word-dsl` 让你用 Git、Neovim、LaTeX 公式、BibTeX 与组件化模板直接写出结构清晰、1:1 符合规范的原生 Word 文档。
+When the final deliverable has to be `.docx` — theses, technical reports, proposals, contracts, or data-driven business documents — you shouldn't have to fight style drift, broken headers, and manual numbering in a GUI. `word-dsl` brings Git, Neovim, LaTeX math, BibTeX, and typed reusable templates to native Microsoft Word output.
 
 ```mermaid
 flowchart LR
-  Tpl["现有官方 .docx 模板"] -- "word-dsl extract" --> Src["*.wdsl 源码"]
-  Data["params.json / .bib / 图片"] --> Comp["word-dsl 编译器"]
+  Tpl["Existing .docx Template"] -- "word-dsl extract" --> Src["*.wdsl Source"]
+  Data["params.json / .bib / Images"] --> Comp["word-dsl Compiler"]
   Src --> Comp
-  Comp -- "word-dsl build" --> Docx["原生确定性 .docx"]
-  Docx -. "--pdf" .-> Pdf["PDF 预览 / 打印"]
+  Comp -- "word-dsl build" --> Docx["Native Deterministic .docx"]
+  Docx -. "--pdf" .-> Pdf["PDF Preview / Print"]
 ```
 
 ---
 
-## 为什么选择 `word-dsl`
+## Why `word-dsl`
 
-- **现有 `.docx` 模板秒抽骨架**：`word-dsl extract` 直接从高校或企业官方 Word 模板逆向抽取页面、文档网格、内置样式与页眉页脚，生成干净可编译的 `.wdsl` 模板。
-- **纯原生 Word 产出**：LaTeX 公式直接编译为 Word / WPS 可双击编辑的原生 **OMML**；原生支持 `SEQ` / `STYLEREF` / `TOC` / `REF` 域、多级标题编号、脚注、批注、修订与内容控件。
-- **中文与学术排版一等公民**：完整中文字号（`.初号`–`.八号`）、文档网格 `doc_grid`、行单位段距、`fit_width` 分散对齐、竖排书脊文本框、双语 GB/T 7714-2015 / IEEE / APA 文献系统与可复用三线表。
-- **零样板正文，强类型工程化**：正文像 Markdown 一样自然书写（`prose_style` 告别重复 `@p`），顶部 `--- ... ---` 集中声明样式、参数、纯函数、组件与多文件模块；错误在编译期精准拦截，相同输入永远产出逐字节一致的 `.docx`。
-- **完整现代工具链**：Rust 单二进制（`build` / `extract` / `check` / `fmt` / `lsp`）、Zig 风格编译进度树、全功能 LSP、内置 Tree-sitter 语法（含 LaTeX / `@code` 多语言注入）与零依赖官方 Neovim 插件。
+- **Scaffold from existing `.docx` templates in seconds**: `word-dsl extract` reverse-extracts page layouts, document grids, built-in styles, and headers/footers from institutional or corporate Word templates into a clean, compilable `.wdsl` skeleton.
+- **True native Word output**: LaTeX math compiles directly into native **OMML** editable inside Word and WPS; native `SEQ` / `STYLEREF` / `TOC` / `REF` fields, multilevel heading numbering, footnotes, comments, tracked changes, and content controls come built in.
+- **First-class academic & East Asian typography**: Full Chinese type sizes (`.初号`–`.八号`), `doc_grid`, line-unit spacing, `<w:fitText>` distributed alignment, vertical spine textboxes, bilingual GB/T 7714-2015 / IEEE / APA / MLA / Chicago citations, and reusable three-line academic tables.
+- **Zero-boilerplate prose, strongly typed templates**: Write body copy like Markdown (`prose_style` eliminates repetitive `@p` wrappers), declare styles, params, pure functions, components, and multi-file modules inside `--- ... ---`, catch mistakes at compile time, and get byte-identical `.docx` artifacts across runs.
+- **Complete modern toolchain**: Single Rust binary (`build` / `extract` / `check` / `fmt` / `lsp`), Zig-style live progress tree, full-featured LSP, built-in Tree-sitter grammar (with LaTeX & `@code` injections), and a zero-dependency official Neovim plugin.
 
 ---
 
-## 快速开始
+## Quick Start
 
-### 1. 安装
+### 1. Install
 
-需要 Rust stable 工具链：
+Download a prebuilt binary for Linux, macOS, or Windows from [GitHub Releases](https://github.com/RigelNana/word_dsl/releases), or build from source with a stable Rust toolchain:
 
 ```bash
 git clone https://github.com/RigelNana/word_dsl.git
@@ -55,27 +58,27 @@ cargo install --path .
 word-dsl --version
 ```
 
-### 2. 写下第一个文档
+### 2. Write your first document
 
-创建 `hello.wdsl`：
+Create `hello.wdsl`:
 
 ```wdsl
 ---
 metadata {
   title: "Hello word-dsl"
   author: ["Ada"]
-  language: "zh-CN"
+  language: "en-US"
 }
 
 style word.styles.normal: paragraph {
-  font: { family: { ascii: "Times New Roman", east_asia: "宋体" }, size: .小四 }
+  font: { family: { ascii: "Times New Roman", east_asia: "SimSun" }, size: 12pt }
   spacing: { line: { multiple: 1.35 } }
 }
 ---
 
 # Hello word-dsl
 
-用接近 **Markdown** 的语法编写 Word 文档，原生支持行内公式 $E = mc^2$ 与编号公式：
+Write Word documents with **Markdown-like** ergonomics, native inline math $E = mc^2$, and numbered display equations:
 
 @math(number: "(1)", label: "eq_euler") {
   e^{i\pi} + 1 = 0
@@ -87,60 +90,60 @@ style word.styles.normal: paragraph {
   }
 }
 
-- 强类型样式、组件与多文件模块
-- Word / WPS 原生可编辑的 OMML 数学公式
-- 字节级确定性、通过 OOXML Schema 校验的 .docx 输出
+- Typed styles, components, and multi-file modules
+- Native OMML equations editable directly in Word and WPS
+- Byte-deterministic, OOXML-schema-validated .docx output
 
-@p(alignment: .center)[引用 @link(bookmark: "eq_euler")[式 (1)]，普通金额 $50–$100 自动保持原样。]
+@p(alignment: .center)[See @link(bookmark: "eq_euler")[Eq. (1)] — ordinary currency like $50–$100 stays literal.]
 ```
 
-### 3. 编译、导出 PDF、校验与格式化
+### 3. Build, export PDF, check, and format
 
 ```bash
-# 编译为 hello.docx（可简写为 `word-dsl hello.wdsl`）
+# Compile to hello.docx (shorthand: `word-dsl hello.wdsl`)
 word-dsl build hello.wdsl -o hello.docx
 
-# 编译 .docx 并直接调用本机 WPS / LibreOffice 导出 PDF
+# Compile .docx and export PDF via local WPS / LibreOffice
 word-dsl build hello.wdsl --pdf
 
-# 走完整编译管线校验，不落盘（CI 中可加 --format json）
+# Run the full compiler pipeline without writing a file (supports --format json)
 word-dsl check hello.wdsl
 
-# 无损幂等格式化源码（格式化前后编译产物字节完全一致）
+# Lossless, idempotent CST formatting (compiled .docx bytes remain identical)
 word-dsl fmt hello.wdsl
 ```
 
 ---
 
-## 从现有 Word 模板起步
+## Start from an Existing Word Template
 
-高校、科研机构和企业通常已有现成的官方 `.docx` 模板。用 `word-dsl extract`（别名 `word-dsl scaffold`）一键提取其中的排版规范：
+Most universities and enterprises already ship an official `.docx` template. Extract its layout rules directly with `word-dsl extract` (alias: `word-dsl scaffold`):
 
 ```bash
-# 抽取完整可编译的 .wdsl 骨架
+# Extract a complete, immediately compilable .wdsl skeleton
 word-dsl extract school_template.docx -o template.wdsl
 
-# 仅抽取 preamble 样式与预设，供主文档直接 `import`
+# Extract only the preamble (styles & presets) for `import` in your main document
 word-dsl extract school_template.docx --template-only -o template.wdsl
 ```
 
-自动抽取并规范化输出：
+Automatically extracted and canonically formatted:
 
-- 文档元数据与东亚排版 `settings`（标点压缩、`east_asia_layout`、默认制表位、语言）
-- 页面尺寸、页边距、装订线与 `doc_grid` 文档网格 `preset`
-- `word.styles.normal`、`heading1..9`、`toc1..9` 以及正文实际用到的自定义段落/字符样式
-- 多分节结构、页码格式与首页/奇偶/默认页眉页脚
+- Document metadata and East Asian typography `settings` (punctuation compression, `east_asia_layout`, default tab stops, languages)
+- Page sizes, margins, gutters, and `doc_grid` presets
+- `word.styles.normal`, `heading1..9`, `toc1..9`, plus active custom paragraph/character styles
+- Multi-section layouts, page numbering formats, and default/first/even headers & footers
 
 > [!TIP]
-> 常用微调选项：`--all-styles`（保留未使用的自定义样式）、`--all-sections`（不合并相邻同版式节）、`--no-chinese-sizes`（统一输出 `pt` 数值字号）、`--stdout`、`--format json`。
+> Useful extraction flags: `--all-styles` (include unused custom styles), `--all-sections` (preserve consecutive identical sections verbatim), `--no-chinese-sizes` (always emit numeric `pt` sizes), `--stdout`, and `--format json`.
 
 ---
 
-## 核心特性一览
+## Feature Highlights
 
-### 1. 中文学术排版与多文件工程化
+### 1. Academic Typography & Multi-File Modules
 
-把页面预设、文档网格、样式和章节容器抽离到模板文件，主文档只保留元信息与章节结构，正文文件零 `@p` 样板：
+Separate page presets, document grids, styles, and chapter containers into a shared template module while keeping chapter files pure prose with zero `@p` boilerplate:
 
 ```wdsl
 // templates/thesis.wdsl
@@ -167,13 +170,13 @@ style word.styles.normal: paragraph {
   spacing: { line: { exact: 22pt } }
 }
 
-style body_cn: paragraph {
+style body_text: paragraph {
   based_on: word.styles.normal
   alignment: .justified
   indentation: { first_line_chars: 2.0 }
 }
 
-style quote_cn: paragraph {
+style quote_text: paragraph {
   based_on: word.styles.normal
   indentation: { start_chars: 2.0, end_chars: 2.0 }
 }
@@ -183,13 +186,13 @@ component chapter_section() -> blocks {
     page: presets.thesis_page,
     doc_grid: presets.thesis_grid,
     break_type: .next_page,
-    prose_style: styles.body_cn,
+    prose_style: styles.body_text,
   ) {
     @header(.default) {
       @p(alignment: .center)[@word.style_ref(word.styles.heading1)]
     }
     @footer(.default) {
-      @p(alignment: .center)[第 @word.page() 页 / 共 @word.pages() 页]
+      @p(alignment: .center)[Page @word.page() of @word.pages()]
     }
     @children
   }
@@ -202,7 +205,7 @@ component chapter_section() -> blocks {
 ---
 import "templates/thesis.wdsl" as tpl
 
-metadata { title: "学位论文", author: ["Ada"], language: "zh-CN" }
+metadata { title: "Graduate Thesis", author: ["Ada"], language: "en-US" }
 ---
 
 @document {
@@ -212,74 +215,73 @@ metadata { title: "学位论文", author: ["Ada"], language: "zh-CN" }
 ```
 
 ```wdsl
-// chapters/ch1.wdsl（纯正文，自动套用 body_cn 样式）
-# 第 1 章 绪论
+// chapters/ch1.wdsl (plain prose automatically inherits body_text)
+# Chapter 1 Introduction
 
-本章介绍研究背景与主要工作。
+This chapter introduces the research background and core contributions.
 
-@prose(tpl.styles.quote_cn) {
-  需要局部切换段落样式时，直接嵌套样式作用域即可，无需拆分新节。
+@prose(tpl.styles.quote_text) {
+  Switch paragraph style locally inside any prose scope without starting a new section.
 }
 ```
 
-### 2. 原生 OMML 数学公式
+### 2. Native OMML Math
 
-内置纯 Rust LaTeX 解析器，直接编译为 Word 原生 `<m:oMath>` / `<m:oMathPara>`，覆盖分式、根式、巨算符、弹性括号、矩阵、`cases`、`aligned`、`\boxed` 与全套 STEM 符号：
+A built-in pure-Rust LaTeX parser compiles directly to native Word `<m:oMath>` / `<m:oMathPara>`, supporting fractions, radicals, n-ary operators, stretchy delimiters, matrices, `cases`, `aligned`, `\boxed`, and full STEM symbol tables:
 
 ```wdsl
-// 行内公式（两种等价写法）
-设色差为 $\Delta E = \sqrt{(\Delta L^*)^2 + (\Delta a^*)^2 + (\Delta b^*)^2}$，或写作 @math[\alpha + \beta = \gamma]。
+// Inline math (two equivalent forms)
+Color error is $\Delta E = \sqrt{(\Delta L^*)^2 + (\Delta a^*)^2 + (\Delta b^*)^2}$, or @math[\alpha + \beta = \gamma].
 
-// 居中展示公式
+// Centered display equation
 $$
 \int_{-\infty}^{+\infty} e^{-x^2} \, dx = \sqrt{\pi}
 $$
 
-// 编号展示公式：按当前节版心宽度自动计算居中 + 右对齐制表位，并注册交叉引用书签
-@math(number: .auto, label: "eq_dv", size: .小四) {
+// Numbered equation: computes center + right tab stops from section width and registers a cross-ref bookmark
+@math(number: .auto, label: "eq_dv", size: 12pt) {
   D_v = \frac{1}{|M|} \sum_{i \in M} \left| V_{\mathrm{rep}}(i) - V_{\mathrm{ori}}(i) \right|
 }
 
-// 数据驱动动态公式（可在 @for / @if / @component 中使用）
+// Data-driven dynamic math (works inside @for / @if / @component)
 @for eq in params.equations {
   @math(expr: eq)
 }
 ```
 
 > [!NOTE]
-> 块级 `@math` 自动切换单倍自适应行距并清零首行缩进，即使正文 `Normal` 使用固定行距（如 `22pt`），高矩阵和分式也不会上下重叠。
+> Block `@math` automatically applies single adaptive line spacing and resets first-line indentation, so tall matrices and fractions never clip even when `Normal` uses exact line spacing (such as `22pt`).
 
-### 3. 文献引用、图表自动编号与可复用三线表
+### 3. Citations, Auto-Numbered Captions & Reusable Three-Line Tables
 
-内置 BibTeX（`.bib`）与 CSL-JSON（`.json`）解析器，支持 **GB/T 7714-2015**（双语 `等` / `et al.` 与 `[J]`/`[M]`/`[C]`/`[EB/OL]`）、**IEEE**、**APA**、**MLA**、**Chicago**；可配合 `@caption`、`@word.tof()` / `@word.tot()` 与声明式 `style : table` 完成整套学术排版：
+Built-in BibTeX (`.bib`) and CSL-JSON (`.json`) support with **GB/T 7714-2015**, **IEEE**, **APA**, **MLA**, and **Chicago** formatting, paired with `@caption`, `@word.tof()` / `@word.tot()`, and declarative `style : table`:
 
 ```wdsl
 ---
 bibliography {
   sources: ["refs.bib"]
-  style: .gb_t_7714
+  style: .ieee
   sort: .citation_order
-  superscript: true
   compress: true
   links: true
-  numbering: .native_list  // Word 原生编号列表 + 实时 REF \r \h 交叉引用（默认 .static）
+  numbering: .native_list  // Native Word numbered list + live REF \r \h fields (default: .static)
 }
 
 settings {
   captions: {
-    figure: { prefix: "图 ", chapter_level: 1, chapter_separator: ".", separator: "  " }
-    table: { prefix: "表 ", chapter_level: 1, chapter_separator: ".", separator: "  " }
+    figure: { prefix: "Figure ", chapter_level: 1, chapter_separator: ".", separator: "  " }
+    table: { prefix: "Table ", chapter_level: 1, chapter_separator: ".", separator: "  " }
     equation: { prefix: "(", suffix: ")", chapter_level: 1, chapter_separator: "-" }
   }
 }
 
 style tbl_hdr: paragraph {
-  font: { size: .五号, bold: true }
+  font: { size: 10.5pt, bold: true }
   alignment: .center
 }
 
 style tbl_cell: paragraph {
-  font: { size: .五号 }
+  font: { size: 10.5pt }
   alignment: .center
 }
 
@@ -313,14 +315,14 @@ style three_line: table {
 @word.tof()
 @word.tot()
 
-# 第一章 实验结果
+# Chapter 1 Experiments
 
-相关研究@cite("ma2024", "yu2024", "pogorelov2017")表明，各方法对比如@word.ref("tbl_metrics")所示：
+Prior work @cite("ma2024", "yu2024", "pogorelov2017") motivates our evaluation in @word.ref("tbl_metrics"):
 
-@caption(.table, label: "tbl_metrics")[评价指标对比]
+@caption(.table, label: "tbl_metrics")[Benchmark Comparison]
 @table(style: styles.three_line, columns: [40%, 30%, 30%]) {
   @thead {
-    @cell[方法]
+    @cell[Method]
     @cell[IoU (%)]
     @cell[Dice (%)]
   }
@@ -336,16 +338,16 @@ style three_line: table {
   }
 }
 
-# 参考文献
-@bibliography(style: .gb_t_7714)
+# References
+@bibliography(style: .ieee)
 ```
 
 > [!TIP]
-> 开启 `numbering: .native_list` 后，参考文献以 Word 原生 `[%1]` 编号列表输出，正文引用自动生成原生 `REF \r \h` 域——即便交付后在 Word 中手动增删文献并按 `F9`，所有编号依然自动顺号。
+> With `numbering: .native_list`, the reference list emits as a native Word `[%1]` numbered list and in-text citations become live `REF \r \h` fields — even if someone adds or removes references directly in Word and hits `F9`, all citations stay in sync.
 
-### 4. Typst 风格代码块（`@code`）
+### 4. Typst-Inspired Code Blocks (`@code`)
 
-克制、干净、适合屏幕阅读与论文打印的原生 Word 代码卡片，内置 `.light`（默认浅灰底 + 0.5pt 细边 + Typst 语法配色）、`.mono`（黑白打印友好）与 `.dark` 三套主题，也支持 `source: "path/to/file.rs"` 直接嵌入外部源码：
+Restrained, print-ready native Word code cards with three built-in themes — `.light` (default off-white card, 0.5pt hairline border, Typst syntax palette), `.mono` (monochrome B&W print), and `.dark` — plus `source: "path/to/file.rs"` for external files:
 
 ```wdsl
 @code(
@@ -362,9 +364,9 @@ style three_line: table {
 }
 ```
 
-### 5. 强类型参数化文档与高级 Word 特性
+### 5. Strongly Typed Parameters & Advanced Word Features
 
-支持 `params`（由 `--params data.json` 或 Rust `InputValues` 注入）、`enum`、`option<T>`、`let`、纯函数 `fn`、穷尽 `@match`、有限 `@for` 与列表推导；同时完整覆盖复杂中文版式与 Word 协作特性：
+Inject typed JSON or Rust `InputValues` via `params`, combine `enum`, `option<T>`, `let`, pure `fn`, exhaustive `@match`, bounded `@for`, and list comprehensions, and access advanced native Word features directly:
 
 ```wdsl
 ---
@@ -382,50 +384,50 @@ fn pct(v: decimal) -> decimal = v * 100
 # @params.title
 
 @match params.status {
-  .approved => { @p[状态：已审定] }
-  .draft => { @p[状态：草稿] }
+  .approved => { @p[Status: Approved] }
+  .draft => { @p[Status: Draft] }
 }
 
 @for row in params.rows {
-  @p[@row.name：@pct(row.score)%]
+  @p[@row.name: @pct(row.score)%]
 }
 
-// 固定宽度分散对齐（<w:fitText>）与指定字体符号（<w:sym>）
-@p[@span(fit_width: 48pt)[日期]：2026.06.14　@symbol(font: "Wingdings 2", char: "F052") 公开]
+// Fixed-width distributed text (<w:fitText>) & explicit font symbol (<w:sym>)
+@p[@span(fit_width: 48pt)[Date]: 2026-06-14  @symbol(font: "Wingdings 2", char: "F052") Public]
 
-// 图片单边等比缩放、居中与图文不分离
-@image(source: "arch.png", size: { width: 140mm }, alignment: .center, keep_with_next: true, alt: "架构图")
+// Aspect-preserving single-dimension image scaling with keep-with-next
+@image(source: "arch.png", size: { width: 140mm }, alignment: .center, keep_with_next: true, alt: "Architecture")
 
-// 竖排书脊文本框
+// Vertical rotated spine textbox
 @textbox(
   width: 44pt, height: 670pt, x: 201pt, y: 6pt,
   text_direction: .vertical_rotated, vertical_alignment: .top,
   fill: #FFFFFF, border: { width: 0.75pt, color: #000000 },
-) { @p[论文题目　作者　学校] }
+) { @p[Thesis Title   Author   University] }
 
-// 脚注、批注、同段修订与内容控件（支持 data_store Custom XML 绑定）
-@p[正文@footnote { @p[脚注说明] }，@comment(author: "审稿人")[待核对]{ @p[请补充单位] }，@del(author: "A")[旧值]@ins(author: "A")[新值]。]
+// Footnotes, comments, tracked revisions & content controls (with Custom XML data_store binding)
+@p[Body@footnote { @p[Footnote detail] }, @comment(author: "Reviewer")[verify]{ @p[Add units] }, @del(author: "A")[old]@ins(author: "A")[new].]
 ```
 
-完整语言与构造器参考见 [`docs/dsl-language-design.md`](docs/dsl-language-design.md)。
+See the full language & constructor reference in [`docs/dsl-language-design.md`](docs/dsl-language-design.md).
 
 ---
 
-## 方案对比
+## Comparison
 
-| 维度 | `word-dsl` | 手工编辑 Word | Pandoc (`md -> docx`) | `python-docx` 脚本 |
+| Dimension | `word-dsl` | Manual Microsoft Word | Pandoc (`md -> docx`) | `python-docx` Scripts |
 |---|---|---|---|---|
-| **Git 协作与确定性 Diff** | 纯文本源码 + 字节级确定性输出 | 二进制文件，难 diff / 易串行 | 纯文本，但复杂版式常需后处理 | 命令式代码，样式与内容耦合 |
-| **中文 / 学术规范 1:1 控制** | 原生中文字号、`doc_grid`、`fitText`、分节页眉与 `STYLEREF` | 手工逐项点击，易飘移 | 依赖外部 `reference.docx` 与 Lua Filter | 需手写底层 XML 补齐高级特性 |
-| **原生 OMML 数学公式** | 内置 LaTeX → OMML，编号与行距自动处理 | 手动插入公式与制表位 | 支持基础公式，编号需插件 | 需自行拼装 OMML XML |
-| **现有 `.docx` 模板迁移** | `word-dsl extract` 一键抽取可编译骨架 | 直接在模板上改 | 作为参考样式引入 | 需手动拆包查 XML |
-| **编译期静态检查 & IDE 体验** | 强类型检查 + 全功能 LSP + Tree-sitter | 无 | 有限 | 运行时报错 |
+| **Git Workflow & Determinism** | Plain-text source + byte-identical `.docx` | Binary diffs, brittle formatting | Plain text, often needs post-processing | Imperative code mixing layout & copy |
+| **1:1 Institutional & East Asian Layout** | Native Chinese sizes, `doc_grid`, `fitText`, per-section headers & `STYLEREF` | Click-heavy, drifts easily | Relies on external `reference.docx` & Lua filters | Requires manual raw XML for advanced layout |
+| **Native OMML Math** | Built-in LaTeX → OMML with auto numbering & spacing safety | Manual equation & tab setup | Basic math; numbering needs filters | Manual OMML XML assembly |
+| **Existing `.docx` Onboarding** | `word-dsl extract` generates a compilable skeleton | Edit template directly | Used as style reference only | Manual ZIP/XML reverse engineering |
+| **Static Checks & Editor DX** | Strong types + full LSP + Tree-sitter | None | Limited | Runtime errors only |
 
 ---
 
-## CLI 与编辑器集成
+## CLI & Editor Integration
 
-### CLI 命令
+### CLI Commands
 
 ```bash
 word-dsl build <INPUT> [-o FILE] [--pdf[=FILE]] [--params FILE] [--asset-root DIR] [--module-root DIR] [--format human|json] [--progress auto|always|never]
@@ -435,24 +437,24 @@ word-dsl fmt [--check | --stdout | --stdin] [FILES...]
 word-dsl lsp
 ```
 
-- 直接运行 `word-dsl <INPUT>` 等价于 `word-dsl build <INPUT>`；`word-dsl scaffold` 是 `word-dsl extract` 的别名。
-- 终端下自动展示 Zig 风格分层编译进度树与终端原生 `OSC 9;4` 进度条，CI / 重定向场景自动降级为干净输出。
-- `build` 与原地 `fmt` 均采用同目录临时文件原子替换；`--format json` 输出带版本 schema（`DIAGNOSTIC_JSON_SCHEMA_VERSION`）的跨文件诊断（含字节偏移、行列与 UTF-16 范围）。
+- `word-dsl <INPUT>` is shorthand for `word-dsl build <INPUT>`; `word-dsl scaffold` is an alias for `word-dsl extract`.
+- Interactive terminals render a Zig-style staged progress tree and native `OSC 9;4` progress bar; CI and piped output automatically stay clean.
+- Both `build` and in-place `fmt` replace files atomically via same-directory temp files; `--format json` emits versioned, cross-file diagnostics (`DIAGNOSTIC_JSON_SCHEMA_VERSION`) with byte offsets, line/column, and UTF-16 ranges.
 
-### Neovim 官方插件 + Tree-sitter + LSP
+### Official Neovim Plugin + Tree-sitter + LSP
 
-仓库内置零外部依赖的官方 Neovim 插件 [`editors/nvim/`](editors/nvim/README.md) 与自研 Tree-sitter 语法 [`editors/tree-sitter-word-dsl/`](editors/tree-sitter-word-dsl/)：
+The repository ships a zero-dependency Neovim plugin ([`editors/nvim/`](editors/nvim/README.md)) and custom Tree-sitter grammar ([`editors/tree-sitter-word-dsl/`](editors/tree-sitter-word-dsl/)):
 
-- **一键安装 Tree-sitter 解析器**：仓库自带预生成的 C 解析器（无需 Node.js），在 Neovim 中执行 `:WordDslInstallParser` 或运行 `bash editors/tree-sitter-word-dsl/build.sh` 即可启用双模式语法高亮、折叠、缩进，以及 `$...$` / `@math` 内嵌 LaTeX、`@code(lang: "...")` 动态语言高亮。
-- **全功能 `word-dsl lsp`**：
-  - 跨文件实时诊断（编辑子章节时自动识别父入口与 `assets/` 根目录）
-  - 上下文补全、悬停文档、签名提示（内置指令与自定义 `fn` / `component`）、跳转定义、查找引用、安全重命名（`prepareRename` / `rename`）、文档高亮
-  - **Inlay Hints**：自动显示中文字号对应的 `pt` 换算（`.小四` → `: 12pt`）、交叉引用目标预览、BibTeX 引文作者年份预览
-  - **颜色色块与拾色器**（`documentColor`）、**可点击路径链接**（`import` / `@include` / `bibliography` / `@image`）、代码折叠、语义着色与工作区符号搜索
-- **缓冲区命令**：`:WordDslBuild`、`:WordDslPdf`、`:WordDslCheck`、`:WordDslFormat`、`:WordDslInstallParser`，与 Quickfix 无缝联动。
+- **One-command Tree-sitter setup**: Pre-generated C parser included (no Node.js required). Run `:WordDslInstallParser` inside Neovim or `bash editors/tree-sitter-word-dsl/build.sh` for dual-mode syntax highlighting, folds, indents, plus embedded LaTeX (`$...$` / `@math`) and dynamic `@code(lang: "...")` highlighting.
+- **Full-featured `word-dsl lsp`**:
+  - Live cross-file diagnostics (editing child chapters automatically resolves parent entry files and sibling `assets/` roots)
+  - Context completions, hover docs, signature help (built-ins plus user `fn` / `component`), go-to-definition, references, safe rename (`prepareRename` / `rename`), and document highlights
+  - **Inlay Hints**: Chinese type size `pt` conversions (`.小四` → `: 12pt`), cross-reference target previews, and BibTeX author/year citation previews
+  - **Color swatches & picker** (`documentColor`), **clickable file/URL links** (`import` / `@include` / `bibliography` / `@image`), folding ranges, semantic tokens, and workspace symbols
+- **Buffer commands**: `:WordDslBuild`, `:WordDslPdf`, `:WordDslCheck`, `:WordDslFormat`, `:WordDslInstallParser` with Quickfix integration.
 
 <details>
-<summary>展开 <code>lazy.nvim</code> 一键接入配置</summary>
+<summary>Expand <code>lazy.nvim</code> quick setup</summary>
 
 ```lua
 return {
@@ -473,13 +475,13 @@ return {
 }
 ```
 
-更多选项（本地开发路径、`conform.nvim` 集成、自定义 `asset_root`）见 [`editors/nvim/README.md`](editors/nvim/README.md)。
+See [`editors/nvim/README.md`](editors/nvim/README.md) for local checkout setup, `conform.nvim`, and custom `asset_root` options.
 
 </details>
 
 ---
 
-## 作为 Rust 库嵌入
+## Embedding as a Rust Library
 
 ```rust
 use std::io::Cursor;
@@ -490,16 +492,16 @@ use word_dsl::{
 };
 
 fn build_report(source: &str) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
-    // 1. 可选：从已有 Word 模板逆向抽取 .wdsl 骨架
+    // 1. Optional: reverse-extract a .wdsl scaffold from an existing Word template
     let _scaffold = Extractor::new(ExtractOptions::default())
         .extract_path(Path::new("official_template.docx"))?;
 
-    // 2. 可选：无损规范化源码
+    // 2. Optional: canonically format source
     let formatted = Formatter::new().format(source);
 
-    // 3. 构造强类型输入并编译至任意 Write + Seek 目标
+    // 3. Pass typed inputs and compile to any Write + Seek sink
     let mut inputs = InputValues::new();
-    inputs.insert("title", InputValue::String("季度报告".to_owned()));
+    inputs.insert("title", InputValue::String("Quarterly Report".to_owned()));
     let assets = FileSystemAssetStore::new("./assets")?;
 
     match Compiler::new().build_with_inputs(&formatted, &inputs, &assets, Cursor::new(Vec::new())) {
@@ -515,13 +517,13 @@ fn build_report(source: &str) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
 }
 ```
 
-同时提供多文件 `FileSystemModuleLoader` / `InMemoryModuleLoader`（`build_with_modules` / `check_with_modules`）与可嵌入的 `LspServer::stdio()` / `LspServer::run(...)`。
+Multi-file compilation is supported via `FileSystemModuleLoader` / `InMemoryModuleLoader` (`build_with_modules` / `check_with_modules`), and the LSP server is embeddable via `LspServer::stdio()` or `LspServer::run(...)`.
 
 ---
 
-## 架构与文档
+## Architecture & Documentation
 
-`word-dsl` 采用清晰的分层编译架构，在写盘前完成所有语法、类型、跨 story 引用、表格占用与 OOXML 结构检查：
+`word-dsl` compiles through explicit typed IR stages so syntax, types, cross-story references, table occupancy, and OOXML schema invariants are verified before a single byte is written:
 
 ```mermaid
 flowchart LR
@@ -534,44 +536,44 @@ flowchart LR
 ```
 
 <details>
-<summary>展开查看源码目录映射</summary>
+<summary>Expand source directory map</summary>
 
-| 路径 | 职责 |
+| Path | Responsibility |
 |---|---|
-| `src/syntax/` | 双模式词法分析、无损 `rowan` CST 与语法抽象层 |
-| `src/module.rs` & `src/bib/` | 静态多文件模块加载、循环依赖检测、BibTeX / CSL-JSON 解析与文献格式化 |
-| `src/math/` | 纯 Rust LaTeX 数学解析器、语义数学 IR 与 STEM 符号表 |
-| `src/code_highlight.rs` | Typst 风格多语言词法高亮与主题配色（`.light` / `.mono` / `.dark`） |
-| `src/frontend/` & `src/core/` | 参数类型系统、表达式求值、组件展开、表格样式与学术交叉引用解析 |
-| `src/hir/` & `src/mir/` | 文档 story/catalog、Word 语义正规化、单位换算与表格占用校验 |
-| `src/lower/` & `src/lir/` & `src/emit/` | Schema-ready OOXML / OMML 降级与字节级确定性 ZIP / XML 发射器 |
-| `src/extract/` | 现有 `.docx` 模板逆向解析与 `.wdsl` 骨架生成器 |
-| `src/format/` & `src/lsp/` | 无损幂等 CST 格式化器与跨文件 stdio LSP 服务端 |
-| `editors/tree-sitter-word-dsl/` & `editors/nvim/` | Tree-sitter 语法、多语言注入查询与官方 Neovim 插件 |
+| `src/syntax/` | Dual-mode lexer, lossless `rowan` CST, and typed syntax facade |
+| `src/module.rs` & `src/bib/` | Static multi-file module graph, cycle detection, BibTeX / CSL-JSON parsing & citation formatting |
+| `src/math/` | Pure-Rust LaTeX parser, semantic math IR, and STEM symbol tables |
+| `src/code_highlight.rs` | Typst-inspired multi-language lexer highlighting & themes (`.light` / `.mono` / `.dark`) |
+| `src/frontend/` & `src/core/` | Parameter type system, pure evaluator, component expansion, table styles & academic reference resolution |
+| `src/hir/` & `src/mir/` | Document stories/catalogs, Word normalization, unit conversion & table occupancy validation |
+| `src/lower/` & `src/lir/` & `src/emit/` | Schema-ready OOXML / OMML lowering and byte-deterministic ZIP / XML emitter |
+| `src/extract/` | Existing `.docx` template parser & `.wdsl` scaffold generator |
+| `src/format/` & `src/lsp/` | Lossless idempotent CST formatter and cross-file stdio LSP server |
+| `editors/tree-sitter-word-dsl/` & `editors/nvim/` | Tree-sitter grammar, injection queries & official Neovim plugin |
 
 </details>
 
-### 深入阅读
+### Deep Dives
 
-- [`docs/dsl-language-design.md`](docs/dsl-language-design.md) — 完整语言语法、构造器与诊断规范
-- [`docs/dsl-ir-architecture.md`](docs/dsl-ir-architecture.md) — Surface / Core / HIR / MIR / LIR 分层设计
-- [`docs/ir-model-design.md`](docs/ir-model-design.md) — IR、catalog、story、域与包模型
-- [`docs/word-ooxml-research.md`](docs/word-ooxml-research.md) — Word / OOXML 能力矩阵与标准参考
-- [`docs/rust-coding-guidelines.md`](docs/rust-coding-guidelines.md) — 仓库 Rust 编码规范
-- [`CHANGELOG.md`](CHANGELOG.md) — 版本演进记录
+- [`docs/dsl-language-design.md`](docs/dsl-language-design.md) — Language syntax, constructors, and diagnostics
+- [`docs/dsl-ir-architecture.md`](docs/dsl-ir-architecture.md) — Surface / Core / HIR / MIR / LIR architecture
+- [`docs/ir-model-design.md`](docs/ir-model-design.md) — IR, catalog, story, field, and package models
+- [`docs/word-ooxml-research.md`](docs/word-ooxml-research.md) — Word / OOXML capability matrix & references
+- [`docs/rust-coding-guidelines.md`](docs/rust-coding-guidelines.md) — Repository Rust coding guidelines
+- [`CHANGELOG.md`](CHANGELOG.md) — Full version history
 
 ---
 
-## 参与贡献
+## Contributing
 
-欢迎通过 [Issues](https://github.com/RigelNana/word_dsl/issues) 反馈问题、提交真实 Word 模板适配需求，或直接发起 Pull Request。提交前请运行本地检查：
+Bug reports, real-world `.docx` template compatibility requests, and pull requests are welcome via [GitHub Issues](https://github.com/RigelNana/word_dsl/issues). Before submitting a PR, run the local checks:
 
 ```bash
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --all-features -- -D warnings
-cargo test --workspace --all-features
+cargo test --workspace --all-features --locked
 ```
 
-集成测试内置 `ooxmlsdk` 对生成的 `.docx` 执行完整 OOXML Schema 校验，覆盖字节确定性、`extract` 往返编译、CST 格式化幂等性与 LSP 协议交互。
+Integration tests validate emitted `.docx` archives against the full OOXML schema via `ooxmlsdk` and cover byte determinism, `extract` round-trips, CST formatter idempotency, and LSP protocol flows across Linux, macOS, and Windows.
 
-<p align="right"><a href="#readme-top">⬆ 回到顶部</a></p>
+<p align="right"><a href="#readme-top">⬆ Back to top</a></p>
